@@ -50,6 +50,13 @@ export function formatFirebaseAuthError(error: unknown): string {
       return 'Too many attempts. Wait a few minutes before trying again.';
     case 'auth/operation-not-allowed':
       return 'Email/Password sign-in is not yet enabled in the Firebase Console for this project. Enable Email/Password in Firebase Auth settings, or sign in with Google.';
+    case 'auth/unauthorized-domain': {
+      const host =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'this domain';
+      return `Google Sign-In is blocked because "${host}" is not in Firebase Authentication → Settings → Authorized domains for project "${firebaseConfig.projectId}". Add this domain in the Firebase Console and retry.`;
+    }
     case 'auth/network-request-failed':
       return 'Network error while reaching authentication servers. Check your connection and retry.';
     default:
