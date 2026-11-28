@@ -1,0 +1,148 @@
+import type { PublicProfileProjection } from '../../lib/validation';
+import type {
+  IceConfigurationResponse,
+  ParticipantJoinStatus,
+  SessionInvitationStatus,
+  SessionStatus,
+} from '../../lib/session';
+
+export function isTerminalSessionStatus(status: SessionStatus): boolean {
+  return status === 'ended' || status === 'failed' || status === 'expired';
+}
+
+export interface SessionParticipantData {
+  userId: string;
+  role: 'initiator' | 'invitee';
+  joinStatus: ParticipantJoinStatus;
+  mediaConsentGranted: boolean;
+  cameraEnabled: boolean;
+  micEnabled: boolean;
+  readyForTransport: boolean;
+  joinedAt: string | null;
+  leftAt: string | null;
+  profile: PublicProfileProjection;
+}
+
+export interface SessionEventData {
+  id: string;
+  eventType: string;
+  fromStatus: string | null;
+  toStatus: string | null;
+  actorUserId: string | null;
+  createdAt: string;
+}
+
+export interface SessionDetailData {
+  sessionId: string;
+  status: SessionStatus;
+  endReason: string | null;
+  initiatorId: string;
+  inviteeId: string;
+  invitationNote: string;
+  invitationExpiresAt: string;
+  sessionExpiresAt: string;
+  startedAt: string | null;
+  connectedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  myRole: 'initiator' | 'invitee';
+  me: SessionParticipantData;
+  peer: SessionParticipantData;
+  bothConsented: boolean;
+  bothJoined: boolean;
+  bothReadyForTransport: boolean;
+  events: SessionEventData[];
+}
+
+export interface SessionInvitationSummaryData {
+  invitationId: string;
+  sessionId: string;
+  direction: 'incoming' | 'outgoing';
+  status: SessionInvitationStatus;
+  sessionStatus: SessionStatus;
+  note: string;
+  createdAt: string;
+  expiresAt: string;
+  otherUserId: string;
+  otherProfile: PublicProfileProjection;
+}
+
+export interface SessionHistoryItemData {
+  sessionId: string;
+  status: SessionStatus;
+  endReason: string | null;
+  createdAt: string;
+  connectedAt: string | null;
+  endedAt: string | null;
+  otherUserId: string;
+  otherProfile: PublicProfileProjection;
+}
+
+export interface SessionsOverviewData {
+  activeSession: SessionDetailData | null;
+  incomingInvitations: SessionInvitationSummaryData[];
+  outgoingInvitations: SessionInvitationSummaryData[];
+  recentHistory: SessionHistoryItemData[];
+}
+
+export type IceConfigData = IceConfigurationResponse;
+
+export type ServerWsEvent =
+  | { type: 'auth:ok'; userId: string; serverTime: number }
+  | { type: 'pong'; clientTime: number | null; serverTime: number }
+  | {
+      type: 'invitation:received';
+      sessionId: string;
+      fromProfile: PublicProfileProjection;
+      note: string;
+      expiresAt: string;
+    }
+  | { type: 'invitation:accepted'; sessionId: string }
+  | { type: 'session:state'; session: SessionDetailData }
+  | {
+      type: 'session:terminated';
+      sessionId: string;
+      status: 'ended' | 'failed' | 'expired';
+      reason: string;
+    }
+  | { type: 'peer:reconnecting'; sessionId: string; graceMs: number }
+  | { type: 'peer:offline'; sessionId: string }
+  | {
+      type: 'webrtc:offer';
+      sessionId: string;
+      fromUserId: string;
+      sdp: RTCSessionDescriptionInit;
+    }
+  | {
+      type: 'webrtc:answer';
+      sessionId: string;
+      fromUserId: string;
+      sdp: RTCSessionDescriptionInit;
+    }
+  | {
+      type: 'webrtc:ice_candidate';
+      sessionId: string;
+      fromUserId: string;
+      candidate: RTCIceCandidateInit;
+    }
+  | { type: 'webrtc:ice_restart'; sessionId: string; fromUserId: string }
+  | { type: 'error'; code: string; error: string; sessionId?: string };
+
+export interface WebRtcDiagnostics {
+  peerConnectionState: RTCPeerConnectionState | 'idle';
+  iceConnectionState: RTCIceConnectionState | 'idle';
+  iceGatheringState: RTCIceGatheringState | 'idle';
+  signalingState: RTCSignalingState | 'idle';
+  dataChannelState: RTCDataChannelState | 'idle';
+  localCandidateType: string | null;
+  remoteCandidateType: string | null;
+  transportProtocol: string | null;
+  currentRttMs: number | null;
+  packetsLost: number | null;
+  remoteVideoResolution: string | null;
+  turnConfigured: boolean;
+  turnCredentialMode: 'ephemeral_hmac' | 'static_env' | 'none';
+  usingRelay: boolean;
+  lastUpdatedAt: number | null;
+}

@@ -1,0 +1,816 @@
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { WebSocket, WebSocketServer } from 'ws';
+import { upsertUserFromAuth, DomainError } from '../db/repository.ts';
+import {
+  expireStaleSessionsAndInvitations,
+  getSessionDetailForUser,
+  joinSessionAsParticipant,
+  recordSessionTransportTransition,
+  terminateSessionForParticipant,
+  updateParticipantMediaAndConsent,
+  verifySignalingAuthorization,
+  type SessionDetailView,
+} from '../db/session-repository.ts';
+import {
+  MAX_WS_PAYLOAD_BYTES,
+  RECONNECT_GRACE_MS,
+  SlidingWindowRateLimiter,
+  canRelayWebRtcInState,
+  isAllowedWsOrigin,
+  parseClientWsMessage,
+  type ClientWsMessage,
+} from '../lib/session.ts';
+import type { TokenVerifier } from './middleware/auth.ts';
+
+interface AuthenticatedClient {
+  socket: WebSocket;
+  userId: string;
+  authUid: string;
+  sessionIds: Set<string>;
+  isAlive: boolean;
+  connectedAt: number;
+}
+
+export interface SignalingGatewayOptions {
+  verifyToken: TokenVerifier;
+  wsPath?: string;
+  heartbeatIntervalMs?: number;
+  authTimeoutMs?: number;
+  reconnectGraceMs?: number;
+  expirationSweepMs?: number;
+  allowMissingOrigin?: boolean;
+  extraAllowedOrigins?: string;
+}
+
+export class SignalingGateway {
+  private readonly wss: WebSocketServer;
+  private readonly wsPath: string;
+  private readonly verifyToken: TokenVerifier;
+  private readonly heartbeatIntervalMs: number;
+  private readonly authTimeoutMs: number;
+  private readonly reconnectGraceMs: number;
+  private readonly allowMissingOrigin: boolean;
+  private readonly extraAllowedOrigins?: string;
+
+  // One active signaling connection per authenticated user (prevents duplicate connections)
+  private readonly clientsByUserId = new Map<string, AuthenticatedClient>();
+  private readonly clientBySocket = new Map<WebSocket, AuthenticatedClient>();
+  // Active rooms: sessionId -> Set<userId>
+  private readonly rooms = new Map<string, Set<string>>();
+  // Pending reconnect grace timers keyed by `${sessionId}:${userId}`
+  private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  // Per-user signaling message rate limiter (60 messages per 10 seconds burst window)
+  private readonly messageRateLimiter = new SlidingWindowRateLimiter(60, 10_000);
+
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private expirationTimer: ReturnType<typeof setInterval> | null = null;
+  private attachedServer: HttpServer | null = null;
+  private upgradeHandler: ((req: IncomingMessage, socket: Duplex, head: Buffer) => void) | null =
+    null;
+
+  constructor(options: SignalingGatewayOptions) {
+    this.verifyToken = options.verifyToken;
+    this.wsPath = options.wsPath ?? '/ws';
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000;
+    this.authTimeoutMs = options.authTimeoutMs ?? 5_000;
+    this.reconnectGraceMs = options.reconnectGraceMs ?? RECONNECT_GRACE_MS;
+    this.allowMissingOrigin = options.allowMissingOrigin ?? false;
+    this.extraAllowedOrigins = options.extraAllowedOrigins ?? process.env.WS_ALLOWED_ORIGINS;
+
+    this.wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: MAX_WS_PAYLOAD_BYTES,
+    });
+
+    this.wss.on('connection', (socket) => {
+      this.handleNewSocket(socket);
+    });
+
+    const sweepMs = options.expirationSweepMs ?? 10_000;
+    this.heartbeatTimer = setInterval(() => this.runHeartbeatSweep(), this.heartbeatIntervalMs);
+    this.heartbeatTimer.unref();
+
+    this.expirationTimer = setInterval(() => {
+      void this.runExpirationSweep();
+    }, sweepMs);
+    this.expirationTimer.unref();
+  }
+
+  attach(server: HttpServer) {
+    this.attachedServer = server;
+    this.upgradeHandler = (req, socket, head) => {
+      const urlPath = (req.url ?? '').split('?')[0];
+      if (urlPath !== this.wsPath) {
+        return;
+      }
+
+      const originOk = isAllowedWsOrigin({
+        origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+        host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+        forwardedHost:
+          typeof req.headers['x-forwarded-host'] === 'string'
+            ? req.headers['x-forwarded-host']
+            : undefined,
+        appUrl: process.env.APP_URL,
+        extraAllowedOrigins: this.extraAllowedOrigins,
+        allowMissingOrigin: this.allowMissingOrigin,
+      });
+
+      if (!originOk) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        this.wss.emit('connection', ws, req);
+      });
+    };
+
+    server.on('upgrade', this.upgradeHandler);
+  }
+
+  private sendJson(socket: WebSocket, payload: Record<string, unknown>) {
+    if (socket.readyState === WebSocket.OPEN) {
+      try {
+        socket.send(JSON.stringify(payload));
+      } catch {
+        // Ignore broken pipe; close event handles cleanup
+      }
+    }
+  }
+
+  public notifyUser(userId: string, payload: Record<string, unknown>) {
+    const client = this.clientsByUserId.get(userId);
+    if (client) {
+      this.sendJson(client.socket, payload);
+    }
+  }
+
+  public async broadcastSessionState(sessionId: string, participantIds: readonly string[]) {
+    for (const uid of participantIds) {
+      const client = this.clientsByUserId.get(uid);
+      if (!client) continue;
+      try {
+        const detail = await getSessionDetailForUser(uid, sessionId);
+        this.sendJson(client.socket, {
+          type: 'session:state',
+          session: detail,
+        });
+      } catch {
+        // Skip if participant lost access
+      }
+    }
+  }
+
+  public broadcastSessionTerminated(
+    sessionId: string,
+    participantIds: readonly string[],
+    reason: string,
+    status: 'ended' | 'failed' | 'expired' = 'ended'
+  ) {
+    // Clear any pending reconnect timers for this session
+    for (const uid of participantIds) {
+      const key = `${sessionId}:${uid}`;
+      const timer = this.reconnectTimers.get(key);
+      if (timer) {
+        clearTimeout(timer);
+        this.reconnectTimers.delete(key);
+      }
+    }
+
+    const room = this.rooms.get(sessionId);
+    for (const uid of participantIds) {
+      const client = this.clientsByUserId.get(uid);
+      if (client) {
+        client.sessionIds.delete(sessionId);
+        this.sendJson(client.socket, {
+          type: 'session:terminated',
+          sessionId,
+          status,
+          reason,
+        });
+      }
+      room?.delete(uid);
+    }
+    this.rooms.delete(sessionId);
+  }
+
+  /**
+   * Immediately terminates an active WebSocket connection for a user whose account
+   * was restricted, suspended, disabled, or deleted.
+   */
+  public disconnectRestrictedUser(userId: string, reason = 'account_restricted') {
+    const client = this.clientsByUserId.get(userId);
+    if (!client) return;
+
+    this.sendJson(client.socket, {
+      type: 'error',
+      code: 'ACCOUNT_RESTRICTED',
+      error: `Your real-time session connection was closed (${reason}).`,
+    });
+
+    this.clientBySocket.delete(client.socket);
+    this.clientsByUserId.delete(userId);
+    for (const sid of client.sessionIds) {
+      this.rooms.get(sid)?.delete(userId);
+      const timerKey = `${sid}:${userId}`;
+      const timer = this.reconnectTimers.get(timerKey);
+      if (timer) {
+        clearTimeout(timer);
+        this.reconnectTimers.delete(timerKey);
+      }
+    }
+    try {
+      client.socket.close(4003, 'ACCOUNT_RESTRICTED');
+    } catch {
+      // Ignore already closed socket
+    }
+  }
+
+  private handleNewSocket(socket: WebSocket) {
+    let authed = false;
+    const authTimer = setTimeout(() => {
+      if (!authed && socket.readyState === WebSocket.OPEN) {
+        this.sendJson(socket, {
+          type: 'error',
+          code: 'AUTH_TIMEOUT',
+          error: 'WebSocket authentication timed out.',
+        });
+        socket.close(4001, 'AUTH_TIMEOUT');
+      }
+    }, this.authTimeoutMs);
+    authTimer.unref();
+
+    socket.on('pong', () => {
+      const client = this.clientBySocket.get(socket);
+      if (client) {
+        client.isAlive = true;
+      }
+    });
+
+    socket.on('message', (data, isBinary) => {
+      if (isBinary) {
+        this.sendJson(socket, {
+          type: 'error',
+          code: 'BINARY_NOT_ALLOWED',
+          error: 'Signaling channel accepts UTF-8 JSON text frames only.',
+        });
+        return;
+      }
+
+      const raw = typeof data === 'string' ? data : data.toString('utf8');
+      const parsed = parseClientWsMessage(raw);
+      if (!parsed.ok) {
+        this.sendJson(socket, {
+          type: 'error',
+          code: parsed.code,
+          error: parsed.error,
+        });
+        return;
+      }
+
+      if (!authed) {
+        if (parsed.message.type !== 'auth') {
+          this.sendJson(socket, {
+            type: 'error',
+            code: 'AUTH_REQUIRED',
+            error: 'Authenticate with an auth message before sending signaling events.',
+          });
+          socket.close(4001, 'AUTH_REQUIRED');
+          return;
+        }
+        clearTimeout(authTimer);
+        void this.authenticateSocket(socket, parsed.message.token).then((ok) => {
+          authed = ok;
+        });
+        return;
+      }
+
+      const client = this.clientBySocket.get(socket);
+      if (!client) return;
+      client.isAlive = true;
+
+      if (
+        parsed.message.type !== 'ping' &&
+        !this.messageRateLimiter.checkAndConsume(client.userId).allowed
+      ) {
+        this.sendJson(client.socket, {
+          type: 'error',
+          code: 'WS_RATE_LIMITED',
+          error: 'Too many signaling messages sent too quickly. Slow down and retry.',
+        });
+        return;
+      }
+
+      void this.handleAuthenticatedMessage(client, parsed.message);
+    });
+
+    socket.on('close', () => {
+      clearTimeout(authTimer);
+      this.handleSocketClose(socket);
+    });
+
+    socket.on('error', () => {
+      clearTimeout(authTimer);
+      this.handleSocketClose(socket);
+    });
+  }
+
+  private async authenticateSocket(socket: WebSocket, token: string): Promise<boolean> {
+    try {
+      const claims = await this.verifyToken(token);
+      if (!claims?.uid || !claims.email) {
+        this.sendJson(socket, {
+          type: 'error',
+          code: 'UNAUTHORIZED',
+          error: 'Invalid or incomplete authentication token.',
+        });
+        socket.close(4001, 'UNAUTHORIZED');
+        return false;
+      }
+
+      const dbUser = await upsertUserFromAuth(claims.uid, claims.email, {
+        emailVerified: claims.emailVerified === true,
+      });
+
+      if (dbUser.accountStatus !== 'active') {
+        this.sendJson(socket, {
+          type: 'error',
+          code: 'ACCOUNT_RESTRICTED',
+          error: 'This account is not active.',
+        });
+        socket.close(4003, 'ACCOUNT_RESTRICTED');
+        return false;
+      }
+
+      if (dbUser.ageVerificationStatus === 'underage_blocked' || !dbUser.ageVerified18Plus) {
+        this.sendJson(socket, {
+          type: 'error',
+          code: 'AGE_RESTRICTION',
+          error: 'DuetBooth real-time sessions require verified 18+ eligibility.',
+        });
+        socket.close(4003, 'AGE_RESTRICTION');
+        return false;
+      }
+
+      if (!dbUser.onboardingCompleted) {
+        this.sendJson(socket, {
+          type: 'error',
+          code: 'ONBOARDING_REQUIRED',
+          error: 'Complete onboarding before using real-time sessions.',
+        });
+        socket.close(4003, 'ONBOARDING_REQUIRED');
+        return false;
+      }
+
+      // Duplicate connection prevention: supersede any prior socket for this user
+      const existing = this.clientsByUserId.get(dbUser.id);
+      if (existing && existing.socket !== socket) {
+        this.sendJson(existing.socket, {
+          type: 'error',
+          code: 'SUPERSEDED_CONNECTION',
+          error: 'A newer real-time connection replaced this connection.',
+        });
+        // Detach prior socket cleanly before closing so it doesn't trigger reconnect drop logic
+        this.clientBySocket.delete(existing.socket);
+        this.clientsByUserId.delete(dbUser.id);
+        for (const sid of existing.sessionIds) {
+          this.rooms.get(sid)?.delete(dbUser.id);
+        }
+        try {
+          existing.socket.close(4009, 'SUPERSEDED_CONNECTION');
+        } catch {
+          // Ignore already closed socket
+        }
+      }
+
+      const client: AuthenticatedClient = {
+        socket,
+        userId: dbUser.id,
+        authUid: dbUser.authUid,
+        sessionIds: new Set<string>(),
+        isAlive: true,
+        connectedAt: Date.now(),
+      };
+
+      this.clientsByUserId.set(dbUser.id, client);
+      this.clientBySocket.set(socket, client);
+
+      this.sendJson(socket, {
+        type: 'auth:ok',
+        userId: dbUser.id,
+        serverTime: Date.now(),
+      });
+      return true;
+    } catch {
+      this.sendJson(socket, {
+        type: 'error',
+        code: 'UNAUTHORIZED',
+        error: 'Authentication token verification failed.',
+      });
+      socket.close(4001, 'UNAUTHORIZED');
+      return false;
+    }
+  }
+
+  private async handleAuthenticatedMessage(client: AuthenticatedClient, message: ClientWsMessage) {
+    try {
+      switch (message.type) {
+        case 'auth':
+          this.sendJson(client.socket, {
+            type: 'auth:ok',
+            userId: client.userId,
+            serverTime: Date.now(),
+          });
+          return;
+
+        case 'ping':
+          this.sendJson(client.socket, {
+            type: 'pong',
+            clientTime: message.clientTime ?? null,
+            serverTime: Date.now(),
+          });
+          return;
+
+        case 'session:join': {
+          const detail = await joinSessionAsParticipant(client.userId, message.sessionId);
+          // Cancel any pending reconnect timer for this participant
+          const timerKey = `${message.sessionId}:${client.userId}`;
+          const existingTimer = this.reconnectTimers.get(timerKey);
+          if (existingTimer) {
+            clearTimeout(existingTimer);
+            this.reconnectTimers.delete(timerKey);
+          }
+
+          let room = this.rooms.get(message.sessionId);
+          if (!room) {
+            room = new Set<string>();
+            this.rooms.set(message.sessionId, room);
+          }
+          room.add(client.userId);
+          client.sessionIds.add(message.sessionId);
+
+          await this.broadcastSessionState(message.sessionId, [
+            detail.initiatorId,
+            detail.inviteeId,
+          ]);
+          return;
+        }
+
+        case 'session:media_state': {
+          const detail = await updateParticipantMediaAndConsent(client.userId, message.sessionId, {
+            mediaConsentGranted: message.mediaConsentGranted,
+            cameraEnabled: message.cameraEnabled,
+            micEnabled: message.micEnabled,
+            readyForTransport: message.readyForTransport,
+          });
+          await this.broadcastSessionState(message.sessionId, [
+            detail.initiatorId,
+            detail.inviteeId,
+          ]);
+          return;
+        }
+
+        case 'webrtc:offer':
+        case 'webrtc:answer':
+        case 'webrtc:ice_candidate':
+        case 'webrtc:ice_restart': {
+          const authz = await verifySignalingAuthorization(client.userId, message.sessionId);
+          if (!authz.allowed) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: authz.code,
+              error: authz.error,
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          if (!canRelayWebRtcInState(authz.sessionStatus)) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: 'INVALID_SESSION_STATE_FOR_WEBRTC',
+              error: `WebRTC signaling is not permitted while session is "${authz.sessionStatus}".`,
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          if (!authz.bothConsented) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: 'MUTUAL_CONSENT_REQUIRED',
+              error: 'Both participants must explicitly grant session media consent before WebRTC negotiation.',
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          // Advance ready -> connecting automatically once SDP negotiation begins
+          if (authz.sessionStatus === 'ready') {
+            await recordSessionTransportTransition({
+              sessionId: message.sessionId,
+              actorUserId: client.userId,
+              targetStatus: 'connecting',
+              eventType: 'webrtc_negotiation_started',
+            });
+          }
+
+          const peerClient = this.clientsByUserId.get(authz.peerUserId);
+          if (!peerClient) {
+            this.sendJson(client.socket, {
+              type: 'peer:offline',
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          // Relay strictly to the other participant with server-verified fromUserId
+          if (message.type === 'webrtc:offer') {
+            this.sendJson(peerClient.socket, {
+              type: 'webrtc:offer',
+              sessionId: message.sessionId,
+              fromUserId: client.userId,
+              sdp: message.sdp,
+            });
+          } else if (message.type === 'webrtc:answer') {
+            this.sendJson(peerClient.socket, {
+              type: 'webrtc:answer',
+              sessionId: message.sessionId,
+              fromUserId: client.userId,
+              sdp: message.sdp,
+            });
+          } else if (message.type === 'webrtc:ice_candidate') {
+            this.sendJson(peerClient.socket, {
+              type: 'webrtc:ice_candidate',
+              sessionId: message.sessionId,
+              fromUserId: client.userId,
+              candidate: message.candidate,
+            });
+          } else {
+            this.sendJson(peerClient.socket, {
+              type: 'webrtc:ice_restart',
+              sessionId: message.sessionId,
+              fromUserId: client.userId,
+            });
+          }
+          return;
+        }
+
+        case 'webrtc:connection_state': {
+          const authz = await verifySignalingAuthorization(client.userId, message.sessionId);
+          if (!authz.allowed) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: authz.code,
+              error: authz.error,
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          const targetStatus =
+            message.state === 'connected'
+              ? 'connected'
+              : message.state === 'disconnected'
+                ? 'reconnecting'
+                : message.state === 'failed'
+                  ? 'failed'
+                  : 'connecting';
+
+          const updated: SessionDetailView | null = await recordSessionTransportTransition({
+            sessionId: message.sessionId,
+            actorUserId: client.userId,
+            targetStatus,
+            eventType: `webrtc_${message.state}`,
+            endReason: targetStatus === 'failed' ? 'ice_failed' : undefined,
+          });
+
+          if (updated) {
+            await this.broadcastSessionState(message.sessionId, [
+              updated.initiatorId,
+              updated.inviteeId,
+            ]);
+          }
+          return;
+        }
+
+        case 'session:leave': {
+          const terminated = await terminateSessionForParticipant(
+            client.userId,
+            message.sessionId,
+            message.reason ?? 'participant_left'
+          );
+          this.broadcastSessionTerminated(
+            terminated.sessionId,
+            terminated.participantIds,
+            terminated.endReason,
+            'ended'
+          );
+          return;
+        }
+      }
+    } catch (error) {
+      if (error instanceof DomainError) {
+        this.sendJson(client.socket, {
+          type: 'error',
+          code: error.code,
+          error: error.message,
+        });
+      } else {
+        console.error('WebSocket message handling error:', error);
+        this.sendJson(client.socket, {
+          type: 'error',
+          code: 'SIGNALING_ERROR',
+          error: 'Unable to process signaling event.',
+        });
+      }
+    }
+  }
+
+  private handleSocketClose(socket: WebSocket) {
+    const client = this.clientBySocket.get(socket);
+    if (!client) return;
+
+    this.clientBySocket.delete(socket);
+    if (this.clientsByUserId.get(client.userId)?.socket === socket) {
+      this.clientsByUserId.delete(client.userId);
+    }
+
+    const joinedSessions = Array.from(client.sessionIds);
+    client.sessionIds.clear();
+
+    for (const sessionId of joinedSessions) {
+      this.rooms.get(sessionId)?.delete(client.userId);
+      if (this.rooms.get(sessionId)?.size === 0) {
+        this.rooms.delete(sessionId);
+      }
+
+      void this.handleParticipantDisconnect(sessionId, client.userId);
+    }
+  }
+
+  private async handleParticipantDisconnect(sessionId: string, disconnectedUserId: string) {
+    try {
+      const detail = await getSessionDetailForUser(disconnectedUserId, sessionId);
+      if (
+        detail.status === 'ended' ||
+        detail.status === 'failed' ||
+        detail.status === 'expired' ||
+        detail.status === 'invitation_pending'
+      ) {
+        return;
+      }
+
+      // Mark session reconnecting and start grace window
+      const updated = await recordSessionTransportTransition({
+        sessionId,
+        actorUserId: disconnectedUserId,
+        targetStatus: 'reconnecting',
+        eventType: 'participant_disconnected',
+        markActorReconnecting: true,
+      });
+
+      const peerId =
+        detail.initiatorId === disconnectedUserId ? detail.inviteeId : detail.initiatorId;
+
+      if (updated) {
+        await this.broadcastSessionState(sessionId, [detail.initiatorId, detail.inviteeId]);
+      }
+
+      this.notifyUser(peerId, {
+        type: 'peer:reconnecting',
+        sessionId,
+        graceMs: this.reconnectGraceMs,
+      });
+
+      const timerKey = `${sessionId}:${disconnectedUserId}`;
+      const existing = this.reconnectTimers.get(timerKey);
+      if (existing) clearTimeout(existing);
+
+      const timer = setTimeout(() => {
+        this.reconnectTimers.delete(timerKey);
+        void this.expireDisconnectedParticipant(sessionId, disconnectedUserId, peerId);
+      }, this.reconnectGraceMs);
+      timer.unref();
+      this.reconnectTimers.set(timerKey, timer);
+    } catch {
+      // Session may already be deleted or inaccessible
+    }
+  }
+
+  private async expireDisconnectedParticipant(
+    sessionId: string,
+    disconnectedUserId: string,
+    peerId: string
+  ) {
+    try {
+      // If user reconnected back to this session, do nothing
+      const activeClient = this.clientsByUserId.get(disconnectedUserId);
+      if (activeClient && activeClient.sessionIds.has(sessionId)) {
+        return;
+      }
+
+      const failed = await recordSessionTransportTransition({
+        sessionId,
+        actorUserId: disconnectedUserId,
+        targetStatus: 'failed',
+        eventType: 'reconnect_timeout',
+        endReason: 'peer_disconnected',
+      });
+
+      if (failed) {
+        this.broadcastSessionTerminated(
+          sessionId,
+          [disconnectedUserId, peerId],
+          'peer_disconnected',
+          'failed'
+        );
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  private runHeartbeatSweep() {
+    for (const [socket, client] of this.clientBySocket.entries()) {
+      if (!client.isAlive) {
+        try {
+          socket.terminate();
+        } catch {
+          // Ignore
+        }
+        this.handleSocketClose(socket);
+        continue;
+      }
+      client.isAlive = false;
+      try {
+        socket.ping();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private async runExpirationSweep() {
+    try {
+      const expiredList = await expireStaleSessionsAndInvitations();
+      for (const item of expiredList) {
+        this.broadcastSessionTerminated(
+          item.sessionId,
+          [item.initiatorId, item.inviteeId],
+          item.reason,
+          'expired'
+        );
+      }
+    } catch {
+      // Keep periodic sweep resilient
+    }
+  }
+
+  public getStats() {
+    return {
+      connectedUsers: this.clientsByUserId.size,
+      activeRooms: this.rooms.size,
+    };
+  }
+
+  public async shutdown(): Promise<void> {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.expirationTimer) {
+      clearInterval(this.expirationTimer);
+      this.expirationTimer = null;
+    }
+    for (const timer of this.reconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.reconnectTimers.clear();
+
+    if (this.attachedServer && this.upgradeHandler) {
+      this.attachedServer.off('upgrade', this.upgradeHandler);
+      this.attachedServer = null;
+      this.upgradeHandler = null;
+    }
+
+    for (const socket of this.wss.clients) {
+      try {
+        socket.close(1001, 'SERVER_SHUTDOWN');
+      } catch {
+        // Ignore
+      }
+    }
+
+    await new Promise<void>((resolve) => {
+      this.wss.close(() => resolve());
+    });
+
+    this.clientsByUserId.clear();
+    this.clientBySocket.clear();
+    this.rooms.clear();
+  }
+}

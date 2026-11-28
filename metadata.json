@@ -1,0 +1,6 @@
+{
+  "name": "DuetBooth",
+  "description": "A social discovery and collaborative digital photobooth platform for interest-matched connections, synchronized dual capture, creative studio editing, and private-by-default photo galleries.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

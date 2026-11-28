@@ -1,0 +1,336 @@
+import { getPhotoboothLayout } from './layouts';
+import type { PhotoResourceRegistry } from './photo-capture';
+import type {
+  CompositionResult,
+  PhotoboothLayoutDefinition,
+  PhotoboothLayoutId,
+  ShotSlotState,
+} from './types';
+
+export interface CropRect {
+  readonly sx: number;
+  readonly sy: number;
+  readonly sw: number;
+  readonly sh: number;
+}
+
+/**
+ * Pure aspect-preserving center-crop ("cover") calculator.
+ * Guarantees captured photos NEVER stretch or distort regardless of webcam vs. slot aspect ratio.
+ */
+export function computeCoverCropRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetWidth: number,
+  targetHeight: number
+): CropRect {
+  if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+    return { sx: 0, sy: 0, sw: Math.max(1, sourceWidth), sh: Math.max(1, sourceHeight) };
+  }
+
+  const sourceRatio = sourceWidth / sourceHeight;
+  const targetRatio = targetWidth / targetHeight;
+
+  if (Math.abs(sourceRatio - targetRatio) < 1e-4) {
+    return { sx: 0, sy: 0, sw: sourceWidth, sh: sourceHeight };
+  }
+
+  if (sourceRatio > targetRatio) {
+    // Source is wider than target -> crop left & right evenly
+    const sw = sourceHeight * targetRatio;
+    const sx = (sourceWidth - sw) / 2;
+    return { sx, sy: 0, sw, sh: sourceHeight };
+  }
+
+  // Source is taller than target -> crop top & bottom evenly
+  const sh = sourceWidth / targetRatio;
+  const sy = (sourceHeight - sh) / 2;
+  return { sx: 0, sy, sw: sourceWidth, sh };
+}
+
+export interface SlotCompositionPlan {
+  readonly slotIndex: number;
+  readonly label: string;
+  readonly dx: number;
+  readonly dy: number;
+  readonly dw: number;
+  readonly dh: number;
+  readonly hasLocal: boolean;
+  readonly hasRemote: boolean;
+  readonly status: 'dual' | 'local_only' | 'remote_only' | 'missing';
+}
+
+/**
+ * Pure deterministic slot placement plan (unit-testable without DOM Canvas).
+ */
+export function buildCompositionPlan(
+  layoutId: PhotoboothLayoutId,
+  shots: readonly ShotSlotState[]
+): {
+  layout: PhotoboothLayoutDefinition;
+  plans: readonly SlotCompositionPlan[];
+  populatedSlotCount: number;
+  missingSlotIndices: readonly number[];
+  includesRemoteFrames: boolean;
+} {
+  const layout = getPhotoboothLayout(layoutId);
+  const byIndex = new Map<number, ShotSlotState>();
+  for (const s of shots) {
+    byIndex.set(s.shotIndex, s);
+  }
+
+  const plans: SlotCompositionPlan[] = [];
+  const missingSlotIndices: number[] = [];
+  let populatedSlotCount = 0;
+  let includesRemoteFrames = false;
+
+  for (const slotSpec of layout.slots) {
+    const shot = byIndex.get(slotSpec.index);
+    const hasLocal = Boolean(shot?.localFrame);
+    const hasRemote = Boolean(shot?.remotePreviewFrame);
+    if (hasRemote) includesRemoteFrames = true;
+
+    const status: SlotCompositionPlan['status'] =
+      hasLocal && hasRemote
+        ? 'dual'
+        : hasLocal
+          ? 'local_only'
+          : hasRemote
+            ? 'remote_only'
+            : 'missing';
+
+    if (status === 'missing') {
+      missingSlotIndices.push(slotSpec.index);
+    } else {
+      populatedSlotCount += 1;
+    }
+
+    plans.push({
+      slotIndex: slotSpec.index,
+      label: slotSpec.label,
+      dx: Math.round(slotSpec.x * layout.canvasWidth),
+      dy: Math.round(slotSpec.y * layout.canvasHeight),
+      dw: Math.round(slotSpec.w * layout.canvasWidth),
+      dh: Math.round(slotSpec.h * layout.canvasHeight),
+      hasLocal,
+      hasRemote,
+      status,
+    });
+  }
+
+  return {
+    layout,
+    plans,
+    populatedSlotCount,
+    missingSlotIndices,
+    includesRemoteFrames,
+  };
+}
+
+function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to decode captured image frame.'));
+    img.src = url;
+  });
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const crop = computeCoverCropRect(img.naturalWidth || img.width, img.naturalHeight || img.height, dw, dh);
+  ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, dx, dy, dw, dh);
+}
+
+/**
+ * PhotoCompositionService — Phase 5 clean layout composition engine.
+ * - Composes real captured images into any of the 8 approved layouts.
+ * - Preserves slot order and aspect ratios without stretching.
+ * - Handles dual (local + remote stream) or local-only slots cleanly.
+ * - Renders clean neutral placeholders for missing/failed slots without crashing.
+ * - Strictly Phase 5: zero filters, stickers, decorative frames, or Phase 6 editing sliders.
+ */
+export class PhotoCompositionService {
+  private readonly registry: PhotoResourceRegistry;
+
+  constructor(registry: PhotoResourceRegistry) {
+    this.registry = registry;
+  }
+
+  public async compose(params: {
+    layoutId: PhotoboothLayoutId;
+    shots: readonly ShotSlotState[];
+    darkroomStyle?: boolean;
+  }): Promise<CompositionResult> {
+    const planSummary = buildCompositionPlan(params.layoutId, params.shots);
+    const { layout, plans, populatedSlotCount, missingSlotIndices, includesRemoteFrames } =
+      planSummary;
+
+    if (typeof document === 'undefined') {
+      throw new Error('PhotoCompositionService.compose requires a browser canvas environment.');
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = layout.canvasWidth;
+    canvas.height = layout.canvasHeight;
+
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Unable to acquire 2D canvas context for layout composition.');
+      }
+
+      const bgColor = params.darkroomStyle ? '#16181D' : layout.backgroundColor;
+      const slotBg = params.darkroomStyle ? '#1E2027' : layout.slotBackgroundColor;
+      const borderColor = params.darkroomStyle ? '#2E313B' : layout.borderColor;
+      const inkColor = params.darkroomStyle ? '#A1A1AA' : '#57534E';
+
+      // Studio paper canvas background
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, layout.canvasWidth, layout.canvasHeight);
+
+      // Subtle outer hairline border
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1, 1, layout.canvasWidth - 2, layout.canvasHeight - 2);
+
+      const shotMap = new Map<number, ShotSlotState>();
+      for (const s of params.shots) {
+        shotMap.set(s.shotIndex, s);
+      }
+
+      for (const slotPlan of plans) {
+        const { dx, dy, dw, dh } = slotPlan;
+        const shot = shotMap.get(slotPlan.slotIndex);
+
+        ctx.fillStyle = slotBg;
+        ctx.fillRect(dx, dy, dw, dh);
+
+        if (slotPlan.status === 'dual' && shot?.localFrame && shot.remotePreviewFrame) {
+          // Compose both participants cleanly side-by-side inside the shot slot with a crisp 4px seam
+          const seam = 4;
+          const halfW = Math.floor((dw - seam) / 2);
+          try {
+            const [localImg, remoteImg] = await Promise.all([
+              loadImageFromUrl(shot.localFrame.objectUrl),
+              loadImageFromUrl(shot.remotePreviewFrame.objectUrl),
+            ]);
+            drawCoverImage(ctx, localImg, dx, dy, halfW, dh);
+            drawCoverImage(ctx, remoteImg, dx + halfW + seam, dy, dw - halfW - seam, dh);
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(dx + halfW, dy, seam, dh);
+          } catch {
+            this.drawMissingSlot(ctx, dx, dy, dw, dh, slotPlan.slotIndex, 'Frame decode failed', inkColor);
+          }
+        } else if (slotPlan.status === 'local_only' && shot?.localFrame) {
+          try {
+            const img = await loadImageFromUrl(shot.localFrame.objectUrl);
+            drawCoverImage(ctx, img, dx, dy, dw, dh);
+          } catch {
+            this.drawMissingSlot(ctx, dx, dy, dw, dh, slotPlan.slotIndex, 'Frame decode failed', inkColor);
+          }
+        } else if (slotPlan.status === 'remote_only' && shot?.remotePreviewFrame) {
+          try {
+            const img = await loadImageFromUrl(shot.remotePreviewFrame.objectUrl);
+            drawCoverImage(ctx, img, dx, dy, dw, dh);
+          } catch {
+            this.drawMissingSlot(ctx, dx, dy, dw, dh, slotPlan.slotIndex, 'Frame decode failed', inkColor);
+          }
+        } else {
+          this.drawMissingSlot(
+            ctx,
+            dx,
+            dy,
+            dw,
+            dh,
+            slotPlan.slotIndex,
+            shot?.error ? 'Shot failed — retake available' : 'Shot pending',
+            inkColor
+          );
+        }
+
+        // Crisp hairline around slot
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(dx, dy, dw, dh);
+      }
+
+      // Clean minimal studio mark at bottom margin
+      ctx.fillStyle = inkColor;
+      ctx.font = '600 18px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(layout.footerLabel, layout.canvasWidth / 2, layout.canvasHeight - 36);
+
+      const { blob, mimeType } = await new Promise<{ blob: Blob; mimeType: string }>(
+        (resolve, reject) => {
+          canvas.toBlob(
+            (b) => {
+              if (b && b.size > 0) {
+                resolve({ blob: b, mimeType: b.type || 'image/webp' });
+              } else {
+                canvas.toBlob(
+                  (fallback) => {
+                    if (fallback && fallback.size > 0) {
+                      resolve({ blob: fallback, mimeType: fallback.type || 'image/png' });
+                    } else {
+                      reject(new Error('Failed to encode composed photobooth image.'));
+                    }
+                  },
+                  'image/png'
+                );
+              }
+            },
+            'image/webp',
+            0.92
+          );
+        }
+      );
+
+      const objectUrl = this.registry.register(URL.createObjectURL(blob));
+      return {
+        layoutId: params.layoutId,
+        blob,
+        objectUrl,
+        mimeType,
+        width: layout.canvasWidth,
+        height: layout.canvasHeight,
+        populatedSlotCount,
+        totalSlotCount: layout.shotCount,
+        missingSlotIndices,
+        includesRemoteFrames,
+        generatedAtMs: Date.now(),
+      };
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
+  private drawMissingSlot(
+    ctx: CanvasRenderingContext2D,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+    slotIndex: number,
+    caption: string,
+    inkColor: string
+  ) {
+    ctx.save();
+    ctx.fillStyle = inkColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(`Shot ${slotIndex + 1}`, dx + dw / 2, dy + dh / 2 - 14);
+    ctx.font = '400 15px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(caption, dx + dw / 2, dy + dh / 2 + 16);
+    ctx.restore();
+  }
+}

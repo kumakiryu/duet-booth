@@ -1,0 +1,165 @@
+export type PrimaryNavId =
+  | 'home'
+  | 'discover'
+  | 'connections'
+  | 'booth'
+  | 'gallery'
+  | 'profile'
+  | 'settings';
+
+export type ShellKind = 'landing' | 'auth' | 'app';
+
+export type ScreenId =
+  | 'landing'
+  | 'register'
+  | 'login'
+  | 'onboarding'
+  | 'home'
+  | 'discover'
+  | 'connections'
+  | 'connection-requests'
+  | 'connection-session'
+  | 'photobooth'
+  | 'camera-setup'
+  | 'photobooth-live'
+  | 'photo-editor'
+  | 'photo-gallery'
+  | 'profile'
+  | 'settings'
+  | 'privacy-center'
+  | 'safety-center'
+  | 'moderation'
+  | 'not-found';
+
+export interface RouteDefinition {
+  id: Exclude<ScreenId, 'not-found'>;
+  pattern: string;
+  title: string;
+  shell: ShellKind;
+  navId?: PrimaryNavId;
+  requiresAuth: boolean;
+  phaseTarget: string;
+}
+
+export interface RouteMatch {
+  screen: ScreenId;
+  definition: RouteDefinition | null;
+  pathname: string;
+  params: Record<string, string>;
+  searchParams: URLSearchParams;
+  activeNav: PrimaryNavId | null;
+  shell: ShellKind;
+  title: string;
+}
+
+/**
+ * Authoritative registry of all approved DuetBooth screens (16 core screens +
+ * live/hub entry paths) mapped cleanly to their shell and 7-item navigation.
+ */
+export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
+  { id: 'landing', pattern: '/', title: 'DuetBooth — Social Discovery & Digital Photobooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Phase 1' },
+  { id: 'register', pattern: '/register', title: 'Create Account — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
+  { id: 'login', pattern: '/login', title: 'Sign In — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
+  { id: 'onboarding', pattern: '/onboarding', title: 'Complete Setup — DuetBooth', shell: 'auth', requiresAuth: true, phaseTarget: 'Phase 2' },
+  { id: 'home', pattern: '/home', title: 'Home — DuetBooth', shell: 'app', navId: 'home', requiresAuth: true, phaseTarget: 'Phase 2' },
+  { id: 'discover', pattern: '/discover', title: 'Discover — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 3' },
+  { id: 'connections', pattern: '/connections', title: 'Connections — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 3' },
+  { id: 'connection-requests', pattern: '/connections/requests', title: 'Connection Requests — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 3' },
+  { id: 'connection-session', pattern: '/session/:id', title: 'Connection Session — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 4' },
+  { id: 'photobooth', pattern: '/booth', title: 'Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
+  { id: 'camera-setup', pattern: '/booth/setup', title: 'Camera Setup — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
+  { id: 'photobooth-live', pattern: '/booth/live', title: 'Live Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
+  { id: 'photobooth-live', pattern: '/booth/live/:id', title: 'Live Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
+  { id: 'photo-editor', pattern: '/studio/:photoSessionId', title: 'Photo Editor — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 6' },
+  { id: 'photo-gallery', pattern: '/gallery', title: 'My Gallery — DuetBooth', shell: 'app', navId: 'gallery', requiresAuth: true, phaseTarget: 'Phase 7' },
+  { id: 'profile', pattern: '/profile', title: 'Profile — DuetBooth', shell: 'app', navId: 'profile', requiresAuth: true, phaseTarget: 'Phase 2' },
+  { id: 'settings', pattern: '/settings', title: 'Settings — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 1 / Phase 2' },
+  { id: 'privacy-center', pattern: '/settings/privacy', title: 'Privacy Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 2 / Phase 8' },
+  { id: 'safety-center', pattern: '/safety', title: 'Report & Safety Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 8' },
+  { id: 'moderation', pattern: '/moderation', title: 'Moderation Workspace — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 8' },
+];
+
+export interface PrimaryNavItem {
+  id: PrimaryNavId;
+  label: string;
+  path: string;
+  mobilePrimary: boolean;
+}
+
+/**
+ * Approved 7-item main navigation structure from Phase 0 specification.
+ */
+export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
+  { id: 'home', label: 'Home', path: '/home', mobilePrimary: true },
+  { id: 'discover', label: 'Discover', path: '/discover', mobilePrimary: true },
+  { id: 'connections', label: 'Connections', path: '/connections', mobilePrimary: false },
+  { id: 'booth', label: 'Photobooth', path: '/booth', mobilePrimary: true },
+  { id: 'gallery', label: 'My Gallery', path: '/gallery', mobilePrimary: true },
+  { id: 'profile', label: 'Profile', path: '/profile', mobilePrimary: false },
+  { id: 'settings', label: 'Settings', path: '/settings', mobilePrimary: false },
+];
+
+export function normalizePathname(rawPathname: string): string {
+  const withoutQuery = rawPathname.split('?')[0].split('#')[0];
+  if (!withoutQuery || withoutQuery === '/') return '/';
+  const collapsed = withoutQuery.replace(/\/+/g, '/');
+  return collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
+}
+
+function matchPattern(pattern: string, pathname: string): Record<string, string> | null {
+  const patternParts = normalizePathname(pattern).split('/').filter(Boolean);
+  const pathParts = normalizePathname(pathname).split('/').filter(Boolean);
+
+  if (patternParts.length !== pathParts.length) {
+    return null;
+  }
+
+  const params: Record<string, string> = {};
+  for (let i = 0; i < patternParts.length; i += 1) {
+    const pSegment = patternParts[i];
+    const aSegment = pathParts[i];
+    if (pSegment.startsWith(':')) {
+      const key = pSegment.slice(1);
+      try {
+        params[key] = decodeURIComponent(aSegment);
+      } catch {
+        params[key] = aSegment;
+      }
+    } else if (pSegment !== aSegment) {
+      return null;
+    }
+  }
+  return params;
+}
+
+export function matchRoute(rawPathname: string, rawSearch = ''): RouteMatch {
+  const pathname = normalizePathname(rawPathname);
+  const searchParams = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch);
+
+  for (const definition of ROUTE_DEFINITIONS) {
+    const params = matchPattern(definition.pattern, pathname);
+    if (params) {
+      return {
+        screen: definition.id,
+        definition,
+        pathname,
+        params,
+        searchParams,
+        activeNav: definition.navId ?? null,
+        shell: definition.shell,
+        title: definition.title,
+      };
+    }
+  }
+
+  return {
+    screen: 'not-found',
+    definition: null,
+    pathname,
+    params: {},
+    searchParams,
+    activeNav: null,
+    shell: 'app',
+    title: 'Page Not Found — DuetBooth',
+  };
+}

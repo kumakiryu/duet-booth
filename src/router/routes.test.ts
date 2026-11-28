@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PRIMARY_NAV_ITEMS, matchRoute, normalizePathname } from './routes';
+
+test('PRIMARY_NAV_ITEMS defines exact 7 approved navigation destinations', () => {
+  assert.deepEqual(
+    PRIMARY_NAV_ITEMS.map((item) => item.label),
+    ['Home', 'Discover', 'Connections', 'Photobooth', 'My Gallery', 'Profile', 'Settings']
+  );
+});
+
+test('normalizePathname cleans trailing slashes and duplicate separators', () => {
+  assert.equal(normalizePathname('/'), '/');
+  assert.equal(normalizePathname('/home/'), '/home');
+  assert.equal(normalizePathname('/settings//privacy///'), '/settings/privacy');
+  assert.equal(normalizePathname('/discover?tag=film#top'), '/discover');
+});
+
+test('matchRoute resolves all static Phase 0 screens with correct shell and activeNav', () => {
+  const cases: Array<[string, string, string, string | null]> = [
+    ['/', 'landing', 'landing', null],
+    ['/register', 'register', 'auth', null],
+    ['/login', 'login', 'auth', null],
+    ['/onboarding', 'onboarding', 'auth', null],
+    ['/home', 'home', 'app', 'home'],
+    ['/discover', 'discover', 'app', 'discover'],
+    ['/connections', 'connections', 'app', 'connections'],
+    ['/connections/requests', 'connection-requests', 'app', 'connections'],
+    ['/booth', 'photobooth', 'app', 'booth'],
+    ['/booth/setup', 'camera-setup', 'app', 'booth'],
+    ['/booth/live', 'photobooth-live', 'app', 'booth'],
+    ['/gallery', 'photo-gallery', 'app', 'gallery'],
+    ['/profile', 'profile', 'app', 'profile'],
+    ['/settings', 'settings', 'app', 'settings'],
+    ['/settings/privacy', 'privacy-center', 'app', 'settings'],
+    ['/safety', 'safety-center', 'app', 'settings'],
+  ];
+
+  for (const [path, expectedScreen, expectedShell, expectedNav] of cases) {
+    const match = matchRoute(path);
+    assert.equal(match.screen, expectedScreen, `screen mismatch for ${path}`);
+    assert.equal(match.shell, expectedShell, `shell mismatch for ${path}`);
+    assert.equal(match.activeNav, expectedNav, `activeNav mismatch for ${path}`);
+  }
+});
+
+test('matchRoute extracts dynamic URL parameters and decodes URI components', () => {
+  const sessionMatch = matchRoute('/session/sess-42');
+  assert.equal(sessionMatch.screen, 'connection-session');
+  assert.equal(sessionMatch.params.id, 'sess-42');
+  assert.equal(sessionMatch.activeNav, 'connections');
+
+  const liveMatch = matchRoute('/booth/live/room%20alpha');
+  assert.equal(liveMatch.screen, 'photobooth-live');
+  assert.equal(liveMatch.params.id, 'room alpha');
+  assert.equal(liveMatch.activeNav, 'booth');
+
+  const studioMatch = matchRoute('/studio/strip-99', '?layout=polaroid');
+  assert.equal(studioMatch.screen, 'photo-editor');
+  assert.equal(studioMatch.params.photoSessionId, 'strip-99');
+  assert.equal(studioMatch.searchParams.get('layout'), 'polaroid');
+});
+
+test('matchRoute returns not-found for unknown paths', () => {
+  const unknown = matchRoute('/nonexistent/route');
+  assert.equal(unknown.screen, 'not-found');
+  assert.equal(unknown.definition, null);
+  assert.equal(unknown.activeNav, null);
+});

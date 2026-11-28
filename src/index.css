@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * DuetBooth Design Token System — Phase 1 Foundation
+ * Themes: Warm Studio Light (default) & Darkroom Capture Mode (.dark)
+ * Distribution: 60% neutral canvas, 30% structural surfaces, 10% focal accents
+ */
+:root {
+  /* Surfaces */
+  --color-canvas: #F8F7F4;
+  --color-surface: #FFFFFF;
+  --color-subtle: #F1EFEA;
+  --color-surface-hover: #ECEAE3;
+
+  /* Ink & Borders */
+  --color-ink: #141416;
+  --color-ink-secondary: #44403C;
+  --color-muted: #6B6660;
+  --color-hairline: #E5E2DC;
+  --color-hairline-strong: #D6D2C9;
+
+  /* Focal Accents (10% budget) */
+  --color-shutter: #E11D48;
+  --color-shutter-hover: #BE123C;
+  --color-shutter-ink: #FFFFFF;
+  --color-shutter-tint: #FFF1F2;
+
+  --color-cobalt: #2563EB;
+  --color-cobalt-tint: #EFF6FF;
+
+  /* Semantic States */
+  --color-consent: #059669;
+  --color-consent-tint: #ECFDF5;
+  --color-warning: #B45309;
+  --color-warning-tint: #FFFBEB;
+  --color-danger: #DC2626;
+  --color-danger-tint: #FEF2F2;
+
+  /* Shadows (Single-elevation restraint) */
+  --shadow-card: 0 1px 2px rgba(20, 20, 22, 0.04), 0 4px 16px rgba(20, 20, 22, 0.03);
+  --shadow-overlay: 0 16px 40px rgba(20, 20, 22, 0.14);
+
+  /* Focus Ring */
+  --ring-focus: #2563EB;
+}
+
+.dark {
+  /* Darkroom Capture Mode — low glare for accurate color & webcam lighting */
+  --color-canvas: #0E0F12;
+  --color-surface: #16181D;
+  --color-subtle: #1E2027;
+  --color-surface-hover: #262932;
+
+  /* Ink & Borders */
+  --color-ink: #F4F4F5;
+  --color-ink-secondary: #D4D4D8;
+  --color-muted: #9B9DA6;
+  --color-hairline: #272A33;
+  --color-hairline-strong: #373B47;
+
+  /* Focal Accents */
+  --color-shutter: #F43F5E;
+  --color-shutter-hover: #FB7185;
+  --color-shutter-ink: #FFFFFF;
+  --color-shutter-tint: rgba(244, 63, 94, 0.14);
+
+  --color-cobalt: #60A5FA;
+  --color-cobalt-tint: rgba(96, 165, 250, 0.14);
+
+  /* Semantic States */
+  --color-consent: #34D399;
+  --color-consent-tint: rgba(52, 211, 153, 0.14);
+  --color-warning: #FBBF24;
+  --color-warning-tint: rgba(251, 191, 36, 0.14);
+  --color-danger: #F87171;
+  --color-danger-tint: rgba(248, 113, 113, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
+  --shadow-overlay: 0 20px 48px rgba(0, 0, 0, 0.6);
+
+  --ring-focus: #60A5FA;
+}
+
+@theme inline {
+  --font-display: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: var(--color-canvas);
+  --color-surface: var(--color-surface);
+  --color-subtle: var(--color-subtle);
+  --color-surface-hover: var(--color-surface-hover);
+
+  --color-ink: var(--color-ink);
+  --color-ink-secondary: var(--color-ink-secondary);
+  --color-muted: var(--color-muted);
+  --color-hairline: var(--color-hairline);
+  --color-hairline-strong: var(--color-hairline-strong);
+
+  --color-shutter: var(--color-shutter);
+  --color-shutter-hover: var(--color-shutter-hover);
+  --color-shutter-ink: var(--color-shutter-ink);
+  --color-shutter-tint: var(--color-shutter-tint);
+
+  --color-cobalt: var(--color-cobalt);
+  --color-cobalt-tint: var(--color-cobalt-tint);
+
+  --color-consent: var(--color-consent);
+  --color-consent-tint: var(--color-consent-tint);
+  --color-warning: var(--color-warning);
+  --color-warning-tint: var(--color-warning-tint);
+  --color-danger: var(--color-danger);
+  --color-danger-tint: var(--color-danger-tint);
+
+  --shadow-card: var(--shadow-card);
+  --shadow-overlay: var(--shadow-overlay);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    scroll-behavior: smooth;
+  }
+
+  .dark body {
+    letter-spacing: 0.01em;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring-focus);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

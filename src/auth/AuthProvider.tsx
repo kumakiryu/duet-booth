@@ -1,0 +1,337 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { onIdTokenChanged, type User as FirebaseUser } from 'firebase/auth';
+import {
+  auth,
+  createUserWithEmailAndPassword,
+  formatFirebaseAuthError,
+  googleAuthProvider,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+} from '../lib/firebase';
+import type { BoothModeId, ConnectionIntent } from '../lib/validation';
+
+export interface InterestCatalogItem {
+  id: string;
+  slug: string;
+  label: string;
+  category: string;
+  iconName: string;
+  sortOrder?: number;
+}
+
+export interface AccountBundle {
+  account: {
+    id: string;
+    email: string;
+    ageVerified18Plus: boolean;
+    ageVerificationStatus: 'unverified' | 'verified_18_plus' | 'underage_blocked';
+    onboardingCompleted: boolean;
+    accountStatus: 'active' | 'restricted' | 'suspended' | 'disabled' | 'deleted';
+    restrictionReason?: string | null;
+    restrictionExpiresAt?: string | null;
+    warningCount?: number;
+    role: 'member' | 'moderator' | 'admin';
+    createdAt: string;
+  };
+  profile: {
+    username: string;
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+    preferredBoothModes: string[];
+    connectionIntent: string;
+    availabilityStatus: string;
+    updatedAt: string;
+  } | null;
+  interests: Array<{
+    id: string;
+    slug: string;
+    label: string;
+    category: string;
+    iconName: string;
+  }>;
+  privacy: {
+    profileVisibility: string;
+    showOnlineStatus: string;
+    allowSessionInvitesFrom: string;
+    defaultCameraResolution: string;
+    defaultMicMuted: boolean;
+    requireSaveApproval: boolean;
+    photoRetentionDays: number | null;
+    updatedAt: string;
+  };
+  blockedCount: number;
+}
+
+export interface BlockedAccountItem {
+  blockedUserId: string;
+  username: string;
+  displayName: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export class ApiRequestError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const BOOTH_MODE_LABELS: Record<BoothModeId, string> = {
+  classic_two_panel: 'Classic 2-Panel',
+  vertical_split: 'Vertical Split',
+  horizontal_split: 'Horizontal Split',
+  four_frame_strip: '4-Frame Strip',
+  polaroid: 'Polaroid Frame',
+  collage: 'Collage Grid',
+  minimalist_studio: 'Minimalist Studio',
+  custom_creative: 'Custom Creative',
+};
+
+export const CONNECTION_INTENT_LABELS: Record<ConnectionIntent, string> = {
+  creative_hangout: 'Creative Hangout',
+  make_friends: 'Make New Friends',
+  photo_buddies: 'Photobooth Buddies',
+  shared_hobbies: 'Shared Hobbies',
+};
+
+interface AuthContextValue {
+  firebaseUser: FirebaseUser | null;
+  accountBundle: AccountBundle | null;
+  authLoading: boolean;
+  syncError: string | null;
+  signInWithGoogle: () => Promise<AccountBundle>;
+  signInWithEmail: (email: string, password: string) => Promise<AccountBundle>;
+  registerWithEmail: (email: string, password: string) => Promise<AccountBundle>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refreshAccount: () => Promise<AccountBundle | null>;
+  setAccountBundle: (bundle: AccountBundle | null) => void;
+  apiFetch: <T>(path: string, init?: RequestInit) => Promise<T>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+async function performAuthorizedFetch<T>(
+  user: FirebaseUser | null,
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (user) {
+    // Firebase ID token stays strictly in memory via Firebase Auth SDK
+    const token = await user.getIdToken();
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(path, {
+    ...init,
+    headers,
+  });
+
+  const text = await response.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    const errPayload = data as { error?: string; code?: string } | null;
+    throw new ApiRequestError(
+      response.status,
+      errPayload?.code ?? 'REQUEST_FAILED',
+      errPayload?.error ?? `Request failed with status ${response.status}.`
+    );
+  }
+
+  return data as T;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [accountBundle, setAccountBundle] = useState<AccountBundle | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const syncWithBackend = useCallback(async (user: FirebaseUser): Promise<AccountBundle> => {
+    const bundle = await performAuthorizedFetch<AccountBundle>(user, '/api/auth/sync', {
+      method: 'POST',
+    });
+    setAccountBundle(bundle);
+    setSyncError(null);
+    return bundle;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onIdTokenChanged(auth, async (user) => {
+      if (!active) return;
+      setFirebaseUser(user);
+
+      if (!user) {
+        setAccountBundle(null);
+        setSyncError(null);
+        setAuthLoading(false);
+        return;
+      }
+
+      try {
+        const bundle = await performAuthorizedFetch<AccountBundle>(user, '/api/auth/sync', {
+          method: 'POST',
+        });
+        if (!active) return;
+        setAccountBundle(bundle);
+        setSyncError(null);
+      } catch (err) {
+        if (!active) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to synchronize your account with the server.';
+        setSyncError(message);
+      } finally {
+        if (active) {
+          setAuthLoading(false);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const apiFetch = useCallback(
+    async <T,>(path: string, init?: RequestInit): Promise<T> => {
+      const currentUser = auth.currentUser ?? firebaseUser;
+      return performAuthorizedFetch<T>(currentUser, path, init);
+    },
+    [firebaseUser]
+  );
+
+  const refreshAccount = useCallback(async (): Promise<AccountBundle | null> => {
+    const currentUser = auth.currentUser ?? firebaseUser;
+    if (!currentUser) {
+      setAccountBundle(null);
+      return null;
+    }
+    const bundle = await performAuthorizedFetch<AccountBundle>(currentUser, '/api/me');
+    setAccountBundle(bundle);
+    setSyncError(null);
+    return bundle;
+  }, [firebaseUser]);
+
+  const signInWithGoogle = useCallback(async (): Promise<AccountBundle> => {
+    try {
+      const credential = await signInWithPopup(auth, googleAuthProvider);
+      return await syncWithBackend(credential.user);
+    } catch (error) {
+      if (error instanceof ApiRequestError) throw error;
+      throw new Error(formatFirebaseAuthError(error));
+    }
+  }, [syncWithBackend]);
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<AccountBundle> => {
+      try {
+        const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+        return await syncWithBackend(credential.user);
+      } catch (error) {
+        if (error instanceof ApiRequestError) throw error;
+        throw new Error(formatFirebaseAuthError(error));
+      }
+    },
+    [syncWithBackend]
+  );
+
+  const registerWithEmail = useCallback(
+    async (email: string, password: string): Promise<AccountBundle> => {
+      try {
+        const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        return await syncWithBackend(credential.user);
+      } catch (error) {
+        if (error instanceof ApiRequestError) throw error;
+        throw new Error(formatFirebaseAuthError(error));
+      }
+    },
+    [syncWithBackend]
+  );
+
+  const sendPasswordReset = useCallback(async (email: string): Promise<void> => {
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch (error) {
+      throw new Error(formatFirebaseAuthError(error));
+    }
+  }, []);
+
+  const logout = useCallback(async (): Promise<void> => {
+    await signOut(auth);
+    setAccountBundle(null);
+    setSyncError(null);
+  }, []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      firebaseUser,
+      accountBundle,
+      authLoading,
+      syncError,
+      signInWithGoogle,
+      signInWithEmail,
+      registerWithEmail,
+      sendPasswordReset,
+      logout,
+      refreshAccount,
+      setAccountBundle,
+      apiFetch,
+    }),
+    [
+      firebaseUser,
+      accountBundle,
+      authLoading,
+      syncError,
+      signInWithGoogle,
+      signInWithEmail,
+      registerWithEmail,
+      sendPasswordReset,
+      logout,
+      refreshAccount,
+      apiFetch,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}
