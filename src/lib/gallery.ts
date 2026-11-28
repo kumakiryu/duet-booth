@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { PHOTOBOOTH_LAYOUTS } from './photobooth/layouts';
+import { PHOTOBOOTH_LAYOUTS } from './photobooth/layouts.ts';
 
 export const ALLOWED_MEDIA_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 export type AllowedMediaMimeType = (typeof ALLOWED_MEDIA_MIME_TYPES)[number];

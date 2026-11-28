@@ -2,7 +2,7 @@ import type {
   LayoutSlotSpec,
   PhotoboothLayoutDefinition,
   PhotoboothLayoutId,
-} from './types';
+} from './types.ts';
 
 function slot(
   index: number,
