@@ -12,10 +12,13 @@ import {
   auth,
   createUserWithEmailAndPassword,
   formatFirebaseAuthError,
+  getRedirectResult,
   googleAuthProvider,
+  isSameOriginAuthDomain,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/runtime-config';
@@ -117,7 +120,7 @@ interface AuthContextValue {
   accountBundle: AccountBundle | null;
   authLoading: boolean;
   syncError: string | null;
-  signInWithGoogle: () => Promise<AccountBundle>;
+  signInWithGoogle: () => Promise<AccountBundle | null>;
   signInWithEmail: (email: string, password: string) => Promise<AccountBundle>;
   registerWithEmail: (email: string, password: string) => Promise<AccountBundle>;
   sendPasswordReset: (email: string) => Promise<void>;
@@ -188,13 +191,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+
+    void getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      setSyncError(formatFirebaseAuthError(err));
+    });
+
     const unsubscribe = onIdTokenChanged(auth, async (user) => {
       if (!active) return;
       setFirebaseUser(user);
 
       if (!user) {
         setAccountBundle(null);
-        setSyncError(null);
         setAuthLoading(false);
         return;
       }
@@ -246,12 +254,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return bundle;
   }, [firebaseUser]);
 
-  const signInWithGoogle = useCallback(async (): Promise<AccountBundle> => {
+  const signInWithGoogle = useCallback(async (): Promise<AccountBundle | null> => {
     try {
       const credential = await signInWithPopup(auth, googleAuthProvider);
       return await syncWithBackend(credential.user);
     } catch (error) {
       if (error instanceof ApiRequestError) throw error;
+      const code = (error as { code?: string } | null)?.code ?? '';
+      if (
+        isSameOriginAuthDomain &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          window.sessionStorage.setItem('duetbooth_google_redirect_pending', '1');
+        } catch {
+          // Ignore storage unavailability; redirect still proceeds
+        }
+        try {
+          await signInWithRedirect(auth, googleAuthProvider);
+          return null;
+        } catch (redirectError) {
+          throw new Error(formatFirebaseAuthError(redirectError));
+        }
+      }
       throw new Error(formatFirebaseAuthError(error));
     }
   }, [syncWithBackend]);

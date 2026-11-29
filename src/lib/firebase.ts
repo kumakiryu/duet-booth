@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -10,8 +12,21 @@ import {
   type AuthError,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { resolveFirebaseAuthDomain } from './runtime-config';
 
-const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+const effectiveAuthDomain = resolveFirebaseAuthDomain(firebaseConfig.authDomain);
+
+export const isSameOriginAuthDomain =
+  typeof window !== 'undefined' &&
+  Boolean(window.location?.host) &&
+  effectiveAuthDomain.toLowerCase() === window.location.host.toLowerCase();
+
+const app = getApps().length
+  ? getApps()[0]
+  : initializeApp({
+      ...firebaseConfig,
+      authDomain: effectiveAuthDomain,
+    });
 
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
@@ -19,6 +34,8 @@ googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
 export {
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -34,8 +51,16 @@ export function formatFirebaseAuthError(error: unknown): string {
   switch (code) {
     case 'auth/popup-closed-by-user':
       return 'Sign-in popup was closed before finishing. Try again when ready.';
+    case 'auth/cancelled-popup-request':
+      return 'Another sign-in window is already open. Finish that prompt or try again.';
     case 'auth/popup-blocked':
-      return 'Your browser blocked the Google sign-in window. Allow popups for this site and retry.';
+      return 'Your browser blocked the Google sign-in window. Allow popups in Chrome/Safari or sign in with Email & Password.';
+    case 'auth/redirect-cancelled-by-user':
+      return 'Google sign-in was canceled before finishing. Try again when ready.';
+    case 'auth/missing-initial-state':
+      return 'Your browser cleared temporary sign-in storage. Retry in a standard Chrome or Safari tab (outside Incognito or in-app browsers).';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'This browser environment restricts sign-in windows. Open DuetBooth directly in Chrome or Safari and try again.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':

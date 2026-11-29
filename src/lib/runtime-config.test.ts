@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  normalizeAuthDomainHost,
   normalizeHttpBaseUrl,
   normalizeWsBaseUrl,
   resolveApiUrl,
+  resolveFirebaseAuthDomain,
   resolveWsUrl,
 } from './runtime-config.ts';
 
@@ -43,4 +45,20 @@ test('runtime-config honors explicit VITE_WS_BASE_URL and rejects unsafe schemes
     ),
     'wss://ws.example.com/ws'
   );
+});
+
+test('resolveFirebaseAuthDomain preserves default authDomain unless VITE_FIREBASE_AUTH_DOMAIN is explicitly set', () => {
+  const fallback = 'oval-graph-w40px.firebaseapp.com';
+  assert.equal(resolveFirebaseAuthDomain(fallback, {}), fallback);
+  assert.equal(
+    resolveFirebaseAuthDomain(fallback, { VITE_FIREBASE_AUTH_DOMAIN: 'duet-booth.vercel.app' }),
+    'duet-booth.vercel.app'
+  );
+  assert.equal(
+    resolveFirebaseAuthDomain(fallback, {
+      VITE_FIREBASE_AUTH_DOMAIN: 'https://auth.duetbooth.app/',
+    }),
+    'auth.duetbooth.app'
+  );
+  assert.equal(normalizeAuthDomainHost('javascript:alert(1)'), '');
 });

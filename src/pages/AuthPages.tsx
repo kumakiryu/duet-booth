@@ -48,6 +48,7 @@ export function LoginPage() {
   const {
     firebaseUser,
     accountBundle,
+    syncError,
     signInWithGoogle,
     signInWithEmail,
     sendPasswordReset,
@@ -70,11 +71,36 @@ export function LoginPage() {
     null
   );
 
+  useEffect(() => {
+    if (syncError && !formError) {
+      setFormError(syncError);
+    }
+  }, [syncError, formError]);
+
+  useEffect(() => {
+    if (!firebaseUser || !accountBundle) return;
+    let pending = false;
+    try {
+      pending = window.sessionStorage.getItem('duetbooth_google_redirect_pending') === '1';
+      if (pending) {
+        window.sessionStorage.removeItem('duetbooth_google_redirect_pending');
+      }
+    } catch {
+      pending = false;
+    }
+    if (pending) {
+      navigate(destinationForBundle(accountBundle));
+    }
+  }, [firebaseUser, accountBundle, navigate]);
+
   const handleGoogleSignIn = async () => {
     setFormError('');
     setGoogleLoading(true);
     try {
       const bundle = await signInWithGoogle();
+      if (!bundle) {
+        return;
+      }
       pushToast({
         tone: 'success',
         title: 'Signed in with Google',
@@ -321,7 +347,7 @@ export function LoginPage() {
 export function RegisterPage() {
   const { navigate } = useRouter();
   const { pushToast } = useToast();
-  const { signInWithGoogle, registerWithEmail } = useAuth();
+  const { firebaseUser, accountBundle, syncError, signInWithGoogle, registerWithEmail } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -337,11 +363,36 @@ export function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
+  useEffect(() => {
+    if (syncError && !formError) {
+      setFormError(syncError);
+    }
+  }, [syncError, formError]);
+
+  useEffect(() => {
+    if (!firebaseUser || !accountBundle) return;
+    let pending = false;
+    try {
+      pending = window.sessionStorage.getItem('duetbooth_google_redirect_pending') === '1';
+      if (pending) {
+        window.sessionStorage.removeItem('duetbooth_google_redirect_pending');
+      }
+    } catch {
+      pending = false;
+    }
+    if (pending) {
+      navigate(destinationForBundle(accountBundle));
+    }
+  }, [firebaseUser, accountBundle, navigate]);
+
   const handleGoogleSignUp = async () => {
     setFormError('');
     setGoogleLoading(true);
     try {
       const bundle = await signInWithGoogle();
+      if (!bundle) {
+        return;
+      }
       pushToast({
         tone: 'success',
         title: 'Google account connected',

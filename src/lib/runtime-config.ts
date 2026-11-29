@@ -6,6 +6,7 @@
 export interface RuntimeUrlEnv {
   VITE_API_BASE_URL?: string;
   VITE_WS_BASE_URL?: string;
+  VITE_FIREBASE_AUTH_DOMAIN?: string;
 }
 
 function readViteEnv(): RuntimeUrlEnv {
@@ -14,6 +15,7 @@ function readViteEnv(): RuntimeUrlEnv {
     return {
       VITE_API_BASE_URL: metaEnv?.VITE_API_BASE_URL,
       VITE_WS_BASE_URL: metaEnv?.VITE_WS_BASE_URL,
+      VITE_FIREBASE_AUTH_DOMAIN: metaEnv?.VITE_FIREBASE_AUTH_DOMAIN,
     };
   } catch {
     return {};
@@ -108,4 +110,42 @@ export function resolveWsUrl(
   }
 
   return 'ws://localhost:3000/ws';
+}
+
+const SAFE_AUTH_HOST_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/;
+
+/**
+ * Normalizes a Firebase authDomain string (accepts host or full https:// URL).
+ */
+export function normalizeAuthDomainHost(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  let candidate = trimmed;
+  if (/^https?:\/\//i.test(candidate)) {
+    try {
+      candidate = new URL(candidate).host;
+    } catch {
+      return '';
+    }
+  }
+  candidate = candidate.replace(/\/+$/, '').toLowerCase();
+  return SAFE_AUTH_HOST_RE.test(candidate) ? candidate : '';
+}
+
+/**
+ * Resolves the Firebase Auth domain:
+ * 1. Explicit `VITE_FIREBASE_AUTH_DOMAIN` if configured (e.g. `duet-booth.vercel.app` once
+ *    `https://duet-booth.vercel.app/__/auth/handler` is registered on your OAuth Web Client).
+ * 2. Default `firebaseConfig.authDomain` otherwise, preserving compatibility with managed
+ *    Firebase projects where OAuth redirect URIs cannot be modified.
+ */
+export function resolveFirebaseAuthDomain(
+  defaultAuthDomain: string,
+  env: RuntimeUrlEnv = readViteEnv()
+): string {
+  const explicit = normalizeAuthDomainHost(env.VITE_FIREBASE_AUTH_DOMAIN);
+  if (explicit) {
+    return explicit;
+  }
+  return defaultAuthDomain;
 }
