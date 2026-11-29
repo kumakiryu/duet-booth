@@ -1,0 +1,435 @@
+-- Auto-generated idempotent DuetBooth PostgreSQL schema bootstrap
+CREATE TABLE IF NOT EXISTS "blocks" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"blocker_id" uuid NOT NULL,
+	"blocked_id" uuid NOT NULL,
+	"reason" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "blocks_no_self_block_check" CHECK ("blocks"."blocker_id" <> "blocks"."blocked_id")
+);
+
+CREATE TABLE IF NOT EXISTS "connection_requests" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"sender_id" uuid NOT NULL,
+	"recipient_id" uuid NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"note" text DEFAULT '' NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"responded_at" timestamp with time zone,
+	CONSTRAINT "connection_requests_no_self_check" CHECK ("connection_requests"."sender_id" <> "connection_requests"."recipient_id"),
+	CONSTRAINT "connection_requests_status_check" CHECK ("connection_requests"."status" IN ('pending', 'accepted', 'declined', 'canceled', 'expired')),
+	CONSTRAINT "connection_requests_note_len_check" CHECK (char_length("connection_requests"."note") <= 200)
+);
+
+CREATE TABLE IF NOT EXISTS "connections" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_a_id" uuid NOT NULL,
+	"user_b_id" uuid NOT NULL,
+	"favorite_by_a" boolean DEFAULT false NOT NULL,
+	"favorite_by_b" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "connections_canonical_order_check" CHECK ("connections"."user_a_id" < "connections"."user_b_id")
+);
+
+CREATE TABLE IF NOT EXISTS "interests" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"slug" text NOT NULL,
+	"label" text NOT NULL,
+	"category" text NOT NULL,
+	"icon_name" text NOT NULL,
+	"sort_order" integer DEFAULT 0 NOT NULL,
+	CONSTRAINT "interests_slug_unique" UNIQUE("slug")
+);
+
+CREATE TABLE IF NOT EXISTS "moderation_actions" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"report_id" uuid,
+	"target_user_id" uuid NOT NULL,
+	"target_photo_id" uuid,
+	"target_share_id" uuid,
+	"moderator_id" uuid,
+	"action_type" text NOT NULL,
+	"reason" text NOT NULL,
+	"expires_at" timestamp with time zone,
+	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "moderation_actions_type_check" CHECK ("moderation_actions"."action_type" IN ('dismiss_report', 'mark_reviewed', 'request_additional_review', 'warning', 'restrict_account', 'suspend_account', 'disable_account', 'reinstate_account', 'restrict_media', 'restore_media', 'revoke_share')),
+	CONSTRAINT "moderation_actions_reason_len_check" CHECK (char_length("moderation_actions"."reason") BETWEEN 1 AND 1000)
+);
+
+CREATE TABLE IF NOT EXISTS "photo_assets" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"owner_user_id" uuid NOT NULL,
+	"media_category" text NOT NULL,
+	"status" text DEFAULT 'uploaded' NOT NULL,
+	"mime_type" text NOT NULL,
+	"byte_size" integer NOT NULL,
+	"width" integer NOT NULL,
+	"height" integer NOT NULL,
+	"storage_provider" text NOT NULL,
+	"storage_key" text NOT NULL,
+	"checksum_sha256" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone,
+	CONSTRAINT "photo_assets_storage_key_unique" UNIQUE("storage_key"),
+	CONSTRAINT "photo_assets_category_check" CHECK ("photo_assets"."media_category" IN ('original_capture', 'photobooth_composition', 'edited_composition', 'exported_image', 'thumbnail', 'avatar')),
+	CONSTRAINT "photo_assets_status_check" CHECK ("photo_assets"."status" IN ('pending_upload', 'uploaded', 'deleting', 'deleted', 'cleanup_pending')),
+	CONSTRAINT "photo_assets_mime_check" CHECK ("photo_assets"."mime_type" IN ('image/webp', 'image/png', 'image/jpeg')),
+	CONSTRAINT "photo_assets_size_check" CHECK ("photo_assets"."byte_size" > 0 AND "photo_assets"."byte_size" <= 10485760),
+	CONSTRAINT "photo_assets_dimensions_check" CHECK ("photo_assets"."width" >= 16 AND "photo_assets"."width" <= 8192 AND "photo_assets"."height" >= 16 AND "photo_assets"."height" <= 8192),
+	CONSTRAINT "photo_assets_storage_provider_check" CHECK ("photo_assets"."storage_provider" IN ('supabase', 'gcs', 'local_private'))
+);
+
+CREATE TABLE IF NOT EXISTS "photo_cleanup_jobs" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"storage_provider" text NOT NULL,
+	"storage_key" text NOT NULL,
+	"reason" text NOT NULL,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"last_error" text,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "photo_cleanup_jobs_reason_check" CHECK ("photo_cleanup_jobs"."reason" IN ('upload_rollback', 'photo_delete', 'account_delete', 'retention_expired')),
+	CONSTRAINT "photo_cleanup_jobs_status_check" CHECK ("photo_cleanup_jobs"."status" IN ('pending', 'completed', 'failed'))
+);
+
+CREATE TABLE IF NOT EXISTS "photo_consents" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"photo_id" uuid NOT NULL,
+	"share_id" uuid,
+	"consent_type" text NOT NULL,
+	"actor_user_id" uuid NOT NULL,
+	"intended_recipient_user_id" uuid,
+	"decision" text DEFAULT 'pending' NOT NULL,
+	"decided_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "photo_consents_type_check" CHECK ("photo_consents"."consent_type" IN ('owner_save', 'dual_save_co_participant', 'owner_share', 'recipient_share_consent', 'co_participant_share_consent')),
+	CONSTRAINT "photo_consents_decision_check" CHECK ("photo_consents"."decision" IN ('pending', 'approved', 'declined', 'revoked'))
+);
+
+CREATE TABLE IF NOT EXISTS "photo_shares" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"photo_id" uuid NOT NULL,
+	"owner_user_id" uuid NOT NULL,
+	"recipient_user_id" uuid NOT NULL,
+	"requires_dual_consent" boolean DEFAULT false NOT NULL,
+	"co_participant_user_id" uuid,
+	"status" text DEFAULT 'pending_consent' NOT NULL,
+	"note" text DEFAULT '' NOT NULL,
+	"shared_at" timestamp with time zone,
+	"revoked_at" timestamp with time zone,
+	"revoked_by_user_id" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "photo_shares_no_self_share_check" CHECK ("photo_shares"."owner_user_id" <> "photo_shares"."recipient_user_id"),
+	CONSTRAINT "photo_shares_status_check" CHECK ("photo_shares"."status" IN ('pending_consent', 'active', 'declined', 'revoked', 'removed_by_recipient')),
+	CONSTRAINT "photo_shares_note_len_check" CHECK (char_length("photo_shares"."note") <= 200)
+);
+
+CREATE TABLE IF NOT EXISTS "photos" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"owner_user_id" uuid NOT NULL,
+	"session_id" uuid,
+	"co_participant_user_id" uuid,
+	"capture_mode" text DEFAULT 'solo' NOT NULL,
+	"media_category" text DEFAULT 'photobooth_composition' NOT NULL,
+	"layout_id" text NOT NULL,
+	"title" text DEFAULT '' NOT NULL,
+	"caption" text DEFAULT '' NOT NULL,
+	"primary_asset_id" uuid NOT NULL,
+	"thumbnail_asset_id" uuid,
+	"source_asset_ids" uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+	"edit_recipe" jsonb,
+	"is_favorite" boolean DEFAULT false NOT NULL,
+	"collection_name" text DEFAULT 'Unsorted' NOT NULL,
+	"idempotency_key" text,
+	"deletion_status" text DEFAULT 'active' NOT NULL,
+	"moderation_status" text DEFAULT 'active' NOT NULL,
+	"moderation_reason" text,
+	"moderated_at" timestamp with time zone,
+	"moderated_by_user_id" uuid,
+	"expires_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone,
+	CONSTRAINT "photos_no_self_coparticipant_check" CHECK ("photos"."co_participant_user_id" IS NULL OR "photos"."co_participant_user_id" <> "photos"."owner_user_id"),
+	CONSTRAINT "photos_capture_mode_check" CHECK ("photos"."capture_mode" IN ('solo', 'dual', 'upload', 'sample')),
+	CONSTRAINT "photos_media_category_check" CHECK ("photos"."media_category" IN ('photobooth_composition', 'edited_composition', 'exported_image')),
+	CONSTRAINT "photos_title_len_check" CHECK (char_length("photos"."title") <= 120),
+	CONSTRAINT "photos_caption_len_check" CHECK (char_length("photos"."caption") <= 240),
+	CONSTRAINT "photos_collection_len_check" CHECK (char_length("photos"."collection_name") BETWEEN 1 AND 60),
+	CONSTRAINT "photos_deletion_status_check" CHECK ("photos"."deletion_status" IN ('active', 'deleting', 'deleted', 'cleanup_pending')),
+	CONSTRAINT "photos_moderation_status_check" CHECK ("photos"."moderation_status" IN ('active', 'restricted'))
+);
+
+CREATE TABLE IF NOT EXISTS "privacy_preferences" (
+	"user_id" uuid PRIMARY KEY NOT NULL,
+	"profile_visibility" text DEFAULT 'eligible_discovery' NOT NULL,
+	"show_online_status" text DEFAULT 'connections_only' NOT NULL,
+	"allow_session_invites_from" text DEFAULT 'connections_only' NOT NULL,
+	"default_camera_resolution" text DEFAULT '720p' NOT NULL,
+	"default_mic_muted" boolean DEFAULT true NOT NULL,
+	"require_save_approval" boolean DEFAULT true NOT NULL,
+	"photo_retention_days" integer,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "privacy_profile_visibility_check" CHECK ("privacy_preferences"."profile_visibility" IN ('eligible_discovery', 'connections_only', 'hidden')),
+	CONSTRAINT "privacy_online_status_check" CHECK ("privacy_preferences"."show_online_status" IN ('everyone_eligible', 'connections_only', 'nobody')),
+	CONSTRAINT "privacy_session_invites_check" CHECK ("privacy_preferences"."allow_session_invites_from" IN ('connections_only', 'compatible_matches')),
+	CONSTRAINT "privacy_camera_resolution_check" CHECK ("privacy_preferences"."default_camera_resolution" IN ('480p', '720p', '1080p')),
+	CONSTRAINT "privacy_photo_retention_check" CHECK ("privacy_preferences"."photo_retention_days" IS NULL OR "privacy_preferences"."photo_retention_days" IN (30, 90, 365))
+);
+
+CREATE TABLE IF NOT EXISTS "profiles" (
+	"user_id" uuid PRIMARY KEY NOT NULL,
+	"username" text NOT NULL,
+	"display_name" text NOT NULL,
+	"bio" text DEFAULT '' NOT NULL,
+	"avatar_url" text,
+	"preferred_booth_modes" text[] DEFAULT '{}'::text[] NOT NULL,
+	"connection_intent" text DEFAULT 'creative_hangout' NOT NULL,
+	"availability_status" text DEFAULT 'online' NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "profiles_username_unique" UNIQUE("username"),
+	CONSTRAINT "profiles_username_format_check" CHECK ("profiles"."username" ~ '^[a-z0-9_]{3,24}$'),
+	CONSTRAINT "profiles_display_name_len_check" CHECK (char_length("profiles"."display_name") BETWEEN 1 AND 50),
+	CONSTRAINT "profiles_bio_len_check" CHECK (char_length("profiles"."bio") <= 280),
+	CONSTRAINT "profiles_availability_check" CHECK ("profiles"."availability_status" IN ('online', 'in_booth', 'away', 'offline')),
+	CONSTRAINT "profiles_connection_intent_check" CHECK ("profiles"."connection_intent" IN ('creative_hangout', 'make_friends', 'photo_buddies', 'shared_hobbies'))
+);
+
+CREATE TABLE IF NOT EXISTS "reports" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"reporter_id" uuid NOT NULL,
+	"reported_user_id" uuid NOT NULL,
+	"target_type" text DEFAULT 'profile' NOT NULL,
+	"category" text NOT NULL,
+	"details" text DEFAULT '' NOT NULL,
+	"session_id" uuid,
+	"photo_id" uuid,
+	"share_id" uuid,
+	"status" text DEFAULT 'open' NOT NULL,
+	"resolution_notes" text DEFAULT '' NOT NULL,
+	"reviewed_by_user_id" uuid,
+	"reviewed_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "reports_no_self_report_check" CHECK ("reports"."reporter_id" <> "reports"."reported_user_id"),
+	CONSTRAINT "reports_target_type_check" CHECK ("reports"."target_type" IN ('profile', 'connection', 'session', 'shared_media', 'privacy_violation', 'other')),
+	CONSTRAINT "reports_category_v2_check" CHECK ("reports"."category" IN ('harassment', 'inappropriate_content', 'underage_concern', 'impersonation', 'spam', 'non_consensual_sharing', 'privacy_violation', 'other')),
+	CONSTRAINT "reports_status_v2_check" CHECK ("reports"."status" IN ('open', 'reviewing', 'needs_more_review', 'resolved', 'dismissed')),
+	CONSTRAINT "reports_details_len_check" CHECK (char_length("reports"."details") <= 1000),
+	CONSTRAINT "reports_resolution_notes_len_check" CHECK (char_length("reports"."resolution_notes") <= 1000)
+);
+
+CREATE TABLE IF NOT EXISTS "safety_audit_events" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"event_type" text NOT NULL,
+	"actor_user_id" uuid,
+	"target_user_id" uuid,
+	"session_id" uuid,
+	"photo_id" uuid,
+	"report_id" uuid,
+	"outcome" text DEFAULT 'completed' NOT NULL,
+	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "safety_audit_events_outcome_check" CHECK ("safety_audit_events"."outcome" IN ('allowed', 'denied', 'completed'))
+);
+
+CREATE TABLE IF NOT EXISTS "session_events" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"session_id" uuid NOT NULL,
+	"actor_user_id" uuid,
+	"event_type" text NOT NULL,
+	"from_status" text,
+	"to_status" text,
+	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "session_invitations" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"session_id" uuid NOT NULL,
+	"sender_id" uuid NOT NULL,
+	"recipient_id" uuid NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"note" text DEFAULT '' NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"responded_at" timestamp with time zone,
+	CONSTRAINT "session_invitations_session_id_unique" UNIQUE("session_id"),
+	CONSTRAINT "session_invitations_no_self_check" CHECK ("session_invitations"."sender_id" <> "session_invitations"."recipient_id"),
+	CONSTRAINT "session_invitations_status_check" CHECK ("session_invitations"."status" IN ('pending', 'accepted', 'rejected', 'canceled', 'expired')),
+	CONSTRAINT "session_invitations_note_len_check" CHECK (char_length("session_invitations"."note") <= 160)
+);
+
+CREATE TABLE IF NOT EXISTS "session_participants" (
+	"session_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"role" text NOT NULL,
+	"join_status" text DEFAULT 'invited' NOT NULL,
+	"media_consent_granted" boolean DEFAULT false NOT NULL,
+	"camera_enabled" boolean DEFAULT false NOT NULL,
+	"mic_enabled" boolean DEFAULT false NOT NULL,
+	"ready_for_transport" boolean DEFAULT false NOT NULL,
+	"joined_at" timestamp with time zone,
+	"left_at" timestamp with time zone,
+	"last_heartbeat_at" timestamp with time zone,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "session_participants_session_id_user_id_pk" PRIMARY KEY("session_id","user_id"),
+	CONSTRAINT "session_participants_role_check" CHECK ("session_participants"."role" IN ('initiator', 'invitee')),
+	CONSTRAINT "session_participants_join_status_check" CHECK ("session_participants"."join_status" IN ('invited', 'joined', 'reconnecting', 'left')),
+	CONSTRAINT "session_participants_media_consent_check" CHECK (("session_participants"."camera_enabled" = false AND "session_participants"."mic_enabled" = false) OR "session_participants"."media_consent_granted" = true)
+);
+
+CREATE TABLE IF NOT EXISTS "sessions" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"initiator_id" uuid NOT NULL,
+	"invitee_id" uuid NOT NULL,
+	"pair_key" text NOT NULL,
+	"status" text DEFAULT 'invitation_pending' NOT NULL,
+	"end_reason" text,
+	"invitation_expires_at" timestamp with time zone NOT NULL,
+	"session_expires_at" timestamp with time zone NOT NULL,
+	"started_at" timestamp with time zone,
+	"connected_at" timestamp with time zone,
+	"ended_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "sessions_no_self_check" CHECK ("sessions"."initiator_id" <> "sessions"."invitee_id"),
+	CONSTRAINT "sessions_status_check" CHECK ("sessions"."status" IN ('invitation_pending', 'invitation_accepted', 'ready', 'connecting', 'connected', 'reconnecting', 'ended', 'failed', 'expired'))
+);
+
+CREATE TABLE IF NOT EXISTS "user_interests" (
+	"user_id" uuid NOT NULL,
+	"interest_id" uuid NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "user_interests_user_id_interest_id_pk" PRIMARY KEY("user_id","interest_id")
+);
+
+CREATE TABLE IF NOT EXISTS "users" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"auth_uid" text NOT NULL,
+	"email" text NOT NULL,
+	"date_of_birth" date,
+	"age_verified_18_plus" boolean DEFAULT false NOT NULL,
+	"age_verification_status" text DEFAULT 'unverified' NOT NULL,
+	"onboarding_completed" boolean DEFAULT false NOT NULL,
+	"account_status" text DEFAULT 'active' NOT NULL,
+	"restriction_reason" text,
+	"restriction_expires_at" timestamp with time zone,
+	"warning_count" integer DEFAULT 0 NOT NULL,
+	"role" text DEFAULT 'member' NOT NULL,
+	"last_active_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "users_auth_uid_unique" UNIQUE("auth_uid"),
+	CONSTRAINT "users_age_verification_status_check" CHECK ("users"."age_verification_status" IN ('unverified', 'verified_18_plus', 'underage_blocked')),
+	CONSTRAINT "users_account_status_v2_check" CHECK ("users"."account_status" IN ('active', 'restricted', 'suspended', 'disabled', 'deleted')),
+	CONSTRAINT "users_warning_count_check" CHECK ("users"."warning_count" >= 0),
+	CONSTRAINT "users_role_check" CHECK ("users"."role" IN ('member', 'moderator', 'admin'))
+);
+
+DO $$ BEGIN ALTER TABLE "blocks" ADD CONSTRAINT "blocks_blocker_id_users_id_fk" FOREIGN KEY ("blocker_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "blocks" ADD CONSTRAINT "blocks_blocked_id_users_id_fk" FOREIGN KEY ("blocked_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "connection_requests" ADD CONSTRAINT "connection_requests_sender_id_users_id_fk" FOREIGN KEY ("sender_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "connection_requests" ADD CONSTRAINT "connection_requests_recipient_id_users_id_fk" FOREIGN KEY ("recipient_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "connections" ADD CONSTRAINT "connections_user_a_id_users_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "connections" ADD CONSTRAINT "connections_user_b_id_users_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_report_id_reports_id_fk" FOREIGN KEY ("report_id") REFERENCES "public"."reports"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_target_user_id_users_id_fk" FOREIGN KEY ("target_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_target_photo_id_photos_id_fk" FOREIGN KEY ("target_photo_id") REFERENCES "public"."photos"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_target_share_id_photo_shares_id_fk" FOREIGN KEY ("target_share_id") REFERENCES "public"."photo_shares"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_moderator_id_users_id_fk" FOREIGN KEY ("moderator_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_assets" ADD CONSTRAINT "photo_assets_owner_user_id_users_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_consents" ADD CONSTRAINT "photo_consents_photo_id_photos_id_fk" FOREIGN KEY ("photo_id") REFERENCES "public"."photos"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_consents" ADD CONSTRAINT "photo_consents_share_id_photo_shares_id_fk" FOREIGN KEY ("share_id") REFERENCES "public"."photo_shares"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_consents" ADD CONSTRAINT "photo_consents_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_consents" ADD CONSTRAINT "photo_consents_intended_recipient_user_id_users_id_fk" FOREIGN KEY ("intended_recipient_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_shares" ADD CONSTRAINT "photo_shares_photo_id_photos_id_fk" FOREIGN KEY ("photo_id") REFERENCES "public"."photos"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_shares" ADD CONSTRAINT "photo_shares_owner_user_id_users_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_shares" ADD CONSTRAINT "photo_shares_recipient_user_id_users_id_fk" FOREIGN KEY ("recipient_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_shares" ADD CONSTRAINT "photo_shares_co_participant_user_id_users_id_fk" FOREIGN KEY ("co_participant_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photo_shares" ADD CONSTRAINT "photo_shares_revoked_by_user_id_users_id_fk" FOREIGN KEY ("revoked_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photos" ADD CONSTRAINT "photos_owner_user_id_users_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photos" ADD CONSTRAINT "photos_session_id_sessions_id_fk" FOREIGN KEY ("session_id") REFERENCES "public"."sessions"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photos" ADD CONSTRAINT "photos_co_participant_user_id_users_id_fk" FOREIGN KEY ("co_participant_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photos" ADD CONSTRAINT "photos_primary_asset_id_photo_assets_id_fk" FOREIGN KEY ("primary_asset_id") REFERENCES "public"."photo_assets"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photos" ADD CONSTRAINT "photos_thumbnail_asset_id_photo_assets_id_fk" FOREIGN KEY ("thumbnail_asset_id") REFERENCES "public"."photo_assets"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "photos" ADD CONSTRAINT "photos_moderated_by_user_id_users_id_fk" FOREIGN KEY ("moderated_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "privacy_preferences" ADD CONSTRAINT "privacy_preferences_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "profiles" ADD CONSTRAINT "profiles_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "reports" ADD CONSTRAINT "reports_reporter_id_users_id_fk" FOREIGN KEY ("reporter_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "reports" ADD CONSTRAINT "reports_reported_user_id_users_id_fk" FOREIGN KEY ("reported_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "reports" ADD CONSTRAINT "reports_session_id_sessions_id_fk" FOREIGN KEY ("session_id") REFERENCES "public"."sessions"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "reports" ADD CONSTRAINT "reports_photo_id_photos_id_fk" FOREIGN KEY ("photo_id") REFERENCES "public"."photos"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "reports" ADD CONSTRAINT "reports_share_id_photo_shares_id_fk" FOREIGN KEY ("share_id") REFERENCES "public"."photo_shares"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "reports" ADD CONSTRAINT "reports_reviewed_by_user_id_users_id_fk" FOREIGN KEY ("reviewed_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "safety_audit_events" ADD CONSTRAINT "safety_audit_events_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "safety_audit_events" ADD CONSTRAINT "safety_audit_events_target_user_id_users_id_fk" FOREIGN KEY ("target_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "session_events" ADD CONSTRAINT "session_events_session_id_sessions_id_fk" FOREIGN KEY ("session_id") REFERENCES "public"."sessions"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "session_events" ADD CONSTRAINT "session_events_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "session_invitations" ADD CONSTRAINT "session_invitations_session_id_sessions_id_fk" FOREIGN KEY ("session_id") REFERENCES "public"."sessions"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "session_invitations" ADD CONSTRAINT "session_invitations_sender_id_users_id_fk" FOREIGN KEY ("sender_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "session_invitations" ADD CONSTRAINT "session_invitations_recipient_id_users_id_fk" FOREIGN KEY ("recipient_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "session_participants" ADD CONSTRAINT "session_participants_session_id_sessions_id_fk" FOREIGN KEY ("session_id") REFERENCES "public"."sessions"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "session_participants" ADD CONSTRAINT "session_participants_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "sessions" ADD CONSTRAINT "sessions_initiator_id_users_id_fk" FOREIGN KEY ("initiator_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "sessions" ADD CONSTRAINT "sessions_invitee_id_users_id_fk" FOREIGN KEY ("invitee_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "user_interests" ADD CONSTRAINT "user_interests_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "user_interests" ADD CONSTRAINT "user_interests_interest_id_interests_id_fk" FOREIGN KEY ("interest_id") REFERENCES "public"."interests"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS "blocks_pair_unique_idx" ON "blocks" USING btree ("blocker_id","blocked_id");
+CREATE INDEX IF NOT EXISTS "blocks_blocker_idx" ON "blocks" USING btree ("blocker_id");
+CREATE INDEX IF NOT EXISTS "blocks_blocked_idx" ON "blocks" USING btree ("blocked_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "connection_requests_pending_pair_unique_idx" ON "connection_requests" USING btree ("sender_id","recipient_id") WHERE "connection_requests"."status" = 'pending';
+CREATE INDEX IF NOT EXISTS "connection_requests_recipient_status_idx" ON "connection_requests" USING btree ("recipient_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "connection_requests_sender_status_idx" ON "connection_requests" USING btree ("sender_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "connection_requests_expires_idx" ON "connection_requests" USING btree ("status","expires_at");
+CREATE UNIQUE INDEX IF NOT EXISTS "connections_canonical_pair_unique_idx" ON "connections" USING btree ("user_a_id","user_b_id");
+CREATE INDEX IF NOT EXISTS "connections_user_a_idx" ON "connections" USING btree ("user_a_id");
+CREATE INDEX IF NOT EXISTS "connections_user_b_idx" ON "connections" USING btree ("user_b_id");
+CREATE INDEX IF NOT EXISTS "interests_category_idx" ON "interests" USING btree ("category","sort_order");
+CREATE INDEX IF NOT EXISTS "moderation_actions_report_idx" ON "moderation_actions" USING btree ("report_id","created_at");
+CREATE INDEX IF NOT EXISTS "moderation_actions_target_idx" ON "moderation_actions" USING btree ("target_user_id","created_at");
+CREATE INDEX IF NOT EXISTS "moderation_actions_moderator_idx" ON "moderation_actions" USING btree ("moderator_id","created_at");
+CREATE INDEX IF NOT EXISTS "photo_assets_owner_status_idx" ON "photo_assets" USING btree ("owner_user_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "photo_cleanup_jobs_status_idx" ON "photo_cleanup_jobs" USING btree ("status","created_at");
+CREATE UNIQUE INDEX IF NOT EXISTS "photo_consents_share_actor_unique_idx" ON "photo_consents" USING btree ("photo_id","share_id","consent_type","actor_user_id") WHERE "photo_consents"."share_id" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "photo_consents_save_actor_unique_idx" ON "photo_consents" USING btree ("photo_id","consent_type","actor_user_id") WHERE "photo_consents"."share_id" IS NULL;
+CREATE INDEX IF NOT EXISTS "photo_consents_actor_decision_idx" ON "photo_consents" USING btree ("actor_user_id","decision","created_at");
+CREATE INDEX IF NOT EXISTS "photo_consents_share_idx" ON "photo_consents" USING btree ("share_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "photo_shares_active_pair_unique_idx" ON "photo_shares" USING btree ("photo_id","recipient_user_id") WHERE "photo_shares"."status" IN ('pending_consent', 'active');
+CREATE INDEX IF NOT EXISTS "photo_shares_recipient_status_idx" ON "photo_shares" USING btree ("recipient_user_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "photo_shares_owner_status_idx" ON "photo_shares" USING btree ("owner_user_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "photo_shares_coparticipant_status_idx" ON "photo_shares" USING btree ("co_participant_user_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "photos_owner_created_idx" ON "photos" USING btree ("owner_user_id","deletion_status","created_at");
+CREATE INDEX IF NOT EXISTS "photos_owner_favorite_idx" ON "photos" USING btree ("owner_user_id","is_favorite","created_at");
+CREATE INDEX IF NOT EXISTS "photos_owner_collection_idx" ON "photos" USING btree ("owner_user_id","collection_name","created_at");
+CREATE INDEX IF NOT EXISTS "photos_session_idx" ON "photos" USING btree ("session_id");
+CREATE INDEX IF NOT EXISTS "photos_moderation_status_idx" ON "photos" USING btree ("moderation_status","created_at");
+CREATE INDEX IF NOT EXISTS "photos_expires_idx" ON "photos" USING btree ("expires_at") WHERE "photos"."expires_at" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "photos_owner_idempotency_unique_idx" ON "photos" USING btree ("owner_user_id","idempotency_key") WHERE "photos"."idempotency_key" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "profiles_availability_idx" ON "profiles" USING btree ("availability_status");
+CREATE INDEX IF NOT EXISTS "reports_reporter_idx" ON "reports" USING btree ("reporter_id");
+CREATE INDEX IF NOT EXISTS "reports_reported_user_idx" ON "reports" USING btree ("reported_user_id","status");
+CREATE INDEX IF NOT EXISTS "reports_status_created_idx" ON "reports" USING btree ("status","created_at");
+CREATE INDEX IF NOT EXISTS "reports_reporter_target_idx" ON "reports" USING btree ("reporter_id","reported_user_id","status");
+CREATE INDEX IF NOT EXISTS "safety_audit_events_type_created_idx" ON "safety_audit_events" USING btree ("event_type","created_at");
+CREATE INDEX IF NOT EXISTS "safety_audit_events_actor_created_idx" ON "safety_audit_events" USING btree ("actor_user_id","created_at");
+CREATE INDEX IF NOT EXISTS "safety_audit_events_target_created_idx" ON "safety_audit_events" USING btree ("target_user_id","created_at");
+CREATE INDEX IF NOT EXISTS "session_events_session_created_idx" ON "session_events" USING btree ("session_id","created_at");
+CREATE UNIQUE INDEX IF NOT EXISTS "session_invitations_pending_pair_unique_idx" ON "session_invitations" USING btree ("sender_id","recipient_id") WHERE "session_invitations"."status" = 'pending';
+CREATE INDEX IF NOT EXISTS "session_invitations_recipient_status_idx" ON "session_invitations" USING btree ("recipient_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "session_invitations_sender_status_idx" ON "session_invitations" USING btree ("sender_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "session_invitations_expires_idx" ON "session_invitations" USING btree ("status","expires_at");
+CREATE INDEX IF NOT EXISTS "session_participants_user_status_idx" ON "session_participants" USING btree ("user_id","join_status");
+CREATE UNIQUE INDEX IF NOT EXISTS "sessions_active_pair_unique_idx" ON "sessions" USING btree ("pair_key") WHERE "sessions"."status" IN ('invitation_pending', 'invitation_accepted', 'ready', 'connecting', 'connected', 'reconnecting');
+CREATE INDEX IF NOT EXISTS "sessions_initiator_status_idx" ON "sessions" USING btree ("initiator_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "sessions_invitee_status_idx" ON "sessions" USING btree ("invitee_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "sessions_status_inv_exp_idx" ON "sessions" USING btree ("status","invitation_expires_at");
+CREATE INDEX IF NOT EXISTS "sessions_status_exp_idx" ON "sessions" USING btree ("status","session_expires_at");
+CREATE INDEX IF NOT EXISTS "user_interests_interest_user_idx" ON "user_interests" USING btree ("interest_id","user_id");
+CREATE INDEX IF NOT EXISTS "users_age_status_idx" ON "users" USING btree ("age_verification_status","account_status");

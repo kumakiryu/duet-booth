@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "db:bootstrap": "node src/db/bootstrap.ts",
     "db:push": "drizzle-kit push --config=src/db/drizzle.config.ts",
     "db:seed": "node src/db/seed-interests.ts"
   },
