@@ -3,7 +3,7 @@ services:
     name: duetbooth-api
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm install --legacy-peer-deps
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
