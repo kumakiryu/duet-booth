@@ -74,6 +74,7 @@ export function qualifyBootstrapSqlForSchema(rawSql: string, schemaName: string)
 
 async function main() {
   const targetSchema = schema.DB_SCHEMA_NAME;
+  console.log(`Bootstrapping DuetBooth database in schema "${targetSchema}"...`);
   const pool = createBootstrapPool();
   const db = drizzle(pool, { schema });
   const ddlPath = path.join(__dirname, 'bootstrap.sql');

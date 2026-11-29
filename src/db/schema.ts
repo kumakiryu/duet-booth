@@ -18,9 +18,19 @@ import {
 
 const SAFE_PG_SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 
-export function resolveDbSchemaName(raw: string | undefined = process.env.SQL_SCHEMA): string {
+export function resolveDbSchemaName(
+  raw: string | undefined = process.env.SQL_SCHEMA,
+  sqlHost: string | undefined = process.env.SQL_HOST
+): string {
   const cleaned = (raw ?? '').trim().toLowerCase();
-  if (!cleaned || cleaned === 'public') return 'public';
+  if (!cleaned) {
+    const normalizedHost = (sqlHost ?? '').trim().toLowerCase();
+    if (normalizedHost.endsWith('.supabase.com') || normalizedHost.endsWith('.supabase.co')) {
+      return 'duetbooth';
+    }
+    return 'public';
+  }
+  if (cleaned === 'public') return 'public';
   if (!SAFE_PG_SCHEMA_RE.test(cleaned)) {
     throw new Error(
       `Invalid SQL_SCHEMA "${cleaned}". Use lowercase letters, digits, and underscores only.`
