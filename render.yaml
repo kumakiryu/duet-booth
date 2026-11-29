@@ -27,6 +27,8 @@ services:
         sync: false
       - key: SQL_SSL
         value: no-verify
+      - key: SQL_SCHEMA
+        value: duetbooth
       - key: MEDIA_STORAGE_PROVIDER
         value: supabase
       - key: SUPABASE_URL

@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
@@ -6,13 +7,33 @@ import {
   index,
   integer,
   jsonb,
-  pgTable,
+  pgSchema,
+  pgTable as basePgTable,
   primaryKey,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+
+const SAFE_PG_SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+export function resolveDbSchemaName(raw: string | undefined = process.env.SQL_SCHEMA): string {
+  const cleaned = (raw ?? '').trim().toLowerCase();
+  if (!cleaned || cleaned === 'public') return 'public';
+  if (!SAFE_PG_SCHEMA_RE.test(cleaned)) {
+    throw new Error(
+      `Invalid SQL_SCHEMA "${cleaned}". Use lowercase letters, digits, and underscores only.`
+    );
+  }
+  return cleaned;
+}
+
+export const DB_SCHEMA_NAME = resolveDbSchemaName();
+const activeSchema = DB_SCHEMA_NAME === 'public' ? null : pgSchema(DB_SCHEMA_NAME);
+const pgTable: typeof basePgTable = activeSchema
+  ? (activeSchema.table.bind(activeSchema) as unknown as typeof basePgTable)
+  : basePgTable;
 
 /**
  * DuetBooth PostgreSQL Schema — Phases 2 & 3

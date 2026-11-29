@@ -60,16 +60,34 @@ function createBootstrapPool(): Pool {
   });
 }
 
+export function qualifyBootstrapSqlForSchema(rawSql: string, schemaName: string): string {
+  if (schemaName === 'public') {
+    return rawSql;
+  }
+  const q = `"${schemaName}"`;
+  return rawSql
+    .replace(/^CREATE TABLE IF NOT EXISTS "/gm, `CREATE TABLE IF NOT EXISTS ${q}."`)
+    .replace(/ALTER TABLE "/g, `ALTER TABLE ${q}."`)
+    .replace(/REFERENCES "public"\."/g, `REFERENCES ${q}."`)
+    .replace(/(CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "[^"]+" ON )"/g, `$1${q}."`);
+}
+
 async function main() {
+  const targetSchema = schema.DB_SCHEMA_NAME;
   const pool = createBootstrapPool();
   const db = drizzle(pool, { schema });
   const ddlPath = path.join(__dirname, 'bootstrap.sql');
-  const ddl = fs.readFileSync(ddlPath, 'utf8');
+  const rawDdl = fs.readFileSync(ddlPath, 'utf8');
+  const ddl = qualifyBootstrapSqlForSchema(rawDdl, targetSchema);
 
   try {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      if (targetSchema !== 'public') {
+        await client.query(`CREATE SCHEMA IF NOT EXISTS "${targetSchema}"`);
+        await client.query(`SET LOCAL search_path TO "${targetSchema}", pg_catalog`);
+      }
       await client.query(ddl);
       await client.query('COMMIT');
     } catch (err) {
@@ -86,7 +104,7 @@ async function main() {
 
     const all = await db.select({ slug: schema.interests.slug }).from(schema.interests);
     console.log(
-      `DuetBooth database bootstrap complete (20 tables verified, ${all.length} curated interests ready).`
+      `DuetBooth database bootstrap complete in schema "${targetSchema}" (20 tables verified, ${all.length} curated interests ready).`
     );
   } finally {
     await pool.end().catch(() => {});
