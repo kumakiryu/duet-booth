@@ -12,11 +12,23 @@ declare global {
  */
 export const createPool = () => {
   if (!global._postgresPool) {
+    const rawPort = Number(process.env.SQL_PORT);
+    const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : undefined;
+    const rawSsl = (process.env.SQL_SSL ?? '').trim().toLowerCase();
+    const ssl =
+      rawSsl === 'no-verify'
+        ? { rejectUnauthorized: false }
+        : rawSsl === 'true' || rawSsl === 'require'
+          ? { rejectUnauthorized: true }
+          : undefined;
+
     global._postgresPool = new Pool({
       host: process.env.SQL_HOST,
+      ...(port ? { port } : {}),
       user: process.env.SQL_USER,
       password: process.env.SQL_PASSWORD,
       database: process.env.SQL_DB_NAME,
+      ...(ssl ? { ssl } : {}),
       max: 10,
       connectionTimeoutMillis: 15000,
     });

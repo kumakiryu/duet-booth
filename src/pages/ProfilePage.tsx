@@ -8,6 +8,7 @@ import { Select } from '../components/ui/Select';
 import { Alert } from '../components/ui/Alert';
 import { useToast } from '../components/ui/Toast';
 import { useRouter } from '../router/RouterProvider';
+import { resolveApiUrl } from '../lib/runtime-config';
 import {
   BOOTH_MODE_LABELS,
   CONNECTION_INTENT_LABELS,
@@ -91,7 +92,7 @@ export function ProfilePage() {
   useEffect(() => {
     let active = true;
     setCatalogLoading(true);
-    fetch('/api/interests')
+    fetch(resolveApiUrl('/api/interests'))
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load interests.');
         const data = (await res.json()) as { interests: InterestCatalogItem[] };

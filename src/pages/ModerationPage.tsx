@@ -26,6 +26,7 @@ import { Alert } from '../components/ui/Alert';
 import { EmptyState } from '../components/ui/EmptyState';
 import { useToast } from '../components/ui/Toast';
 import { useAuth } from '../auth/AuthProvider';
+import { resolveApiUrl } from '../lib/runtime-config';
 import {
   CONSEQUENTIAL_MODERATION_ACTIONS,
   MAX_RESTRICTION_HOURS,
@@ -355,7 +356,9 @@ export function ModerationPage() {
       const token = await firebaseUser.getIdToken();
       const assetId = detail.mediaEvidence.primaryAssetId;
       const response = await fetch(
-        `/api/moderation/reports/${encodeURIComponent(detail.reportId)}/media/${encodeURIComponent(assetId)}`,
+        resolveApiUrl(
+          `/api/moderation/reports/${encodeURIComponent(detail.reportId)}/media/${encodeURIComponent(assetId)}`
+        ),
         {
           method: 'GET',
           headers: {

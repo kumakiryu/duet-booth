@@ -199,8 +199,69 @@ function hasProtectedKeys(
   return null;
 }
 
+function parseAllowedCorsOrigins(): Set<string> {
+  const allowed = new Set<string>();
+  const rawLists = [
+    process.env.CORS_ALLOWED_ORIGINS,
+    process.env.WS_ALLOWED_ORIGINS,
+    process.env.APP_URL,
+  ];
+  for (const raw of rawLists) {
+    if (!raw) continue;
+    for (const part of raw.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          allowed.add(parsed.origin.toLowerCase());
+        }
+      } catch {
+        // Ignore malformed or placeholder origin entries
+      }
+    }
+  }
+  return allowed;
+}
+
 export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
   const router = express.Router();
+
+  // Strict origin-allowlist CORS for split-origin deployments (e.g. Vercel frontend -> Render API).
+  // Never emits wildcard `*` on authenticated routes.
+  router.use((req, res, next) => {
+    const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (requestOrigin) {
+      let normalizedOrigin = '';
+      try {
+        const parsed = new URL(requestOrigin);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          normalizedOrigin = parsed.origin.toLowerCase();
+        }
+      } catch {
+        normalizedOrigin = '';
+      }
+
+      const allowedOrigins = parseAllowedCorsOrigins();
+      if (normalizedOrigin && allowedOrigins.has(normalizedOrigin)) {
+        res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Authorization, Content-Type, Idempotency-Key'
+        );
+        res.setHeader('Access-Control-Expose-Headers', 'Retry-After, Content-Disposition');
+        res.setHeader('Access-Control-Max-Age', '600');
+      }
+    }
+
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    return next();
+  });
+
   const requireAuth = createRequireAuth(deps.verifyToken);
   const inviteRateLimiter = deps.inviteRateLimiter ?? new SlidingWindowRateLimiter(6, 60_000);
   const uploadRateLimiter = deps.uploadRateLimiter ?? new SlidingWindowRateLimiter(30, 15 * 60_000);

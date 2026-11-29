@@ -5,8 +5,17 @@ dotenv.config();
 
 const sqlHost = process.env.SQL_HOST;
 const sqlDbName = process.env.SQL_DB_NAME;
-const user = process.env.SQL_ADMIN_USER;
-const password = process.env.SQL_ADMIN_PASSWORD;
+const user = process.env.SQL_ADMIN_USER || process.env.SQL_USER;
+const password = process.env.SQL_ADMIN_PASSWORD || process.env.SQL_PASSWORD;
+const rawPort = Number(process.env.SQL_PORT);
+const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : undefined;
+const rawSsl = (process.env.SQL_SSL ?? '').trim().toLowerCase();
+const ssl =
+  rawSsl === 'no-verify'
+    ? { rejectUnauthorized: false }
+    : rawSsl === 'true' || rawSsl === 'require'
+      ? { rejectUnauthorized: true }
+      : false;
 
 if (!sqlHost) {
   throw new Error('SQL_HOST must be set in environment variables.');
@@ -28,10 +37,11 @@ export default defineConfig({
   schemaFilter: ['public'],
   dbCredentials: {
     host: sqlHost,
+    ...(port ? { port } : {}),
     user,
     password,
     database: sqlDbName,
-    ssl: false,
+    ssl,
   },
   verbose: true,
 });

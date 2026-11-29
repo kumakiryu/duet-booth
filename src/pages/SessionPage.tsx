@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { PageHeader, type SubNavLink } from '../components/layout/PageHeader';
+import { resolveApiUrl } from '../lib/runtime-config';
 import { Surface } from '../components/ui/Surface';
 import { Button } from '../components/ui/Button';
 import { Alert } from '../components/ui/Alert';
@@ -825,7 +826,9 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         if (user) {
           void user.getIdToken().then((token) => {
             try {
-              void fetch(`/api/sessions/${encodeURIComponent(current.sessionId)}/terminate`, {
+              void fetch(
+                resolveApiUrl(`/api/sessions/${encodeURIComponent(current.sessionId)}/terminate`),
+                {
                 method: 'POST',
                 keepalive: true,
                 headers: {

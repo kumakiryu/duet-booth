@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeHttpBaseUrl,
+  normalizeWsBaseUrl,
+  resolveApiUrl,
+  resolveWsUrl,
+} from './runtime-config.ts';
+
+test('runtime-config preserves same-origin paths when VITE_API_BASE_URL is unset', () => {
+  assert.equal(resolveApiUrl('/api/auth/sync', {}), '/api/auth/sync');
+  assert.equal(resolveApiUrl('api/me', {}), '/api/me');
+  assert.equal(
+    resolveWsUrl({}, { protocol: 'https:', host: 'duet-booth.example.com' }),
+    'wss://duet-booth.example.com/ws'
+  );
+  assert.equal(resolveWsUrl({}, null), 'ws://localhost:3000/ws');
+});
+
+test('runtime-config resolves split-origin Vercel + Render URLs cleanly', () => {
+  const env = { VITE_API_BASE_URL: 'https://duetbooth-api.onrender.com/' };
+  assert.equal(resolveApiUrl('/api/auth/sync', env), 'https://duetbooth-api.onrender.com/api/auth/sync');
+  assert.equal(
+    resolveApiUrl('https://hxfccpadsbunynignbwn.supabase.co/storage/v1/object/sign/duet-booth/a', env),
+    'https://hxfccpadsbunynignbwn.supabase.co/storage/v1/object/sign/duet-booth/a'
+  );
+  assert.equal(
+    resolveWsUrl(env, { protocol: 'https:', host: 'duet-booth.vercel.app' }),
+    'wss://duetbooth-api.onrender.com/ws'
+  );
+});
+
+test('runtime-config honors explicit VITE_WS_BASE_URL and rejects unsafe schemes', () => {
+  assert.equal(normalizeHttpBaseUrl('javascript:alert(1)'), '');
+  assert.equal(normalizeWsBaseUrl('https://example.com'), '');
+  assert.equal(
+    resolveWsUrl(
+      {
+        VITE_API_BASE_URL: 'https://api.example.com',
+        VITE_WS_BASE_URL: 'wss://ws.example.com',
+      },
+      { protocol: 'https:', host: 'duet-booth.vercel.app' }
+    ),
+    'wss://ws.example.com/ws'
+  );
+});

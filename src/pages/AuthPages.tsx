@@ -10,6 +10,7 @@ import { Modal } from '../components/ui/Modal';
 import { Surface } from '../components/ui/Surface';
 import { useToast } from '../components/ui/Toast';
 import { Link, useRouter } from '../router/RouterProvider';
+import { resolveApiUrl } from '../lib/runtime-config';
 import {
   ApiRequestError,
   BOOTH_MODE_LABELS,
@@ -572,7 +573,7 @@ export function OnboardingPage() {
   useEffect(() => {
     let active = true;
     setCatalogLoading(true);
-    fetch('/api/interests')
+    fetch(resolveApiUrl('/api/interests'))
       .then(async (res) => {
         if (!res.ok) throw new Error('Unable to load interests catalog.');
         const data = (await res.json()) as { interests: InterestCatalogItem[] };

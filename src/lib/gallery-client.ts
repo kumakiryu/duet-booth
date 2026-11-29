@@ -1,4 +1,5 @@
 import { auth } from './firebase';
+import { resolveApiUrl } from './runtime-config';
 import type { AllowedMediaMimeType, PhotoCaptureMode, PhotoConsentDecision, PhotoMediaCategory, PhotoShareStatus } from './gallery';
 
 export interface StorageHealthStatus {
@@ -314,7 +315,7 @@ export async function uploadPhotoWithProgress(
 
   return new Promise<SavePhotoUploadResponse>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/photos', true);
+    xhr.open('POST', resolveApiUrl('/api/photos'), true);
     xhr.timeout = 60_000;
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.setRequestHeader('Idempotency-Key', req.idempotencyKey);
@@ -382,7 +383,7 @@ export async function fetchAuthenticatedMediaBlob(
 ): Promise<{ blob: Blob; filename: string | null }> {
   const token = await getFreshBearerToken();
   const qs = options?.download ? '?download=1' : '';
-  const response = await fetch(`/api/media/${encodeURIComponent(assetId)}${qs}`, {
+  const response = await fetch(resolveApiUrl(`/api/media/${encodeURIComponent(assetId)}${qs}`), {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -441,7 +442,7 @@ export async function requestSignedMediaUrl(
   options?: { download?: boolean; ttlSeconds?: number }
 ): Promise<SignedReadUrlResponse> {
   const token = await getFreshBearerToken();
-  const response = await fetch(`/api/media/${encodeURIComponent(assetId)}/signed-url`, {
+  const response = await fetch(resolveApiUrl(`/api/media/${encodeURIComponent(assetId)}/signed-url`), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -462,5 +463,8 @@ export async function requestSignedMediaUrl(
       data.error ?? 'Could not generate a short-lived media URL.'
     );
   }
-  return data;
+  return {
+    ...data,
+    url: resolveApiUrl(data.url),
+  };
 }

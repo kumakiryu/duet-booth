@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: duetbooth-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://duet-booth.vercel.app
+      - key: WS_ALLOWED_ORIGINS
+        value: https://duet-booth.vercel.app
+      - key: SQL_HOST
+        sync: false
+      - key: SQL_PORT
+        value: "5432"
+      - key: SQL_DB_NAME
+        value: postgres
+      - key: SQL_USER
+        sync: false
+      - key: SQL_PASSWORD
+        sync: false
+      - key: SQL_SSL
+        value: no-verify
+      - key: MEDIA_STORAGE_PROVIDER
+        value: supabase
+      - key: SUPABASE_URL
+        value: https://hxfccpadsbunynignbwn.supabase.co
+      - key: SUPABASE_STORAGE_BUCKET
+        value: duet-booth
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: MEDIA_MAX_UPLOAD_BYTES
+        value: "10485760"
+      - key: MEDIA_SIGNED_URL_TTL_SEC
+        value: "900"
+      - key: ADMIN_BOOTSTRAP_EMAILS
+        sync: false

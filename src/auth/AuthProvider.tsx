@@ -18,6 +18,7 @@ import {
   signInWithPopup,
   signOut,
 } from '../lib/firebase';
+import { resolveApiUrl } from '../lib/runtime-config';
 import type { BoothModeId, ConnectionIntent } from '../lib/validation';
 
 export interface InterestCatalogItem {
@@ -143,7 +144,7 @@ async function performAuthorizedFetch<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, {
+  const response = await fetch(resolveApiUrl(path), {
     ...init,
     headers,
   });

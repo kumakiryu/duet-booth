@@ -76,7 +76,11 @@ export class SignalingGateway {
     this.authTimeoutMs = options.authTimeoutMs ?? 5_000;
     this.reconnectGraceMs = options.reconnectGraceMs ?? RECONNECT_GRACE_MS;
     this.allowMissingOrigin = options.allowMissingOrigin ?? false;
-    this.extraAllowedOrigins = options.extraAllowedOrigins ?? process.env.WS_ALLOWED_ORIGINS;
+    this.extraAllowedOrigins =
+      options.extraAllowedOrigins ??
+      [process.env.WS_ALLOWED_ORIGINS, process.env.CORS_ALLOWED_ORIGINS]
+        .filter((v): v is string => Boolean(v && v.trim()))
+        .join(',');
 
     this.wss = new WebSocketServer({
       noServer: true,

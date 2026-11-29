@@ -1,4 +1,5 @@
 import type { ServerWsEvent } from '../components/session/types';
+import { resolveWsUrl } from './runtime-config';
 
 export type SignalingConnectionState =
   | 'disconnected'
@@ -39,14 +40,7 @@ export class SignalingClient {
     this.onStatusChange = options.onStatusChange;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 12_000;
 
-    if (options.wsUrl) {
-      this.wsUrl = options.wsUrl;
-    } else if (typeof window !== 'undefined') {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      this.wsUrl = `${proto}//${window.location.host}/ws`;
-    } else {
-      this.wsUrl = 'ws://localhost:3000/ws';
-    }
+    this.wsUrl = options.wsUrl ?? resolveWsUrl();
   }
 
   private setStatus(next: SignalingConnectionState) {
