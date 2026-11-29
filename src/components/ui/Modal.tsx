@@ -13,21 +13,52 @@ export interface ModalProps {
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+let activeModalScrollLocks = 0;
+let savedBodyOverflow: string | null = null;
+
+function acquireBodyScrollLock() {
+  if (activeModalScrollLocks === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  activeModalScrollLocks += 1;
+}
+
+function releaseBodyScrollLock() {
+  activeModalScrollLocks = Math.max(0, activeModalScrollLocks - 1);
+  if (activeModalScrollLocks === 0) {
+    document.body.style.overflow = savedBodyOverflow ?? '';
+    savedBodyOverflow = null;
+  }
+}
+
 export function Modal({ open, onClose, title, description, children, footer }: ModalProps) {
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
-    closeButtonRef.current?.focus();
+
+    if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
+      const firstInput = dialogRef.current.querySelector<HTMLElement>(
+        'textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled])'
+      );
+      if (firstInput && firstInput.offsetParent !== null) {
+        firstInput.focus();
+      } else {
+        closeButtonRef.current?.focus();
+      }
+    }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key === 'Tab' && dialogRef.current) {
@@ -52,15 +83,16 @@ export function Modal({ open, onClose, title, description, children, footer }: M
       }
     };
     document.addEventListener('keydown', handleKeyDown);
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    acquireBodyScrollLock();
 
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = originalOverflow;
-      previousFocus?.focus?.();
+      releaseBodyScrollLock();
+      if (previousFocus && document.contains(previousFocus)) {
+        previousFocus.focus?.();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

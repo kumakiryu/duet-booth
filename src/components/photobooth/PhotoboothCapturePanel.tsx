@@ -593,16 +593,27 @@ export function PhotoboothCapturePanel({
               snapshot.state === 'cancelled' ||
               snapshot.state === 'failed' ||
               snapshot.state === 'completed') && (
-              <Button
-                variant="primary"
-                disabled={mode === 'dual' ? !dataChannelOpen : !localCameraEnabled}
-                icon={<Camera className="w-4 h-4" />}
-                onClick={handlePrepareOrStart}
-              >
-                {mode === 'dual'
-                  ? `Prepare ${activeLayout.shotCount}-Shot Capture`
-                  : `Start ${activeLayout.shotCount}-Shot Capture`}
-              </Button>
+              <div className="flex flex-col sm:items-end gap-1">
+                <Button
+                  variant="primary"
+                  disabled={mode === 'dual' ? !dataChannelOpen : !localCameraEnabled}
+                  icon={<Camera className="w-4 h-4" />}
+                  onClick={handlePrepareOrStart}
+                >
+                  {mode === 'dual'
+                    ? `Prepare ${activeLayout.shotCount}-Shot Capture`
+                    : `Start ${activeLayout.shotCount}-Shot Capture`}
+                </Button>
+                {mode === 'dual' && !dataChannelOpen ? (
+                  <span className="text-[11px] font-mono text-muted">
+                    Waiting for peer-to-peer DataChannel to open…
+                  </span>
+                ) : mode === 'solo' && !localCameraEnabled ? (
+                  <span className="text-[11px] font-mono text-muted">
+                    Enable your camera above to start capture.
+                  </span>
+                ) : null}
+              </div>
             )}
 
             {/* Waiting for participant to accept prepare_request */}

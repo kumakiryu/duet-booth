@@ -734,6 +734,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     >
   >([]);
   const [iceConfig, setIceConfig] = useState<IceConfigData | null>(null);
+  const iceConfigRef = useRef<IceConfigData | null>(null);
+  iceConfigRef.current = iceConfig;
   const [diagnostics, setDiagnostics] = useState<WebRtcDiagnostics>(() =>
     createInitialDiagnostics(null)
   );
@@ -749,6 +751,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
 
   // Phase 5 Synchronized Dual Capture Coordinator
   const captureCoordinatorRef = useRef<SyncCaptureCoordinator | null>(null);
+  const captureCoordinatorSessionIdRef = useRef<string | null>(null);
   const [captureSnap, setCaptureSnap] = useState<CaptureSequenceSnapshot | null>(null);
 
   // Safety modals
@@ -805,16 +808,19 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   }, [loadSession]);
 
   // Register active session with the single authenticated SignalingClient
+  const activeRoomSessionId =
+    session && !isTerminalSessionStatus(session.status) ? session.sessionId : null;
+
   useEffect(() => {
-    if (!session || isTerminalSessionStatus(session.status)) {
+    if (!activeRoomSessionId) {
       setActiveSession(null);
       return;
     }
-    setActiveSession(session.sessionId);
+    setActiveSession(activeRoomSessionId);
     return () => {
       setActiveSession(null);
     };
-  }, [session?.sessionId, session?.status, setActiveSession]);
+  }, [activeRoomSessionId, setActiveSession]);
 
   // Cleanup all hardware tracks & peer connection on unmount or tab close
   useEffect(() => {
@@ -878,71 +884,76 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     };
   }, [apiFetch, sessionId]);
 
-  // Initialize SyncCaptureCoordinator once authenticated session participant IDs are loaded
+  // Initialize and keep SyncCaptureCoordinator subscribed across all non-terminal session transitions
+  const coordinatorSessionId = session?.sessionId ?? null;
+  const coordinatorLocalUserId = session?.me.userId ?? null;
+
   useEffect(() => {
-    if (!session || isTerminalSessionStatus(session.status)) {
-      return;
-    }
-    if (captureCoordinatorRef.current) {
+    if (!coordinatorSessionId || !coordinatorLocalUserId) {
       return;
     }
 
-    const coordinator = new SyncCaptureCoordinator({
-      mode: 'dual',
-      sessionId: session.sessionId,
-      localUserId: session.me.userId,
-      sendChannelMessage: (raw) => webrtcRef.current?.sendDataChannelMessage(raw) ?? false,
-      captureShot: async () => {
-        const captureSvc = photoCaptureRef.current;
-        const controller = mediaControllerRef.current;
-        if (!captureSvc || !controller) {
-          return { ok: false, localFrame: null, error: 'Capture service unavailable.' };
-        }
-        const localRes = await captureSvc.captureFromVideo({
-          video: localVideoRef.current,
-          source: 'local',
-          mirrored: mirrorLocalRef.current,
-          permissionGranted: controller.getSnapshot().cameraPermission === 'granted',
-        });
-        if (!localRes.ok) {
-          return { ok: false, localFrame: null, error: localRes.error };
-        }
-
-        // Capture live remote WebRTC video preview frame if peer camera is active
-        let remotePreviewFrame = null;
-        if (remoteVideoRef.current && remoteVideoRef.current.readyState >= 2) {
-          const remoteRes = await captureSvc.captureFromVideo({
-            video: remoteVideoRef.current,
-            source: 'remote_stream',
-            mirrored: false,
-          });
-          if (remoteRes.ok) {
-            remotePreviewFrame = remoteRes.frame;
+    let coordinator = captureCoordinatorRef.current;
+    if (!coordinator || captureCoordinatorSessionIdRef.current !== coordinatorSessionId) {
+      coordinator = new SyncCaptureCoordinator({
+        mode: 'dual',
+        sessionId: coordinatorSessionId,
+        localUserId: coordinatorLocalUserId,
+        sendChannelMessage: (raw) => webrtcRef.current?.sendDataChannelMessage(raw) ?? false,
+        captureShot: async () => {
+          const captureSvc = photoCaptureRef.current;
+          const controller = mediaControllerRef.current;
+          if (!captureSvc || !controller) {
+            return { ok: false, localFrame: null, error: 'Capture service unavailable.' };
           }
-        }
-        return {
-          ok: true,
-          localFrame: localRes.frame,
-          remotePreviewFrame,
-        };
-      },
-      onRevokeFrame: (frame) => {
-        photoRegistryRef.current?.revoke(frame.objectUrl);
-      },
-      onShutterFlash: () => {
-        setShutterFlash(true);
-        window.setTimeout(() => setShutterFlash(false), 180);
-      },
-    });
+          const localRes = await captureSvc.captureFromVideo({
+            video: localVideoRef.current,
+            source: 'local',
+            mirrored: mirrorLocalRef.current,
+            permissionGranted: controller.getSnapshot().cameraPermission === 'granted',
+          });
+          if (!localRes.ok) {
+            return { ok: false, localFrame: null, error: localRes.error };
+          }
 
-    coordinator.setLocalCameraAvailable(mediaControllerRef.current?.getSnapshot().cameraEnabled ?? false);
+          // Capture live remote WebRTC video preview frame if peer camera is active
+          let remotePreviewFrame = null;
+          if (remoteVideoRef.current && remoteVideoRef.current.readyState >= 2) {
+            const remoteRes = await captureSvc.captureFromVideo({
+              video: remoteVideoRef.current,
+              source: 'remote_stream',
+              mirrored: false,
+            });
+            if (remoteRes.ok) {
+              remotePreviewFrame = remoteRes.frame;
+            }
+          }
+          return {
+            ok: true,
+            localFrame: localRes.frame,
+            remotePreviewFrame,
+          };
+        },
+        onRevokeFrame: (frame) => {
+          photoRegistryRef.current?.revoke(frame.objectUrl);
+        },
+        onShutterFlash: () => {
+          setShutterFlash(true);
+          window.setTimeout(() => setShutterFlash(false), 180);
+        },
+      });
+      captureCoordinatorRef.current = coordinator;
+      captureCoordinatorSessionIdRef.current = coordinatorSessionId;
+    }
+
+    coordinator.setLocalCameraAvailable(
+      mediaControllerRef.current?.getSnapshot().cameraEnabled ?? false
+    );
     if (webrtcRef.current?.getDataChannelState() === 'open') {
       coordinator.setDataChannelOpen(true);
     }
 
-    captureCoordinatorRef.current = coordinator;
     setCaptureSnap(coordinator.getSnapshot());
-
     const unsub = coordinator.subscribe((snap) => {
       setCaptureSnap(snap);
     });
@@ -950,7 +961,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     return () => {
       unsub();
     };
-  }, [session?.sessionId, session?.me.userId, session?.status]);
+  }, [coordinatorSessionId, coordinatorLocalUserId]);
 
   // Live 1-second timer during pending invitation countdown
   useEffect(() => {
@@ -1122,11 +1133,12 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     const startPeerConnection = async () => {
       try {
         const fetchedIce =
-          iceConfig ??
+          iceConfigRef.current ??
           (await apiFetch<IceConfigData>(
             `/api/sessions/${encodeURIComponent(session.sessionId)}/ice-config`
           ));
         if (cancelled) return;
+        iceConfigRef.current = fetchedIce;
         setIceConfig(fetchedIce);
 
         const manager = new WebRTCPeerManager({
@@ -1203,7 +1215,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [canNegotiateTransport, session?.sessionId, session?.me.userId, session?.peer.userId, apiFetch, iceConfig, sendSignal, pushToast]);
+  }, [canNegotiateTransport, session?.sessionId, session?.me.userId, session?.peer.userId, apiFetch, sendSignal, pushToast]);
 
   const preferredResolution = useMemo<'480p' | '720p' | '1080p'>(() => {
     const val = accountBundle?.privacy.defaultCameraResolution;
