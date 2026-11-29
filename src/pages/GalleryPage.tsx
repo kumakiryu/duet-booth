@@ -26,6 +26,7 @@ import { SharedAndConsentsView } from '../components/gallery/SharedAndConsentsVi
 import {
   formatProviderLabel,
   type AuthorizedPhotoDetailView,
+  type GalleryCollectionSummary,
   type GalleryListResponse,
   type OwnedPhotoListItem,
   type PendingConsentRequestView,
@@ -59,7 +60,7 @@ export function GalleryPage() {
 
   const [activeTab, setActiveTab] = useState<GalleryTab>('all');
   const [selectedCollection, setSelectedCollection] = useState<string>('');
-  const [collections, setCollections] = useState<string[]>([]);
+  const [collections, setCollections] = useState<GalleryCollectionSummary[]>([]);
   const [photos, setPhotos] = useState<OwnedPhotoListItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -130,7 +131,24 @@ export function GalleryPage() {
         }
 
         const data = await apiFetch<GalleryListResponse>(`/api/photos?${params.toString()}`);
-        setCollections(data.collections);
+        const normalizedCollections: GalleryCollectionSummary[] = Array.isArray(data.collections)
+          ? data.collections
+              .map((entry: unknown) => {
+                if (typeof entry === 'string') {
+                  return { name: entry, count: 0 };
+                }
+                if (entry && typeof entry === 'object' && 'name' in entry) {
+                  const rec = entry as { name?: unknown; count?: unknown };
+                  return {
+                    name: typeof rec.name === 'string' ? rec.name : String(rec.name ?? ''),
+                    count: typeof rec.count === 'number' && Number.isFinite(rec.count) ? rec.count : 0,
+                  };
+                }
+                return null;
+              })
+              .filter((c): c is GalleryCollectionSummary => Boolean(c && c.name))
+          : [];
+        setCollections(normalizedCollections);
         setNextCursor(data.nextCursor);
         if (opts?.append) {
           setPhotos((prev) => {
@@ -347,18 +365,21 @@ export function GalleryPage() {
           </button>
           {collections.map((col) => (
             <button
-              key={col}
+              key={col.name}
               type="button"
-              aria-pressed={selectedCollection === col}
-              onClick={() => setSelectedCollection(col)}
+              aria-pressed={selectedCollection === col.name}
+              onClick={() => setSelectedCollection(col.name)}
               className={[
-                'px-3 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
-                selectedCollection === col
+                'inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                selectedCollection === col.name
                   ? 'bg-shutter text-shutter-ink border-shutter'
                   : 'bg-surface text-ink-secondary border-hairline hover:border-hairline-strong hover:text-ink',
               ].join(' ')}
             >
-              {col}
+              <span>{col.name}</span>
+              {col.count > 0 ? (
+                <span className="font-mono text-[11px] opacity-75">{col.count}</span>
+              ) : null}
             </button>
           ))}
         </div>

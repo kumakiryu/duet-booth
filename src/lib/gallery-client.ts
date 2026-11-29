@@ -129,10 +129,16 @@ export interface PendingConsentRequestView {
   createdAt: string;
 }
 
+export interface GalleryCollectionSummary {
+  name: string;
+  count: number;
+}
+
 export interface GalleryListResponse {
   items: OwnedPhotoListItem[];
   nextCursor: string | null;
-  collections: string[];
+  collections: GalleryCollectionSummary[];
+  totalActiveCount?: number;
 }
 
 export interface PhotoSharesOverviewResponse {
