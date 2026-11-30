@@ -1,3 +1,4 @@
+import compression from 'compression';
 import dotenv from 'dotenv';
 import express from 'express';
 import http from 'node:http';
@@ -38,6 +39,7 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(compression({ threshold: 1024 }));
 
   // Defensive security headers for both API and built SPA responses
   // (compatible with Google Sign-In popups and iframe previews)

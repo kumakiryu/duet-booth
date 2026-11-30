@@ -721,22 +721,6 @@ export async function listOwnedPhotos(
       eq(photos.deletionStatus, 'active'),
     ];
 
-    // Fetch collection counts across all active owned photos
-    const allOwnedMeta = await db
-      .select({
-        collectionName: photos.collectionName,
-      })
-      .from(photos)
-      .where(and(...baseConditions));
-
-    const collectionCounts = new Map<string, number>();
-    for (const row of allOwnedMeta) {
-      collectionCounts.set(row.collectionName, (collectionCounts.get(row.collectionName) ?? 0) + 1);
-    }
-    const collections = Array.from(collectionCounts.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => (a.name === 'Unsorted' ? -1 : b.name === 'Unsorted' ? 1 : a.name.localeCompare(b.name)));
-
     const queryConditions = [...baseConditions];
     if (options?.filter === 'favorites') {
       queryConditions.push(eq(photos.isFavorite, true));
@@ -760,34 +744,57 @@ export async function listOwnedPhotos(
       );
     }
 
-    const rows = await db
-      .select()
-      .from(photos)
-      .where(and(...queryConditions))
-      .orderBy(desc(photos.createdAt), desc(photos.id))
-      .limit(limit + 1);
+    // Fetch collection counts and paginated photo rows in parallel
+    const [allOwnedMeta, rows] = await Promise.all([
+      db
+        .select({
+          collectionName: photos.collectionName,
+        })
+        .from(photos)
+        .where(and(...baseConditions)),
+      db
+        .select()
+        .from(photos)
+        .where(and(...queryConditions))
+        .orderBy(desc(photos.createdAt), desc(photos.id))
+        .limit(limit + 1),
+    ]);
+
+    const collectionCounts = new Map<string, number>();
+    for (const row of allOwnedMeta) {
+      collectionCounts.set(row.collectionName, (collectionCounts.get(row.collectionName) ?? 0) + 1);
+    }
+    const collections = Array.from(collectionCounts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => (a.name === 'Unsorted' ? -1 : b.name === 'Unsorted' ? 1 : a.name.localeCompare(b.name)));
 
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
 
     const primaryAssetIds = pageRows.map((r) => r.primaryAssetId);
-    const assetRows =
-      primaryAssetIds.length > 0
-        ? await db.select().from(photoAssets).where(inArray(photoAssets.id, primaryAssetIds))
-        : [];
-    const assetMap = new Map(assetRows.map((a) => [a.id, a]));
-
     const photoIds = pageRows.map((r) => r.id);
-    const shareRows =
+    const coParticipantIds = pageRows
+      .map((r) => r.coParticipantUserId)
+      .filter((id): id is string => Boolean(id));
+
+    // Fetch assets, share summaries, and co-participants concurrently
+    const [assetRows, shareRows, userMap] = await Promise.all([
+      primaryAssetIds.length > 0
+        ? db.select().from(photoAssets).where(inArray(photoAssets.id, primaryAssetIds))
+        : Promise.resolve([]),
       photoIds.length > 0
-        ? await db
+        ? db
             .select({
               photoId: photoShares.photoId,
               status: photoShares.status,
             })
             .from(photoShares)
             .where(inArray(photoShares.photoId, photoIds))
-        : [];
+        : Promise.resolve([]),
+      fetchUserSummaries(coParticipantIds),
+    ]);
+
+    const assetMap = new Map(assetRows.map((a) => [a.id, a]));
 
     const activeShareCounts = new Map<string, number>();
     const pendingShareCounts = new Map<string, number>();
@@ -798,11 +805,6 @@ export async function listOwnedPhotos(
         pendingShareCounts.set(s.photoId, (pendingShareCounts.get(s.photoId) ?? 0) + 1);
       }
     }
-
-    const coParticipantIds = pageRows
-      .map((r) => r.coParticipantUserId)
-      .filter((id): id is string => Boolean(id));
-    const userMap = await fetchUserSummaries(coParticipantIds);
 
     const items: OwnedPhotoListItem[] = [];
     for (const row of pageRows) {

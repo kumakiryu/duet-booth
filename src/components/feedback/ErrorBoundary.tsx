@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 interface ErrorBoundaryProps {
   children: ReactNode;
   scope?: 'app' | 'route';
+  resetKey?: string;
   onReset?: () => void;
 }
 
@@ -24,6 +25,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       hasError: true,
       errorMessage: error.message || 'An unexpected rendering error occurred.',
     };
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, errorMessage: '' });
+    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

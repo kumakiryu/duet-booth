@@ -23,6 +23,7 @@ import {
 } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/runtime-config';
 import { clearMediaCache } from '../lib/media-cache';
+import { clearQueryCache } from '../lib/query-cache';
 import type { BoothModeId, ConnectionIntent } from '../lib/validation';
 
 export interface InterestCatalogItem {
@@ -204,6 +205,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!user) {
         clearMediaCache();
+        clearQueryCache();
         setAccountBundle(null);
         setAuthLoading(false);
         return;
@@ -319,6 +321,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async (): Promise<void> => {
+    clearMediaCache();
+    clearQueryCache();
     await signOut(auth);
     setAccountBundle(null);
     setSyncError(null);

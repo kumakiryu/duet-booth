@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   FolderOpen,
@@ -34,6 +34,11 @@ import type {
 } from '../lib/gallery-client';
 import { getPhotoboothLayout } from '../lib/photobooth/layouts';
 import type { PhotoboothLayoutId } from '../lib/photobooth/types';
+import {
+  fetchCachedQuery,
+  getCachedQuery,
+  invalidateQueryPrefix,
+} from '../lib/query-cache';
 
 type GalleryTab = 'all' | 'sessions' | 'favorites' | 'shared' | 'consents';
 
@@ -51,58 +56,121 @@ function getLayoutLabel(layoutId: string): string {
   }
 }
 
+function normalizeCollections(raw: unknown): GalleryCollectionSummary[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry: unknown) => {
+      if (typeof entry === 'string') {
+        return { name: entry, count: 0 };
+      }
+      if (entry && typeof entry === 'object' && 'name' in entry) {
+        const rec = entry as { name?: unknown; count?: unknown };
+        return {
+          name: typeof rec.name === 'string' ? rec.name : String(rec.name ?? ''),
+          count: typeof rec.count === 'number' && Number.isFinite(rec.count) ? rec.count : 0,
+        };
+      }
+      return null;
+    })
+    .filter((c): c is GalleryCollectionSummary => Boolean(c && c.name));
+}
+
 export function GalleryPage() {
   const { navigate } = useRouter();
-  const { apiFetch } = useAuth();
+  const { firebaseUser, apiFetch } = useAuth();
   const { pushToast } = useToast();
+  const uid = firebaseUser?.uid ?? null;
+
+  const initialOwned = getCachedQuery<GalleryListResponse>(uid, '/api/photos?filter=all&limit=18');
+  const initialShares = getCachedQuery<PhotoSharesOverviewResponse>(uid, '/api/photo-shares');
+  const initialStorage = getCachedQuery<StorageHealthStatus>(uid, '/api/gallery/storage-status');
 
   const [activeTab, setActiveTab] = useState<GalleryTab>('all');
   const [selectedCollection, setSelectedCollection] = useState<string>('');
-  const [collections, setCollections] = useState<GalleryCollectionSummary[]>([]);
-  const [photos, setPhotos] = useState<OwnedPhotoListItem[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [collections, setCollections] = useState<GalleryCollectionSummary[]>(() =>
+    normalizeCollections(initialOwned?.collections)
+  );
+  const [photos, setPhotos] = useState<OwnedPhotoListItem[]>(() => initialOwned?.items ?? []);
+  const [nextCursor, setNextCursor] = useState<string | null>(() => initialOwned?.nextCursor ?? null);
+  const [loading, setLoading] = useState(() => !initialOwned);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Sharing & Consent state
-  const [sharedWithMe, setSharedWithMe] = useState<SharedWithMeItem[]>([]);
-  const [pendingConsents, setPendingConsents] = useState<PendingConsentRequestView[]>([]);
-  const [loadingShares, setLoadingShares] = useState(true);
+  const [sharedWithMe, setSharedWithMe] = useState<SharedWithMeItem[]>(
+    () => initialShares?.sharedWithMe ?? []
+  );
+  const [pendingConsents, setPendingConsents] = useState<PendingConsentRequestView[]>(
+    () => initialShares?.pendingConsents ?? []
+  );
+  const [loadingShares, setLoadingShares] = useState(() => !initialShares);
 
   // Storage health transparency
-  const [storageStatus, setStorageStatus] = useState<StorageHealthStatus | null>(null);
+  const [storageStatus, setStorageStatus] = useState<StorageHealthStatus | null>(
+    () => initialStorage ?? null
+  );
 
   // Modals
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [detailRefreshSignal, setDetailRefreshSignal] = useState(0);
   const [shareModalPhoto, setShareModalPhoto] = useState<AuthorizedPhotoDetailView | null>(null);
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
+  const ownedRequestSeqRef = useRef(0);
 
-  const loadStorageStatus = useCallback(async () => {
-    try {
-      const status = await apiFetch<StorageHealthStatus>('/api/gallery/storage-status');
-      setStorageStatus(status);
-    } catch {
-      // Non-blocking status probe
-    }
-  }, [apiFetch]);
+  const loadStorageStatus = useCallback(
+    async (force = false) => {
+      const url = '/api/gallery/storage-status';
+      const cached = force ? null : getCachedQuery<StorageHealthStatus>(uid, url);
+      if (cached) {
+        setStorageStatus(cached);
+        return;
+      }
+      try {
+        const status = await fetchCachedQuery<StorageHealthStatus>(
+          uid,
+          url,
+          () => apiFetch<StorageHealthStatus>(url),
+          { force }
+        );
+        setStorageStatus(status);
+      } catch {
+        // Non-blocking status probe
+      }
+    },
+    [apiFetch, uid]
+  );
 
-  const loadShares = useCallback(async () => {
-    setLoadingShares(true);
-    try {
-      const data = await apiFetch<PhotoSharesOverviewResponse>('/api/photo-shares');
-      setSharedWithMe(data.sharedWithMe);
-      setPendingConsents(data.pendingConsents);
-    } catch {
-      // Handled gracefully when user opens Shared or Consents tab
-    } finally {
-      setLoadingShares(false);
-    }
-  }, [apiFetch]);
+  const loadShares = useCallback(
+    async (force = false) => {
+      const url = '/api/photo-shares';
+      const cached = force ? null : getCachedQuery<PhotoSharesOverviewResponse>(uid, url);
+      if (cached) {
+        setSharedWithMe(cached.sharedWithMe);
+        setPendingConsents(cached.pendingConsents);
+        setLoadingShares(false);
+      } else {
+        setLoadingShares(true);
+      }
+      try {
+        const data = await fetchCachedQuery<PhotoSharesOverviewResponse>(
+          uid,
+          url,
+          () => apiFetch<PhotoSharesOverviewResponse>(url),
+          { force }
+        );
+        setSharedWithMe(data.sharedWithMe);
+        setPendingConsents(data.pendingConsents);
+      } catch {
+        // Handled gracefully when user opens Shared or Consents tab
+      } finally {
+        setLoadingShares(false);
+      }
+    },
+    [apiFetch, uid]
+  );
 
   const loadOwnedPhotos = useCallback(
-    async (opts?: { cursor?: string | null; append?: boolean }) => {
+    async (opts?: { cursor?: string | null; append?: boolean; force?: boolean }) => {
       const filterParam =
         activeTab === 'sessions'
           ? 'sessions'
@@ -110,43 +178,45 @@ export function GalleryPage() {
             ? 'favorites'
             : 'all';
 
+      const params = new URLSearchParams();
+      params.set('filter', filterParam);
+      params.set('limit', '18');
+      if (selectedCollection) {
+        params.set('collection', selectedCollection);
+      }
+      if (opts?.cursor) {
+        params.set('cursor', opts.cursor);
+      }
+
+      const url = `/api/photos?${params.toString()}`;
+      const seq = ++ownedRequestSeqRef.current;
+      const cached =
+        !opts?.append && !opts?.force ? getCachedQuery<GalleryListResponse>(uid, url) : null;
+
       if (opts?.append) {
         setLoadingMore(true);
+      } else if (cached) {
+        setCollections(normalizeCollections(cached.collections));
+        setNextCursor(cached.nextCursor);
+        setPhotos(cached.items);
+        setLoading(false);
       } else {
         setLoading(true);
       }
       setError(null);
 
       try {
-        const params = new URLSearchParams();
-        params.set('filter', filterParam);
-        params.set('limit', '18');
-        if (selectedCollection) {
-          params.set('collection', selectedCollection);
-        }
-        if (opts?.cursor) {
-          params.set('cursor', opts.cursor);
-        }
+        const data = opts?.append
+          ? await apiFetch<GalleryListResponse>(url)
+          : await fetchCachedQuery<GalleryListResponse>(
+              uid,
+              url,
+              () => apiFetch<GalleryListResponse>(url),
+              { force: opts?.force }
+            );
+        if (seq !== ownedRequestSeqRef.current) return;
 
-        const data = await apiFetch<GalleryListResponse>(`/api/photos?${params.toString()}`);
-        const normalizedCollections: GalleryCollectionSummary[] = Array.isArray(data.collections)
-          ? data.collections
-              .map((entry: unknown) => {
-                if (typeof entry === 'string') {
-                  return { name: entry, count: 0 };
-                }
-                if (entry && typeof entry === 'object' && 'name' in entry) {
-                  const rec = entry as { name?: unknown; count?: unknown };
-                  return {
-                    name: typeof rec.name === 'string' ? rec.name : String(rec.name ?? ''),
-                    count: typeof rec.count === 'number' && Number.isFinite(rec.count) ? rec.count : 0,
-                  };
-                }
-                return null;
-              })
-              .filter((c): c is GalleryCollectionSummary => Boolean(c && c.name))
-          : [];
-        setCollections(normalizedCollections);
+        setCollections(normalizeCollections(data.collections));
         setNextCursor(data.nextCursor);
         if (opts?.append) {
           setPhotos((prev) => {
@@ -157,13 +227,18 @@ export function GalleryPage() {
           setPhotos(data.items);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load your private gallery.');
+        if (seq !== ownedRequestSeqRef.current) return;
+        if (!cached) {
+          setError(err instanceof Error ? err.message : 'Unable to load your private gallery.');
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (seq === ownedRequestSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [activeTab, selectedCollection, apiFetch]
+    [activeTab, selectedCollection, apiFetch, uid]
   );
 
   useEffect(() => {
@@ -192,6 +267,7 @@ export function GalleryPage() {
           body: JSON.stringify({ isFavorite: !item.isFavorite }),
         }
       );
+      invalidateQueryPrefix('/api/photos');
       setPhotos((prev) => {
         if (activeTab === 'favorites' && !res.photo.isFavorite) {
           return prev.filter((p) => p.id !== item.id);
@@ -210,6 +286,8 @@ export function GalleryPage() {
   };
 
   const handlePhotoUpdated = (updated: AuthorizedPhotoDetailView) => {
+    invalidateQueryPrefix('/api/photos');
+    invalidateQueryPrefix('/api/photo-shares');
     setPhotos((prev) => {
       if (activeTab === 'favorites' && !updated.isFavorite) {
         return prev.filter((p) => p.id !== updated.id);
@@ -228,12 +306,14 @@ export function GalleryPage() {
           : p
       );
     });
-    void loadShares();
+    void loadShares(true);
   };
 
   const handlePhotoDeleted = (deletedPhotoId: string) => {
+    invalidateQueryPrefix('/api/photos');
+    invalidateQueryPrefix('/api/photo-shares');
     setPhotos((prev) => prev.filter((p) => p.id !== deletedPhotoId));
-    void loadShares();
+    void loadShares(true);
   };
 
   const tabs: readonly TabItem<GalleryTab>[] = [
@@ -267,9 +347,9 @@ export function GalleryPage() {
               size="sm"
               icon={<RefreshCw className="w-4 h-4" />}
               onClick={() => {
-                void loadStorageStatus();
-                void loadShares();
-                if (isOwnedTab) void loadOwnedPhotos();
+                void loadStorageStatus(true);
+                void loadShares(true);
+                if (isOwnedTab) void loadOwnedPhotos({ force: true });
               }}
             >
               Refresh
@@ -400,7 +480,10 @@ export function GalleryPage() {
             sharedWithMe={sharedWithMe}
             pendingConsents={pendingConsents}
             onSelectPhoto={(photoId) => setSelectedPhotoId(photoId)}
-            onRefresh={() => void loadShares()}
+            onRefresh={() => {
+              invalidateQueryPrefix('/api/photo-shares');
+              void loadShares(true);
+            }}
           />
         )
       ) : loading ? (
@@ -563,7 +646,10 @@ export function GalleryPage() {
         onClose={() => setSelectedPhotoId(null)}
         onPhotoUpdated={handlePhotoUpdated}
         onPhotoDeleted={handlePhotoDeleted}
-        onReferenceRemoved={() => void loadShares()}
+        onReferenceRemoved={() => {
+          invalidateQueryPrefix('/api/photo-shares');
+          void loadShares(true);
+        }}
         onOpenShareModal={(photo) => setShareModalPhoto(photo)}
         refreshSignal={detailRefreshSignal}
       />
@@ -574,9 +660,11 @@ export function GalleryPage() {
         photo={shareModalPhoto}
         onClose={() => setShareModalPhoto(null)}
         onShared={() => {
+          invalidateQueryPrefix('/api/photos');
+          invalidateQueryPrefix('/api/photo-shares');
           setDetailRefreshSignal((n) => n + 1);
-          void loadShares();
-          if (isOwnedTab) void loadOwnedPhotos();
+          void loadShares(true);
+          if (isOwnedTab) void loadOwnedPhotos({ force: true });
         }}
       />
     </div>

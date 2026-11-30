@@ -246,45 +246,47 @@ export async function getUserById(userId: string) {
 
 export async function getAccountBundle(userId: string): Promise<AccountBundle> {
   try {
-    const [userRow] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const [[userRow], [profileRow], [existingPrivacyRow], selectedInterests, blockedRows] =
+      await Promise.all([
+        db.select().from(users).where(eq(users.id, userId)).limit(1),
+        db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1),
+        db
+          .select()
+          .from(privacyPreferences)
+          .where(eq(privacyPreferences.userId, userId))
+          .limit(1),
+        db
+          .select({
+            id: interests.id,
+            slug: interests.slug,
+            label: interests.label,
+            category: interests.category,
+            iconName: interests.iconName,
+          })
+          .from(userInterests)
+          .innerJoin(interests, eq(userInterests.interestId, interests.id))
+          .where(eq(userInterests.userId, userId))
+          .orderBy(asc(interests.sortOrder)),
+        db.select({ id: blocks.id }).from(blocks).where(eq(blocks.blockerId, userId)),
+      ]);
+
     if (!userRow) {
       throw new DomainError(404, 'USER_NOT_FOUND', 'Account not found.');
     }
 
-    await db
-      .insert(privacyPreferences)
-      .values({ userId: userRow.id })
-      .onConflictDoNothing({ target: privacyPreferences.userId });
-
-    const [profileRow] = await db
-      .select()
-      .from(profiles)
-      .where(eq(profiles.userId, userRow.id))
-      .limit(1);
-
-    const [privacyRow] = await db
-      .select()
-      .from(privacyPreferences)
-      .where(eq(privacyPreferences.userId, userRow.id))
-      .limit(1);
-
-    const selectedInterests = await db
-      .select({
-        id: interests.id,
-        slug: interests.slug,
-        label: interests.label,
-        category: interests.category,
-        iconName: interests.iconName,
-      })
-      .from(userInterests)
-      .innerJoin(interests, eq(userInterests.interestId, interests.id))
-      .where(eq(userInterests.userId, userRow.id))
-      .orderBy(asc(interests.sortOrder));
-
-    const blockedRows = await db
-      .select({ id: blocks.id })
-      .from(blocks)
-      .where(eq(blocks.blockerId, userRow.id));
+    let privacyRow = existingPrivacyRow;
+    if (!privacyRow) {
+      await db
+        .insert(privacyPreferences)
+        .values({ userId: userRow.id })
+        .onConflictDoNothing({ target: privacyPreferences.userId });
+      const [created] = await db
+        .select()
+        .from(privacyPreferences)
+        .where(eq(privacyPreferences.userId, userRow.id))
+        .limit(1);
+      privacyRow = created;
+    }
 
     return {
       account: {

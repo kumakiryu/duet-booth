@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Ban,
   Check,
@@ -44,6 +44,17 @@ import {
 } from '../components/social/ProfileDetailModal';
 import type { DiscoveryCardData } from '../components/social/types';
 import { buildUserProfilePath } from '../lib/profile-view';
+import {
+  fetchCachedQuery,
+  getCachedQuery,
+  invalidateQueryPrefix,
+} from '../lib/query-cache';
+
+interface DiscoverResponse {
+  items: DiscoveryCardData[];
+  nextCursor: string | null;
+  totalMatching: number;
+}
 
 type CategoryFilter =
   | 'all'
@@ -69,7 +80,9 @@ const CATEGORY_TABS: readonly TabItem<CategoryFilter>[] = [
 export function DiscoverPage() {
   const { navigate } = useRouter();
   const { pushToast } = useToast();
-  const { apiFetch } = useAuth();
+  const { firebaseUser, apiFetch } = useAuth();
+  const uid = firebaseUser?.uid ?? null;
+  const initialCached = getCachedQuery<DiscoverResponse>(uid, '/api/discover?limit=12');
 
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -79,13 +92,14 @@ export function DiscoverPage() {
   const [onlyShared, setOnlyShared] = useState(false);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
 
-  const [items, setItems] = useState<DiscoveryCardData[]>([]);
-  const [totalMatching, setTotalMatching] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<DiscoveryCardData[]>(() => initialCached?.items ?? []);
+  const [totalMatching, setTotalMatching] = useState(() => initialCached?.totalMatching ?? 0);
+  const [nextCursor, setNextCursor] = useState<string | null>(() => initialCached?.nextCursor ?? null);
+  const [loading, setLoading] = useState(() => !initialCached);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   // Modal targets
   const [connectTarget, setConnectTarget] = useState<{
@@ -124,20 +138,31 @@ export function DiscoverPage() {
   );
 
   const fetchDiscovery = useCallback(
-    async (cursor?: string | null) => {
+    async (cursor?: string | null, options?: { force?: boolean }) => {
       const isAppend = Boolean(cursor);
+      const url = `/api/discover?${buildQueryString(cursor)}`;
+      const seq = ++requestSeqRef.current;
+
+      const cached = !isAppend && !options?.force ? getCachedQuery<DiscoverResponse>(uid, url) : null;
       if (isAppend) {
         setLoadingMore(true);
+      } else if (cached) {
+        setItems(cached.items);
+        setNextCursor(cached.nextCursor);
+        setTotalMatching(cached.totalMatching);
+        setLoading(false);
       } else {
         setLoading(true);
       }
       setError('');
+
       try {
-        const res = await apiFetch<{
-          items: DiscoveryCardData[];
-          nextCursor: string | null;
-          totalMatching: number;
-        }>(`/api/discover?${buildQueryString(cursor)}`);
+        const res = isAppend
+          ? await apiFetch<DiscoverResponse>(url)
+          : await fetchCachedQuery<DiscoverResponse>(uid, url, () => apiFetch<DiscoverResponse>(url), {
+              force: options?.force,
+            });
+        if (seq !== requestSeqRef.current) return;
 
         if (isAppend) {
           setItems((prev) => {
@@ -151,18 +176,42 @@ export function DiscoverPage() {
         setNextCursor(res.nextCursor);
         setTotalMatching(res.totalMatching);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load discovery profiles.');
+        if (seq !== requestSeqRef.current) return;
+        if (!cached) {
+          setError(err instanceof Error ? err.message : 'Unable to load discovery profiles.');
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [apiFetch, buildQueryString]
+    [apiFetch, buildQueryString, uid]
   );
 
   useEffect(() => {
     void fetchDiscovery(null);
   }, [fetchDiscovery]);
+
+  const invalidateDiscoveryCaches = useCallback(() => {
+    invalidateQueryPrefix('/api/discover');
+    invalidateQueryPrefix('/api/connections');
+    invalidateQueryPrefix('/api/connection-requests');
+    invalidateQueryPrefix('/api/profiles/');
+  }, []);
+
+  const prefetchProfile = useCallback(
+    (username: string) => {
+      if (!uid) return;
+      const handle = username.trim().toLowerCase();
+      if (!handle) return;
+      const key = `/api/profiles/${encodeURIComponent(handle)}`;
+      if (getCachedQuery(uid, key) !== null) return;
+      void fetchCachedQuery(uid, key, () => apiFetch(key)).catch(() => {});
+    },
+    [apiFetch, uid]
+  );
 
   const handleQuickRequestAction = async (
     requestId: string,
@@ -174,6 +223,7 @@ export function DiscoverPage() {
       await apiFetch(`/api/connection-requests/${encodeURIComponent(requestId)}/${action}`, {
         method: 'POST',
       });
+      invalidateDiscoveryCaches();
       pushToast({
         tone: action === 'accept' ? 'success' : 'info',
         title:
@@ -181,7 +231,7 @@ export function DiscoverPage() {
             ? `Connected with ${displayName}`
             : `Canceled request to ${displayName}`,
       });
-      await fetchDiscovery(null);
+      await fetchDiscovery(null, { force: true });
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -408,6 +458,8 @@ export function DiscoverPage() {
                     <div className="flex items-start justify-between gap-3">
                       <button
                         type="button"
+                        onMouseEnter={() => prefetchProfile(card.profile.username)}
+                        onFocus={() => prefetchProfile(card.profile.username)}
                         onClick={() => navigate(buildUserProfilePath(card.profile.username))}
                         aria-label={`Open ${card.profile.displayName}'s profile`}
                         className="flex items-center gap-3 min-w-0 text-left group cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
@@ -541,6 +593,8 @@ export function DiscoverPage() {
                         size="sm"
                         variant="ghost"
                         aria-label={`View profile of ${card.profile.displayName}`}
+                        onMouseEnter={() => prefetchProfile(card.profile.username)}
+                        onFocus={() => prefetchProfile(card.profile.username)}
                         onClick={() => navigate(buildUserProfilePath(card.profile.username))}
                       >
                         View Profile
@@ -612,7 +666,10 @@ export function DiscoverPage() {
         targetUsername={connectTarget?.username ?? null}
         targetDisplayName={connectTarget?.displayName ?? ''}
         onClose={() => setConnectTarget(null)}
-        onCompleted={() => void fetchDiscovery(null)}
+        onCompleted={() => {
+          invalidateDiscoveryCaches();
+          void fetchDiscovery(null, { force: true });
+        }}
       />
 
       <BlockUserModal
@@ -620,7 +677,10 @@ export function DiscoverPage() {
         targetUsername={blockTarget?.username ?? null}
         targetDisplayName={blockTarget?.displayName ?? ''}
         onClose={() => setBlockTarget(null)}
-        onBlocked={() => void fetchDiscovery(null)}
+        onBlocked={() => {
+          invalidateDiscoveryCaches();
+          void fetchDiscovery(null, { force: true });
+        }}
       />
 
       <ReportUserModal
@@ -629,7 +689,10 @@ export function DiscoverPage() {
         targetDisplayName={reportTarget?.displayName ?? ''}
         onClose={() => setReportTarget(null)}
         onSubmitted={(blocked) => {
-          if (blocked) void fetchDiscovery(null);
+          if (blocked) {
+            invalidateDiscoveryCaches();
+            void fetchDiscovery(null, { force: true });
+          }
         }}
       />
     </div>

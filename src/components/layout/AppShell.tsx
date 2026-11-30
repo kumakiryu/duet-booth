@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Camera,
   Compass,
@@ -21,6 +21,7 @@ import { PRIMARY_NAV_ITEMS, type PrimaryNavId } from '../../router/routes';
 import { useTheme } from '../../theme/ThemeProvider';
 import { useAuth } from '../../auth/AuthProvider';
 import { isStaffRole } from '../../lib/safety';
+import { fetchCachedQuery, getCachedQuery } from '../../lib/query-cache';
 import { useToast } from '../ui/Toast';
 import { BrandWordmark } from './BrandWordmark';
 import { SignalingProvider } from '../session/SignalingProvider';
@@ -39,7 +40,7 @@ const NAV_ICONS: Record<PrimaryNavId, ReactNode> = {
 export function AppShell({ children }: { children: ReactNode }) {
   const { route, navigate } = useRouter();
   const { isDarkroom, toggleTheme } = useTheme();
-  const { firebaseUser, accountBundle, logout } = useAuth();
+  const { firebaseUser, accountBundle, apiFetch, logout } = useAuth();
   const { pushToast } = useToast();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
@@ -79,6 +80,52 @@ export function AppShell({ children }: { children: ReactNode }) {
     ? `@${accountBundle.profile.username}`
     : firebaseUser?.email ?? null;
   const isStaff = Boolean(accountBundle && isStaffRole(accountBundle.account.role));
+  const canPrefetchMemberData = Boolean(
+    firebaseUser?.uid &&
+      accountBundle?.account.onboardingCompleted &&
+      accountBundle.account.ageVerificationStatus !== 'underage_blocked' &&
+      accountBundle.account.accountStatus === 'active'
+  );
+
+  const prefetchDestination = useCallback(
+    (path: string) => {
+      if (path.startsWith('/moderation')) {
+        void import('../../pages/ModerationPage').catch(() => {});
+        return;
+      }
+      if (path.startsWith('/session/')) {
+        void import('../../pages/SessionPage').catch(() => {});
+        return;
+      }
+      if (path.startsWith('/studio/')) {
+        void import('../../pages/StudioPage').catch(() => {});
+        return;
+      }
+
+      const uid = firebaseUser?.uid;
+      if (!uid || !canPrefetchMemberData) return;
+
+      const warm = (key: string) => {
+        if (getCachedQuery(uid, key) !== null) return;
+        void fetchCachedQuery(uid, key, () => apiFetch(key)).catch(() => {});
+      };
+
+      if (path === '/discover') {
+        warm('/api/discover?limit=12');
+      } else if (path === '/connections') {
+        warm('/api/connections?');
+        warm('/api/connection-requests');
+      } else if (path === '/gallery') {
+        warm('/api/photos?filter=all&limit=18');
+        warm('/api/photo-shares');
+        warm('/api/gallery/storage-status');
+      } else if (path === '/profile') {
+        warm('/api/photos?limit=36');
+        warm('/api/connections');
+      }
+    },
+    [apiFetch, canPrefetchMemberData, firebaseUser?.uid]
+  );
 
   return (
     <SignalingProvider>
@@ -106,6 +153,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.id}
                 to={item.path}
+                onMouseEnter={() => prefetchDestination(item.path)}
+                onFocus={() => prefetchDestination(item.path)}
                 aria-current={isActive ? 'page' : undefined}
                 className={[
                   'min-h-10 px-3.5 py-2 rounded-xl flex items-center gap-3 text-sm font-medium',
@@ -134,6 +183,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {isStaff ? (
             <Link
               to="/moderation"
+              onMouseEnter={() => prefetchDestination('/moderation')}
+              onFocus={() => prefetchDestination('/moderation')}
               aria-current={route.screen === 'moderation' ? 'page' : undefined}
               className={[
                 'min-h-10 px-3.5 py-2 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors duration-150 whitespace-nowrap',
@@ -269,6 +320,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Link
                     key={item.id}
                     to={item.path}
+                    onMouseEnter={() => prefetchDestination(item.path)}
+                    onFocus={() => prefetchDestination(item.path)}
                     aria-current={isActive ? 'page' : undefined}
                     className={[
                       'min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors duration-150',
@@ -349,6 +402,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link
               key={item.id}
               to={item.path}
+              onTouchStart={() => prefetchDestination(item.path)}
+              onFocus={() => prefetchDestination(item.path)}
               aria-current={isActive ? 'page' : undefined}
               className={[
                 'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors duration-150',

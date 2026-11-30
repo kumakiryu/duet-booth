@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Ban,
   Check,
@@ -48,6 +48,23 @@ import type {
 } from '../components/social/types';
 import { SessionInviteModal } from '../components/session/SessionInviteModal';
 import { buildUserProfilePath } from '../lib/profile-view';
+import {
+  fetchCachedQuery,
+  getCachedQuery,
+  invalidateQueryPrefix,
+} from '../lib/query-cache';
+
+interface ConnectionsResponse {
+  connections: EstablishedConnectionData[];
+  totalCount: number;
+  favoriteCount: number;
+}
+
+interface ConnectionRequestsResponse {
+  incoming: ConnectionRequestData[];
+  outgoing: ConnectionRequestData[];
+  counts: { incomingPending: number; outgoingPending: number };
+}
 
 function useConnectionsSubNav(active: 'connections' | 'requests' | 'session'): readonly SubNavLink[] {
   return [
@@ -68,8 +85,12 @@ type ConnectionFilterTab = 'all' | 'favorites';
 export function ConnectionsPage() {
   const { navigate } = useRouter();
   const { pushToast } = useToast();
-  const { apiFetch } = useAuth();
+  const { firebaseUser, apiFetch } = useAuth();
+  const uid = firebaseUser?.uid ?? null;
   const subNav = useConnectionsSubNav('connections');
+
+  const initialConns = getCachedQuery<ConnectionsResponse>(uid, '/api/connections?');
+  const initialReqs = getCachedQuery<ConnectionRequestsResponse>(uid, '/api/connection-requests');
 
   const [tab, setTab] = useState<ConnectionFilterTab>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -78,13 +99,18 @@ export function ConnectionsPage() {
   const [intent, setIntent] = useState('');
   const [showMoreFilters, setShowMoreFilters] = useState(false);
 
-  const [connections, setConnections] = useState<EstablishedConnectionData[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [favoriteCount, setFavoriteCount] = useState(0);
-  const [incomingPendingCount, setIncomingPendingCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [connections, setConnections] = useState<EstablishedConnectionData[]>(
+    () => initialConns?.connections ?? []
+  );
+  const [totalCount, setTotalCount] = useState(() => initialConns?.totalCount ?? 0);
+  const [favoriteCount, setFavoriteCount] = useState(() => initialConns?.favoriteCount ?? 0);
+  const [incomingPendingCount, setIncomingPendingCount] = useState(
+    () => initialReqs?.counts?.incomingPending ?? 0
+  );
+  const [loading, setLoading] = useState(() => !initialConns);
   const [error, setError] = useState('');
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const [removeTarget, setRemoveTarget] = useState<EstablishedConnectionData | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -108,37 +134,86 @@ export function ConnectionsPage() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
+  const invalidateSocialCaches = useCallback(() => {
+    invalidateQueryPrefix('/api/connections');
+    invalidateQueryPrefix('/api/connection-requests');
+    invalidateQueryPrefix('/api/discover');
+    invalidateQueryPrefix('/api/profiles/');
+  }, []);
+
+  const prefetchProfile = useCallback(
+    (username: string) => {
+      if (!uid) return;
+      const handle = username.trim().toLowerCase();
+      if (!handle) return;
+      const key = `/api/profiles/${encodeURIComponent(handle)}`;
+      if (getCachedQuery(uid, key) !== null) return;
+      void fetchCachedQuery(uid, key, () => apiFetch(key)).catch(() => {});
+    },
+    [apiFetch, uid]
+  );
+
+  const loadData = useCallback(
+    async (options?: { force?: boolean }) => {
       const qs = new URLSearchParams();
       if (debouncedQuery) qs.set('q', debouncedQuery);
       if (tab === 'favorites') qs.set('favoriteOnly', 'true');
       if (boothMode) qs.set('boothMode', boothMode);
       if (intent) qs.set('intent', intent);
 
-      const [connRes, reqRes] = await Promise.all([
-        apiFetch<{
-          connections: EstablishedConnectionData[];
-          totalCount: number;
-          favoriteCount: number;
-        }>(`/api/connections?${qs.toString()}`),
-        apiFetch<{ counts: { incomingPending: number; outgoingPending: number } }>(
-          '/api/connection-requests'
-        ),
-      ]);
+      const connUrl = `/api/connections?${qs.toString()}`;
+      const reqUrl = '/api/connection-requests';
+      const seq = ++requestSeqRef.current;
 
-      setConnections(connRes.connections);
-      setTotalCount(connRes.totalCount);
-      setFavoriteCount(connRes.favoriteCount);
-      setIncomingPendingCount(reqRes.counts.incomingPending);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load connections.');
-    } finally {
-      setLoading(false);
-    }
-  }, [apiFetch, debouncedQuery, tab, boothMode, intent]);
+      const cachedConns = options?.force ? null : getCachedQuery<ConnectionsResponse>(uid, connUrl);
+      const cachedReqs = options?.force ? null : getCachedQuery<ConnectionRequestsResponse>(uid, reqUrl);
+      if (cachedConns) {
+        setConnections(cachedConns.connections);
+        setTotalCount(cachedConns.totalCount);
+        setFavoriteCount(cachedConns.favoriteCount);
+        if (cachedReqs?.counts) {
+          setIncomingPendingCount(cachedReqs.counts.incomingPending);
+        }
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+      setError('');
+
+      try {
+        const [connRes, reqRes] = await Promise.all([
+          fetchCachedQuery<ConnectionsResponse>(
+            uid,
+            connUrl,
+            () => apiFetch<ConnectionsResponse>(connUrl),
+            { force: options?.force }
+          ),
+          fetchCachedQuery<ConnectionRequestsResponse>(
+            uid,
+            reqUrl,
+            () => apiFetch<ConnectionRequestsResponse>(reqUrl),
+            { force: options?.force }
+          ),
+        ]);
+        if (seq !== requestSeqRef.current) return;
+
+        setConnections(connRes.connections);
+        setTotalCount(connRes.totalCount);
+        setFavoriteCount(connRes.favoriteCount);
+        setIncomingPendingCount(reqRes.counts.incomingPending);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        if (!cachedConns) {
+          setError(err instanceof Error ? err.message : 'Unable to load connections.');
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [apiFetch, debouncedQuery, tab, boothMode, intent, uid]
+  );
 
   useEffect(() => {
     void loadData();
@@ -152,13 +227,14 @@ export function ConnectionsPage() {
         method: 'PATCH',
         body: JSON.stringify({ favorite: nextFav }),
       });
+      invalidateSocialCaches();
       pushToast({
         tone: 'success',
         title: nextFav
           ? `Pinned ${conn.profile.displayName} to Favorites`
           : `Removed ${conn.profile.displayName} from Favorites`,
       });
-      await loadData();
+      await loadData({ force: true });
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -177,13 +253,14 @@ export function ConnectionsPage() {
       await apiFetch(`/api/connections/${encodeURIComponent(removeTarget.connectionId)}`, {
         method: 'DELETE',
       });
+      invalidateSocialCaches();
       pushToast({
         tone: 'info',
         title: `Removed ${removeTarget.profile.displayName} from Connections`,
         description: 'Removing a connection does not alter your block list.',
       });
       setRemoveTarget(null);
-      await loadData();
+      await loadData({ force: true });
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -408,6 +485,8 @@ export function ConnectionsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <button
                       type="button"
+                      onMouseEnter={() => prefetchProfile(conn.profile.username)}
+                      onFocus={() => prefetchProfile(conn.profile.username)}
                       onClick={() => navigate(buildUserProfilePath(conn.profile.username))}
                       aria-label={`Open ${conn.profile.displayName}'s profile`}
                       className="flex items-center gap-3 min-w-0 text-left group cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
@@ -508,6 +587,8 @@ export function ConnectionsPage() {
                       size="sm"
                       variant="secondary"
                       aria-label={`View profile of ${conn.profile.displayName}`}
+                      onMouseEnter={() => prefetchProfile(conn.profile.username)}
+                      onFocus={() => prefetchProfile(conn.profile.username)}
                       onClick={() => navigate(buildUserProfilePath(conn.profile.username))}
                     >
                       View Profile
@@ -589,7 +670,10 @@ export function ConnectionsPage() {
         targetUsername={blockTarget?.username ?? null}
         targetDisplayName={blockTarget?.displayName ?? ''}
         onClose={() => setBlockTarget(null)}
-        onBlocked={() => void loadData()}
+        onBlocked={() => {
+          invalidateSocialCaches();
+          void loadData({ force: true });
+        }}
       />
 
       <ReportUserModal
@@ -598,7 +682,10 @@ export function ConnectionsPage() {
         targetDisplayName={reportTarget?.displayName ?? ''}
         onClose={() => setReportTarget(null)}
         onSubmitted={(blocked) => {
-          if (blocked) void loadData();
+          if (blocked) {
+            invalidateSocialCaches();
+            void loadData({ force: true });
+          }
         }}
       />
 
@@ -617,13 +704,19 @@ type RequestQueueTab = 'incoming' | 'outgoing';
 export function ConnectionRequestsPage() {
   const { navigate } = useRouter();
   const { pushToast } = useToast();
-  const { apiFetch } = useAuth();
+  const { firebaseUser, apiFetch } = useAuth();
+  const uid = firebaseUser?.uid ?? null;
   const subNav = useConnectionsSubNav('requests');
+  const initialCached = getCachedQuery<ConnectionRequestsResponse>(uid, '/api/connection-requests');
 
   const [tab, setTab] = useState<RequestQueueTab>('incoming');
-  const [incoming, setIncoming] = useState<ConnectionRequestData[]>([]);
-  const [outgoing, setOutgoing] = useState<ConnectionRequestData[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [incoming, setIncoming] = useState<ConnectionRequestData[]>(
+    () => initialCached?.incoming ?? []
+  );
+  const [outgoing, setOutgoing] = useState<ConnectionRequestData[]>(
+    () => initialCached?.outgoing ?? []
+  );
+  const [loading, setLoading] = useState(() => !initialCached);
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -636,22 +729,44 @@ export function ConnectionRequestsPage() {
     displayName: string;
   } | null>(null);
 
-  const loadRequests = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await apiFetch<{
-        incoming: ConnectionRequestData[];
-        outgoing: ConnectionRequestData[];
-      }>('/api/connection-requests');
-      setIncoming(res.incoming);
-      setOutgoing(res.outgoing);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load connection requests.');
-    } finally {
-      setLoading(false);
-    }
-  }, [apiFetch]);
+  const invalidateSocialCaches = useCallback(() => {
+    invalidateQueryPrefix('/api/connection-requests');
+    invalidateQueryPrefix('/api/connections');
+    invalidateQueryPrefix('/api/discover');
+    invalidateQueryPrefix('/api/profiles/');
+  }, []);
+
+  const loadRequests = useCallback(
+    async (options?: { force?: boolean }) => {
+      const url = '/api/connection-requests';
+      const cached = options?.force ? null : getCachedQuery<ConnectionRequestsResponse>(uid, url);
+      if (cached) {
+        setIncoming(cached.incoming);
+        setOutgoing(cached.outgoing);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+      setError('');
+      try {
+        const res = await fetchCachedQuery<ConnectionRequestsResponse>(
+          uid,
+          url,
+          () => apiFetch<ConnectionRequestsResponse>(url),
+          { force: options?.force }
+        );
+        setIncoming(res.incoming);
+        setOutgoing(res.outgoing);
+      } catch (err) {
+        if (!cached) {
+          setError(err instanceof Error ? err.message : 'Unable to load connection requests.');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [apiFetch, uid]
+  );
 
   useEffect(() => {
     void loadRequests();
@@ -667,6 +782,7 @@ export function ConnectionRequestsPage() {
       await apiFetch(`/api/connection-requests/${encodeURIComponent(req.id)}/${action}`, {
         method: 'POST',
       });
+      invalidateSocialCaches();
       pushToast({
         tone: action === 'accept' ? 'success' : 'info',
         title:
@@ -680,7 +796,7 @@ export function ConnectionRequestsPage() {
             ? 'You are now mutually connected and can view each other in Connections.'
             : undefined,
       });
-      await loadRequests();
+      await loadRequests({ force: true });
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -723,7 +839,7 @@ export function ConnectionRequestsPage() {
           size="sm"
           variant="ghost"
           icon={<RefreshCw className="w-3.5 h-3.5" />}
-          onClick={() => void loadRequests()}
+          onClick={() => void loadRequests({ force: true })}
         >
           Refresh
         </Button>
@@ -907,7 +1023,10 @@ export function ConnectionRequestsPage() {
         targetUsername={blockTarget?.username ?? null}
         targetDisplayName={blockTarget?.displayName ?? ''}
         onClose={() => setBlockTarget(null)}
-        onBlocked={() => void loadRequests()}
+        onBlocked={() => {
+          invalidateSocialCaches();
+          void loadRequests({ force: true });
+        }}
       />
 
       <ReportUserModal
@@ -916,7 +1035,10 @@ export function ConnectionRequestsPage() {
         targetDisplayName={reportTarget?.displayName ?? ''}
         onClose={() => setReportTarget(null)}
         onSubmitted={(blocked) => {
-          if (blocked) void loadRequests();
+          if (blocked) {
+            invalidateSocialCaches();
+            void loadRequests({ force: true });
+          }
         }}
       />
     </div>

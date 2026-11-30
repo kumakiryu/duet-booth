@@ -8,69 +8,32 @@ import { EmptyState } from './components/ui/EmptyState';
 import { Button } from './components/ui/Button';
 import { Alert } from './components/ui/Alert';
 import { LandingPage } from './pages/LandingPage';
+import { LoginPage, OnboardingPage, RegisterPage } from './pages/AuthPages';
+import { HomePage } from './pages/HomePage';
+import { DiscoverPage } from './pages/DiscoverPage';
+import { RandomMatchPage } from './pages/RandomMatchPage';
+import { ConnectionRequestsPage, ConnectionsPage } from './pages/ConnectionsPages';
+import {
+  CameraSetupPage,
+  PhotoboothHubPage,
+  PhotoboothLivePage,
+} from './pages/PhotoboothPages';
+import { GalleryPage } from './pages/GalleryPage';
+import { ProfilePage } from './pages/ProfilePage';
+import { PrivacyCenterPage, SafetyCenterPage, SettingsPage } from './pages/SettingsPages';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { useAuth } from './auth/AuthProvider';
 import { isStaffRole } from './lib/safety';
 import type { ScreenId } from './router/routes';
 
-const LoginPage = lazy(() =>
-  import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }))
-);
-const RegisterPage = lazy(() =>
-  import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage }))
-);
-const OnboardingPage = lazy(() =>
-  import('./pages/AuthPages').then((m) => ({ default: m.OnboardingPage }))
-);
-const HomePage = lazy(() =>
-  import('./pages/HomePage').then((m) => ({ default: m.HomePage }))
-);
-const DiscoverPage = lazy(() =>
-  import('./pages/DiscoverPage').then((m) => ({ default: m.DiscoverPage }))
-);
-const RandomMatchPage = lazy(() =>
-  import('./pages/RandomMatchPage').then((m) => ({ default: m.RandomMatchPage }))
-);
-const ConnectionsPage = lazy(() =>
-  import('./pages/ConnectionsPages').then((m) => ({ default: m.ConnectionsPage }))
-);
-const ConnectionRequestsPage = lazy(() =>
-  import('./pages/ConnectionsPages').then((m) => ({ default: m.ConnectionRequestsPage }))
-);
 const ConnectionSessionPage = lazy(() =>
   import('./pages/SessionPage').then((m) => ({ default: m.SessionPage }))
-);
-const PhotoboothHubPage = lazy(() =>
-  import('./pages/PhotoboothPages').then((m) => ({ default: m.PhotoboothHubPage }))
-);
-const CameraSetupPage = lazy(() =>
-  import('./pages/PhotoboothPages').then((m) => ({ default: m.CameraSetupPage }))
-);
-const PhotoboothLivePage = lazy(() =>
-  import('./pages/PhotoboothPages').then((m) => ({ default: m.PhotoboothLivePage }))
 );
 const StudioPage = lazy(() =>
   import('./pages/StudioPage').then((m) => ({ default: m.StudioPage }))
 );
-const GalleryPage = lazy(() =>
-  import('./pages/GalleryPage').then((m) => ({ default: m.GalleryPage }))
-);
-const ProfilePage = lazy(() =>
-  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
-);
-const SettingsPage = lazy(() =>
-  import('./pages/SettingsPages').then((m) => ({ default: m.SettingsPage }))
-);
-const PrivacyCenterPage = lazy(() =>
-  import('./pages/SettingsPages').then((m) => ({ default: m.PrivacyCenterPage }))
-);
-const SafetyCenterPage = lazy(() =>
-  import('./pages/SettingsPages').then((m) => ({ default: m.SafetyCenterPage }))
-);
 const ModerationPage = lazy(() =>
   import('./pages/ModerationPage').then((m) => ({ default: m.ModerationPage }))
-);
-const NotFoundPage = lazy(() =>
-  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
 
 const PUBLIC_SCREENS = new Set<ScreenId>([
@@ -350,7 +313,7 @@ export default function App() {
   const { route } = useRouter();
 
   const content = (
-    <ErrorBoundary key={route.pathname} scope="route">
+    <ErrorBoundary resetKey={route.pathname} scope="route">
       <Suspense fallback={<PageLoadingFallback />}>
         <ActiveScreen />
       </Suspense>

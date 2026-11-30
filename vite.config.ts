@@ -39,6 +39,20 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Pre-transform core navigation routes once on startup so clicking tabs is instant
+      warmup: {
+        clientFiles: [
+          './src/App.tsx',
+          './src/pages/HomePage.tsx',
+          './src/pages/DiscoverPage.tsx',
+          './src/pages/ConnectionsPages.tsx',
+          './src/pages/GalleryPage.tsx',
+          './src/pages/ProfilePage.tsx',
+          './src/pages/PhotoboothPages.tsx',
+          './src/pages/SettingsPages.tsx',
+          './src/pages/RandomMatchPage.tsx',
+        ],
+      },
     },
   };
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
@@ -43,6 +43,11 @@ import {
   type ProfileGridPhoto,
 } from '../lib/profile-view';
 import { invalidateCachedMediaAsset } from '../lib/media-cache';
+import {
+  fetchCachedQuery,
+  getCachedQuery,
+  invalidateQueryPrefix,
+} from '../lib/query-cache';
 import type {
   AuthorizedPhotoDetailView,
   OwnedPhotoListItem,
@@ -76,11 +81,21 @@ type OtherProfileTab = 'shared' | 'about';
 export function ProfilePage({ targetUsername }: ProfilePageProps) {
   const { navigate, goBack } = useRouter();
   const { pushToast } = useToast();
-  const { accountBundle, apiFetch } = useAuth();
+  const { firebaseUser, accountBundle, apiFetch } = useAuth();
+  const uid = firebaseUser?.uid ?? null;
 
   const ownUsername = accountBundle?.profile?.username ?? '';
   const normalizedTarget = (targetUsername ?? '').trim().toLowerCase().replace(/^@+/, '');
   const isOwnProfile = !normalizedTarget || normalizedTarget === ownUsername.toLowerCase();
+
+  const initialOwnPhotos = getCachedQuery<{ items: OwnedPhotoListItem[] }>(uid, '/api/photos?limit=36');
+  const initialOwnConns = getCachedQuery<{ connections?: EstablishedConnectionData[]; totalCount?: number }>(
+    uid,
+    '/api/connections'
+  );
+  const initialOtherProfile = !isOwnProfile && normalizedTarget
+    ? getCachedQuery<DetailedProfileData>(uid, `/api/profiles/${encodeURIComponent(normalizedTarget)}`)
+    : null;
 
   // Edit profile & highlight modals (own profile)
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -89,17 +104,24 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
 
   // Own profile data
   const [ownTab, setOwnTab] = useState<OwnProfileTab>('strips');
-  const [ownedPhotos, setOwnedPhotos] = useState<OwnedPhotoListItem[]>([]);
-  const [ownPhotosLoading, setOwnPhotosLoading] = useState(false);
-  const [ownConnectionsCount, setOwnConnectionsCount] = useState<number>(0);
+  const [ownedPhotos, setOwnedPhotos] = useState<OwnedPhotoListItem[]>(
+    () => initialOwnPhotos?.items ?? []
+  );
+  const [ownPhotosLoading, setOwnPhotosLoading] = useState(() => isOwnProfile && !initialOwnPhotos);
+  const [ownConnectionsCount, setOwnConnectionsCount] = useState<number>(
+    () => initialOwnConns?.totalCount ?? initialOwnConns?.connections?.length ?? 0
+  );
 
   // Other user profile data
   const [otherTab, setOtherTab] = useState<OtherProfileTab>('shared');
-  const [otherProfile, setOtherProfile] = useState<DetailedProfileData | null>(null);
-  const [otherLoading, setOtherLoading] = useState(false);
+  const [otherProfile, setOtherProfile] = useState<DetailedProfileData | null>(
+    () => initialOtherProfile ?? null
+  );
+  const [otherLoading, setOtherLoading] = useState(() => !isOwnProfile && !initialOtherProfile);
   const [otherError, setOtherError] = useState('');
   const [sharedGridPhotos, setSharedGridPhotos] = useState<ProfileGridPhoto[]>([]);
   const [sharedPhotosLoading, setSharedPhotosLoading] = useState(false);
+  const otherRequestSeqRef = useRef(0);
 
   // Photo lightbox & share modals
   const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
@@ -119,48 +141,144 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
     setEditModalOpen(true);
   };
 
-  // Load own profile photos + connections count in parallel
-  const loadOwnProfileData = useCallback(async () => {
-    setOwnPhotosLoading(true);
-    try {
-      const [photosRes, connsRes] = await Promise.all([
-        apiFetch<{ items: OwnedPhotoListItem[] }>('/api/photos?limit=36').catch(() => ({
-          items: [] as OwnedPhotoListItem[],
-        })),
-        apiFetch<{ connections?: EstablishedConnectionData[]; totalCount?: number }>(
-          '/api/connections'
-        ).catch(() => ({
-          connections: [] as EstablishedConnectionData[],
-          totalCount: 0,
-        })),
-      ]);
-      setOwnedPhotos(photosRes.items ?? []);
-      setOwnConnectionsCount(connsRes.totalCount ?? connsRes.connections?.length ?? 0);
-    } finally {
-      setOwnPhotosLoading(false);
-    }
-  }, [apiFetch]);
+  // Load own profile photos + connections count in parallel with SWR cache
+  const loadOwnProfileData = useCallback(
+    async (force = false) => {
+      const photosKey = '/api/photos?limit=36';
+      const connsKey = '/api/connections';
 
-  // Load another user's public profile + mutually shared photos in parallel (no waterfall)
+      const cachedPhotos = force
+        ? null
+        : getCachedQuery<{ items: OwnedPhotoListItem[] }>(uid, photosKey);
+      const cachedConns = force
+        ? null
+        : getCachedQuery<{ connections?: EstablishedConnectionData[]; totalCount?: number }>(
+            uid,
+            connsKey
+          );
+
+      if (cachedPhotos) {
+        setOwnedPhotos(cachedPhotos.items ?? []);
+        setOwnPhotosLoading(false);
+      } else {
+        setOwnPhotosLoading(true);
+      }
+      if (cachedConns) {
+        setOwnConnectionsCount(cachedConns.totalCount ?? cachedConns.connections?.length ?? 0);
+      }
+
+      try {
+        const [photosRes, connsRes] = await Promise.all([
+          fetchCachedQuery<{ items: OwnedPhotoListItem[] }>(
+            uid,
+            photosKey,
+            () => apiFetch<{ items: OwnedPhotoListItem[] }>(photosKey),
+            { force }
+          ).catch(() => ({
+            items: cachedPhotos?.items ?? ([] as OwnedPhotoListItem[]),
+          })),
+          fetchCachedQuery<{ connections?: EstablishedConnectionData[]; totalCount?: number }>(
+            uid,
+            connsKey,
+            () =>
+              apiFetch<{ connections?: EstablishedConnectionData[]; totalCount?: number }>(connsKey),
+            { force }
+          ).catch(() => ({
+            connections: cachedConns?.connections ?? ([] as EstablishedConnectionData[]),
+            totalCount: cachedConns?.totalCount ?? 0,
+          })),
+        ]);
+        setOwnedPhotos(photosRes.items ?? []);
+        setOwnConnectionsCount(connsRes.totalCount ?? connsRes.connections?.length ?? 0);
+      } finally {
+        setOwnPhotosLoading(false);
+      }
+    },
+    [apiFetch, uid]
+  );
+
+  // Load another user's public profile + mutually shared photos in parallel with SWR cache
   const loadOtherProfileData = useCallback(
-    async (handle: string) => {
-      setOtherLoading(true);
+    async (handle: string, force = false) => {
+      const normalized = handle.trim().toLowerCase();
+      const profileKey = `/api/profiles/${encodeURIComponent(normalized)}`;
+      const sharesKey = '/api/photo-shares';
+      const ownPhotosKey = '/api/photos?limit=50';
+      const seq = ++otherRequestSeqRef.current;
+
+      const cachedDetail = force ? null : getCachedQuery<DetailedProfileData>(uid, profileKey);
+      const cachedShares = force
+        ? null
+        : getCachedQuery<{ sharedWithMe: SharedWithMeItem[]; outgoingShares: PhotoShareView[] }>(
+            uid,
+            sharesKey
+          );
+      const cachedOwnPhotos = force
+        ? null
+        : getCachedQuery<{ items: OwnedPhotoListItem[] }>(uid, ownPhotosKey) ??
+          getCachedQuery<{ items: OwnedPhotoListItem[] }>(uid, '/api/photos?limit=36');
+
+      if (cachedDetail) {
+        setOtherProfile(cachedDetail);
+        setOtherLoading(false);
+        if (cachedDetail.profile.displayName) {
+          document.title = `${cachedDetail.profile.displayName} (@${cachedDetail.profile.username}) — DuetBooth`;
+        }
+        if (cachedShares && cachedOwnPhotos) {
+          setSharedGridPhotos(
+            selectSharedPhotosBetweenUsers({
+              otherUserId: cachedDetail.userId,
+              sharedWithMe: cachedShares.sharedWithMe ?? [],
+              ownedPhotos: cachedOwnPhotos.items ?? [],
+              outgoingShares: cachedShares.outgoingShares ?? [],
+            })
+          );
+          setSharedPhotosLoading(false);
+        } else {
+          setSharedPhotosLoading(true);
+        }
+      } else {
+        setOtherProfile(null);
+        setSharedGridPhotos([]);
+        setOtherLoading(true);
+        setSharedPhotosLoading(true);
+      }
       setOtherError('');
-      setSharedPhotosLoading(true);
+
       try {
         const [detail, sharesRes, ownRes] = await Promise.all([
-          apiFetch<DetailedProfileData>(`/api/profiles/${encodeURIComponent(handle)}`),
-          apiFetch<{
+          fetchCachedQuery<DetailedProfileData>(
+            uid,
+            profileKey,
+            () => apiFetch<DetailedProfileData>(profileKey),
+            { force }
+          ),
+          fetchCachedQuery<{
             sharedWithMe: SharedWithMeItem[];
             outgoingShares: PhotoShareView[];
-          }>('/api/photo-shares').catch(() => ({
+          }>(
+            uid,
+            sharesKey,
+            () =>
+              apiFetch<{
+                sharedWithMe: SharedWithMeItem[];
+                outgoingShares: PhotoShareView[];
+              }>(sharesKey),
+            { force }
+          ).catch(() => ({
             sharedWithMe: [] as SharedWithMeItem[],
             outgoingShares: [] as PhotoShareView[],
           })),
-          apiFetch<{ items: OwnedPhotoListItem[] }>('/api/photos?limit=50').catch(() => ({
+          fetchCachedQuery<{ items: OwnedPhotoListItem[] }>(
+            uid,
+            ownPhotosKey,
+            () => apiFetch<{ items: OwnedPhotoListItem[] }>(ownPhotosKey),
+            { force }
+          ).catch(() => ({
             items: [] as OwnedPhotoListItem[],
           })),
         ]);
+        if (seq !== otherRequestSeqRef.current) return;
 
         setOtherProfile(detail);
         if (detail.profile.displayName) {
@@ -175,15 +293,20 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         });
         setSharedGridPhotos(mutual);
       } catch (err) {
-        setOtherProfile(null);
-        setSharedGridPhotos([]);
-        setOtherError(err instanceof Error ? err.message : 'Unable to load this profile.');
+        if (seq !== otherRequestSeqRef.current) return;
+        if (!cachedDetail) {
+          setOtherProfile(null);
+          setSharedGridPhotos([]);
+          setOtherError(err instanceof Error ? err.message : 'Unable to load this profile.');
+        }
       } finally {
-        setOtherLoading(false);
-        setSharedPhotosLoading(false);
+        if (seq === otherRequestSeqRef.current) {
+          setOtherLoading(false);
+          setSharedPhotosLoading(false);
+        }
       }
     },
-    [apiFetch]
+    [apiFetch, uid]
   );
 
   useEffect(() => {
@@ -235,6 +358,13 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
     }
   };
 
+  const invalidateSocialCaches = () => {
+    invalidateQueryPrefix('/api/profiles/');
+    invalidateQueryPrefix('/api/connections');
+    invalidateQueryPrefix('/api/connection-requests');
+    invalidateQueryPrefix('/api/discover');
+  };
+
   const handleRequestAction = async (action: 'accept' | 'decline' | 'cancel') => {
     if (!otherProfile?.pendingRequestId) return;
     setSocialBusy(action);
@@ -246,6 +376,7 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
           body: JSON.stringify({ action }),
         }
       );
+      invalidateSocialCaches();
       pushToast({
         tone: action === 'accept' ? 'success' : 'info',
         title:
@@ -255,7 +386,7 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
               ? 'Request canceled'
               : 'Request declined',
       });
-      await loadOtherProfileData(otherProfile.profile.username);
+      await loadOtherProfileData(otherProfile.profile.username, true);
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -274,13 +405,14 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
       await apiFetch(`/api/connections/${encodeURIComponent(otherProfile.connectionId)}`, {
         method: 'DELETE',
       });
+      invalidateSocialCaches();
       setRemoveConfirmOpen(false);
       pushToast({
         tone: 'info',
         title: `Removed ${otherProfile.profile.displayName}`,
         description: 'You are no longer connected.',
       });
-      await loadOtherProfileData(otherProfile.profile.username);
+      await loadOtherProfileData(otherProfile.profile.username, true);
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -293,6 +425,8 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
   };
 
   const handlePhotoUpdated = (updated: AuthorizedPhotoDetailView) => {
+    invalidateQueryPrefix('/api/photos');
+    invalidateQueryPrefix('/api/photo-shares');
     setOwnedPhotos((prev) =>
       prev.map((item) =>
         item.id === updated.id
@@ -310,11 +444,14 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
   };
 
   const handleHighlightAdded = (created: AuthorizedPhotoDetailView) => {
+    invalidateQueryPrefix('/api/photos');
     setOwnedPhotos((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
     setPhotoRefreshSignal((v) => v + 1);
   };
 
   const handlePhotoDeleted = (deletedId: string) => {
+    invalidateQueryPrefix('/api/photos');
+    invalidateQueryPrefix('/api/photo-shares');
     const removed = ownedPhotos.find((item) => item.id === deletedId);
     if (removed) {
       if (removed.thumbnailAssetId) invalidateCachedMediaAsset(removed.thumbnailAssetId);
@@ -1056,12 +1193,14 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         photo={shareModalPhoto}
         onClose={() => setShareModalPhoto(null)}
         onShared={() => {
+          invalidateQueryPrefix('/api/photos');
+          invalidateQueryPrefix('/api/photo-shares');
           setShareModalPhoto(null);
           setPhotoRefreshSignal((v) => v + 1);
           if (isOwnProfile) {
-            void loadOwnProfileData();
+            void loadOwnProfileData(true);
           } else if (otherProfile) {
-            void loadOtherProfileData(otherProfile.profile.username);
+            void loadOtherProfileData(otherProfile.profile.username, true);
           }
         }}
       />
@@ -1074,7 +1213,10 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
             targetUsername={otherProfile.profile.username}
             targetDisplayName={otherProfile.profile.displayName}
             onClose={() => setConnectOpen(false)}
-            onCompleted={() => void loadOtherProfileData(otherProfile.profile.username)}
+            onCompleted={() => {
+              invalidateSocialCaches();
+              void loadOtherProfileData(otherProfile.profile.username, true);
+            }}
           />
 
           <SessionInviteModal
@@ -1091,6 +1233,7 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
             onClose={() => setReportOpen(false)}
             onSubmitted={(blocked) => {
               if (blocked) {
+                invalidateSocialCaches();
                 navigate('/discover');
               }
             }}
@@ -1101,7 +1244,10 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
             targetUsername={otherProfile.profile.username}
             targetDisplayName={otherProfile.profile.displayName}
             onClose={() => setBlockOpen(false)}
-            onBlocked={() => navigate('/discover')}
+            onBlocked={() => {
+              invalidateSocialCaches();
+              navigate('/discover');
+            }}
           />
 
           <Modal

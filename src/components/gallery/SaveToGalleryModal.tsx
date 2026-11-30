@@ -14,6 +14,7 @@ import {
   type AuthorizedPhotoDetailView,
 } from '../../lib/gallery-client';
 import { primeCachedMediaBlob } from '../../lib/media-cache';
+import { invalidateQueryPrefix } from '../../lib/query-cache';
 import type { PhotoCaptureMode, PhotoMediaCategory } from '../../lib/gallery';
 
 const PRESET_COLLECTIONS = [
@@ -177,6 +178,7 @@ export function SaveToGalleryModal({
         }
         primeCachedMediaBlob(uid, response.photo.primaryAsset.id, primaryBlob);
       }
+      invalidateQueryPrefix('/api/photos');
 
       setSavedPhoto(response.photo);
       setPhaseLabel('Saved to private gallery');
