@@ -1,5 +1,7 @@
+import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
+import { resolveDbSslOption } from './connection-config.ts';
 import * as schema from './schema.ts';
 
 declare global {
@@ -14,13 +16,7 @@ export const createPool = () => {
   if (!global._postgresPool) {
     const rawPort = Number(process.env.SQL_PORT);
     const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : undefined;
-    const rawSsl = (process.env.SQL_SSL ?? '').trim().toLowerCase();
-    const ssl =
-      rawSsl === 'no-verify'
-        ? { rejectUnauthorized: false }
-        : rawSsl === 'true' || rawSsl === 'require'
-          ? { rejectUnauthorized: true }
-          : undefined;
+    const ssl = resolveDbSslOption(process.env.SQL_HOST, process.env.SQL_SSL);
 
     global._postgresPool = new Pool({
       host: process.env.SQL_HOST,

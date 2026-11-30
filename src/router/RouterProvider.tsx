@@ -51,14 +51,31 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     }
   }, [route.title]);
 
+  const scrollToHashTarget = useCallback((hash: string) => {
+    const id = hash.startsWith('#') ? hash.slice(1) : hash;
+    if (!id) return;
+    const target = document.getElementById(id);
+    if (!target) return;
+
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const headerEl = document.querySelector('header');
+    const headerOffset = headerEl ? Math.ceil(headerEl.getBoundingClientRect().height) : 64;
+    const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - headerOffset);
+
+    window.scrollTo({
+      top,
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    });
+  }, []);
+
   const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
     if (typeof window === 'undefined') return;
 
     if (to.startsWith('#')) {
-      const target = document.getElementById(to.slice(1));
-      if (target) {
-        target.scrollIntoView({ behavior: 'smooth' });
-      }
+      window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${to}`);
+      scrollToHashTarget(to);
       return;
     }
 
@@ -75,13 +92,12 @@ export function RouterProvider({ children }: { children: ReactNode }) {
 
     if (url.hash) {
       window.requestAnimationFrame(() => {
-        const el = document.getElementById(url.hash.slice(1));
-        if (el) el.scrollIntoView({ behavior: 'smooth' });
+        scrollToHashTarget(url.hash);
       });
     } else {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, []);
+  }, [scrollToHashTarget]);
 
   const goBack = useCallback(() => {
     if (typeof window === 'undefined') return;

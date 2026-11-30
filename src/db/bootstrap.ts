@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
+import { resolveDbSslOption } from './connection-config.ts';
 import * as schema from './schema.ts';
 
 dotenv.config();
@@ -40,13 +41,7 @@ const CURATED_INTERESTS = [
 function createBootstrapPool(): Pool {
   const rawPort = Number(process.env.SQL_PORT);
   const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : undefined;
-  const rawSsl = (process.env.SQL_SSL ?? '').trim().toLowerCase();
-  const ssl =
-    rawSsl === 'no-verify'
-      ? { rejectUnauthorized: false }
-      : rawSsl === 'true' || rawSsl === 'require'
-        ? { rejectUnauthorized: true }
-        : undefined;
+  const ssl = resolveDbSslOption(process.env.SQL_HOST, process.env.SQL_SSL);
 
   return new Pool({
     host: process.env.SQL_HOST,

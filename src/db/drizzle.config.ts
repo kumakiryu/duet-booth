@@ -1,5 +1,6 @@
 import { defineConfig } from 'drizzle-kit';
 import * as dotenv from 'dotenv';
+import { resolveDbSslOption } from './connection-config.ts';
 
 dotenv.config();
 
@@ -9,13 +10,7 @@ const user = process.env.SQL_ADMIN_USER || process.env.SQL_USER;
 const password = process.env.SQL_ADMIN_PASSWORD || process.env.SQL_PASSWORD;
 const rawPort = Number(process.env.SQL_PORT);
 const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : undefined;
-const rawSsl = (process.env.SQL_SSL ?? '').trim().toLowerCase();
-const ssl =
-  rawSsl === 'no-verify'
-    ? { rejectUnauthorized: false }
-    : rawSsl === 'true' || rawSsl === 'require'
-      ? { rejectUnauthorized: true }
-      : false;
+const ssl = resolveDbSslOption(sqlHost, process.env.SQL_SSL) ?? false;
 
 if (!sqlHost) {
   throw new Error('SQL_HOST must be set in environment variables.');

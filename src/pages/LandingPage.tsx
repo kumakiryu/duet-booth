@@ -26,8 +26,8 @@ const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
     aspect: '1:3 vertical',
     shots: '4 synchronized frames',
     summary: 'Classic arcade photobooth strip with archival border and film date-stamp footer.',
-    frameShellClass: 'w-[172px] sm:w-[192px] p-3 pb-5',
-    gridClass: 'grid-cols-1 grid-rows-4 gap-2 aspect-[1/2.25]',
+    frameShellClass: 'w-[162px] sm:w-[176px] p-3 pb-4',
+    gridClass: 'grid-cols-1 grid-rows-4 gap-2 aspect-[1/2.18]',
     slotCount: 4,
     footerLabel: 'DUETBOOTH · 4-FRAME STRIP',
   },
@@ -37,7 +37,7 @@ const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
     aspect: '4:3 horizontal',
     shots: '2 side-by-side portraits',
     summary: 'Balanced dual-portrait composition designed for effortless two-person framing.',
-    frameShellClass: 'w-full max-w-[360px] p-4 pb-6',
+    frameShellClass: 'w-[300px] sm:w-[350px] p-4 pb-6',
     gridClass: 'grid-cols-2 grid-rows-1 gap-3 aspect-[4/3]',
     slotCount: 2,
     footerLabel: 'DUETBOOTH · CLASSIC DUET',
@@ -48,7 +48,7 @@ const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
     aspect: '4:5 instant print',
     shots: '1 hero frame + caption margin',
     summary: 'Signature wide bottom paper margin reserved for captions, stickers, and timestamps.',
-    frameShellClass: 'w-[250px] sm:w-[276px] p-4 pb-14',
+    frameShellClass: 'w-[244px] sm:w-[268px] p-4 pb-12',
     gridClass: 'grid-cols-1 grid-rows-1 aspect-square',
     slotCount: 1,
     footerLabel: 'DUETBOOTH · INSTANT PRINT',
@@ -59,8 +59,8 @@ const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
     aspect: '4:5 mosaic',
     shots: '4 expressive frames',
     summary: 'Balanced studio contact grid built for multi-pose sessions and creative frames.',
-    frameShellClass: 'w-[270px] sm:w-[300px] p-4 pb-6',
-    gridClass: 'grid-cols-2 grid-rows-2 gap-2.5 aspect-[4/4.3]',
+    frameShellClass: 'w-[264px] sm:w-[292px] p-4 pb-5',
+    gridClass: 'grid-cols-2 grid-rows-2 gap-2.5 aspect-[4/4.25]',
     slotCount: 4,
     footerLabel: 'DUETBOOTH · 2×2 CONTACT GRID',
   },
@@ -70,22 +70,26 @@ const JOURNEY_PILLARS = [
   {
     index: '01.',
     title: 'Meet Through Shared Interests',
-    copy: 'Find compatible people through shared hobbies or jump into an instant Random Match.',
+    copy: 'Find compatible people through shared hobbies or jump straight into an instant Random Match.',
+    detail: 'Interest-matched profiles & live talk',
   },
   {
     index: '02.',
     title: 'Always Consent First',
-    copy: 'Both people accept before joining, and cameras stay off until you choose to turn them on.',
+    copy: 'Both people accept before joining, and cameras and microphones stay off until you turn them on.',
+    detail: 'Default-off camera & mic controls',
   },
   {
     index: '03.',
     title: 'Synced Photo Strips',
-    copy: 'Count down together and capture clean photostrips, split frames, and Polaroid prints.',
+    copy: 'Count down together and capture clean photostrips, split frames, and Polaroid prints in sync.',
+    detail: '3-2-1 shared shutter countdown',
   },
   {
     index: '04.',
     title: 'Private by Default',
-    copy: 'Your photos stay private in your personal gallery, with mutual approval before sharing.',
+    copy: 'Every saved strip stays private in your gallery, with mutual approval before sharing.',
+    detail: 'No public feed · Shared approval',
   },
 ] as const;
 
@@ -119,7 +123,7 @@ export function LandingPage() {
 
       <main className="flex-1">
         {/* Hero Split Section */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 lg:pt-16 lg:pb-20">
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-16 lg:pt-16 lg:pb-24">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted">
@@ -191,7 +195,7 @@ export function LandingPage() {
                           <path d="M16 52c1.5-8.5 7.5-13 16-13s14.5 4.5 16 13" strokeLinecap="round" />
                         </svg>
                       </div>
-                      <p className="text-[11px] text-muted text-center">You · Centered</p>
+                      <p className="text-[11px] text-muted text-center whitespace-nowrap">You · Centered</p>
                     </div>
 
                     {/* Frame B */}
@@ -214,7 +218,7 @@ export function LandingPage() {
                           <path d="M16 52c1.5-8.5 7.5-13 16-13s14.5 4.5 16 13" strokeLinecap="round" />
                         </svg>
                       </div>
-                      <p className="text-[11px] text-muted text-center">Partner · Synced</p>
+                      <p className="text-[11px] text-muted text-center whitespace-nowrap">Partner</p>
                     </div>
                   </div>
 
@@ -264,60 +268,99 @@ export function LandingPage() {
               </div>
             </div>
           </div>
+        </section>
 
-          {/* Full-width 4-column architecture strip below the hero split */}
-          <div
-            id="experience"
-            className="mt-14 pt-10 border-t border-hairline grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8"
-          >
-            {JOURNEY_PILLARS.map((item) => (
-              <div key={item.index} className="space-y-2">
-                <p className="font-mono text-xs text-muted tabular-nums">{item.index}</p>
-                <h2 className="font-display text-base font-semibold text-ink">{item.title}</h2>
-                <p className="text-sm text-muted leading-relaxed">{item.copy}</p>
-              </div>
-            ))}
+        {/* Dedicated Experience Section */}
+        <section id="experience" className="scroll-mt-16 border-t border-hairline bg-surface">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 space-y-12">
+            <div className="max-w-2xl space-y-2.5">
+              <p className="text-xs font-medium text-muted">The Experience</p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-ink">
+                From first match to finished print in four calm steps.
+              </h2>
+              <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
+                Whether you connect through shared hobbies or tap Random Match to talk right away,
+                every step keeps you in control.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {JOURNEY_PILLARS.map((item) => (
+                <Surface
+                  key={item.index}
+                  tone="subtle"
+                  padding="md"
+                  className="flex flex-col justify-between gap-5"
+                >
+                  <div className="space-y-2.5">
+                    <p className="font-mono text-xs text-muted tabular-nums">{item.index}</p>
+                    <h3 className="font-display text-lg font-semibold text-ink">{item.title}</h3>
+                    <p className="text-sm text-ink-secondary leading-relaxed">{item.copy}</p>
+                  </div>
+                  <p className="text-xs font-mono text-muted pt-3 border-t border-hairline">
+                    {item.detail}
+                  </p>
+                </Surface>
+              ))}
+            </div>
           </div>
         </section>
 
         {/* Layouts & Print Craft Section */}
-        <section id="layouts" className="border-t border-hairline bg-surface">
+        <section id="layouts" className="scroll-mt-16 border-t border-hairline bg-canvas">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-              {/* Interactive Archival Print Sheet Stage (updates live with selectedLayout) */}
-              <div className="lg:col-span-6 rounded-2xl border border-hairline bg-subtle p-8 sm:p-10 min-h-[380px] sm:min-h-[440px] flex flex-col items-center justify-center">
-                <div
-                  aria-label={`${selectedLayout.name} live print preview`}
-                  className={[
-                    'rounded-xl bg-surface border border-hairline-strong shadow-[var(--shadow-card)] transition-all duration-200',
-                    selectedLayout.frameShellClass,
-                  ].join(' ')}
-                >
-                  <div className={['grid', selectedLayout.gridClass].join(' ')}>
-                    {Array.from({ length: selectedLayout.slotCount }).map((_, idx) => (
+              {/* Locked-Height Stage with GPU-Composited Crossfade (opacity + transform only, zero layout jump) */}
+              <div className="lg:col-span-6 relative rounded-2xl border border-hairline bg-subtle h-[430px] sm:h-[470px] overflow-hidden">
+                {LAYOUT_CATALOG.map((layout) => {
+                  const isSelected = layout.id === selectedLayout.id;
+                  return (
+                    <div
+                      key={layout.id}
+                      aria-hidden={!isSelected}
+                      aria-label={isSelected ? `${layout.name} live print preview` : undefined}
+                      className={[
+                        'absolute inset-0 flex items-center justify-center p-6 sm:p-8',
+                        'transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform]',
+                        isSelected
+                          ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
+                          : 'opacity-0 scale-[0.96] translate-y-2 pointer-events-none',
+                      ].join(' ')}
+                    >
                       <div
-                        key={idx}
-                        className="relative rounded-md bg-subtle border border-hairline flex flex-col items-center justify-center gap-1 overflow-hidden"
+                        className={[
+                          'rounded-xl bg-surface border border-hairline-strong shadow-[var(--shadow-card)]',
+                          layout.frameShellClass,
+                        ].join(' ')}
                       >
-                        <div className="grid grid-cols-2 w-full h-full">
-                          <div className="border-r border-hairline/70 flex items-center justify-center">
-                            <span className="font-mono text-[10px] text-muted tabular-nums">
-                              0{idx + 1}A
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-center bg-canvas/50">
-                            <span className="font-mono text-[10px] text-muted tabular-nums">
-                              0{idx + 1}B
-                            </span>
-                          </div>
+                        <div className={['grid', layout.gridClass].join(' ')}>
+                          {Array.from({ length: layout.slotCount }).map((_, idx) => (
+                            <div
+                              key={idx}
+                              className="relative rounded-md bg-subtle border border-hairline flex flex-col items-center justify-center overflow-hidden"
+                            >
+                              <div className="grid grid-cols-2 w-full h-full">
+                                <div className="border-r border-hairline/70 flex items-center justify-center">
+                                  <span className="font-mono text-[10px] text-muted tabular-nums">
+                                    0{idx + 1}A
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-center bg-canvas/50">
+                                  <span className="font-mono text-[10px] text-muted tabular-nums">
+                                    0{idx + 1}B
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
                         </div>
+                        <p className="mt-3 text-center font-mono text-[10px] tracking-[0.14em] text-muted">
+                          {layout.footerLabel}
+                        </p>
                       </div>
-                    ))}
-                  </div>
-                  <p className="mt-3 text-center font-mono text-[10px] tracking-[0.14em] text-muted">
-                    {selectedLayout.footerLabel}
-                  </p>
-                </div>
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="lg:col-span-6 space-y-6">
@@ -350,10 +393,10 @@ export function LandingPage() {
                         aria-selected={active}
                         onClick={() => setSelectedLayoutId(layout.id)}
                         className={[
-                          'min-h-10 px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer border',
+                          'min-h-10 px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-200 cursor-pointer border',
                           active
                             ? 'bg-ink text-canvas border-ink'
-                            : 'bg-canvas text-ink-secondary border-hairline hover:border-hairline-strong hover:text-ink',
+                            : 'bg-surface text-ink-secondary border-hairline hover:border-hairline-strong hover:text-ink',
                         ].join(' ')}
                       >
                         {layout.name}
@@ -362,19 +405,26 @@ export function LandingPage() {
                   })}
                 </div>
 
-                <Surface tone="subtle" padding="md" className="space-y-2.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h3 className="font-display text-lg font-semibold text-ink">
-                      {selectedLayout.name}
-                    </h3>
-                    <p className="text-xs font-mono text-muted tabular-nums">
-                      {selectedLayout.aspect} · {selectedLayout.shots}
+                {/* Fixed-height spec card prevents vertical jitter while switching layouts */}
+                <Surface
+                  tone="default"
+                  padding="md"
+                  className="min-h-[164px] flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h3 className="font-display text-lg font-semibold text-ink">
+                        {selectedLayout.name}
+                      </h3>
+                      <p className="text-xs font-mono text-muted tabular-nums">
+                        {selectedLayout.aspect} · {selectedLayout.shots}
+                      </p>
+                    </div>
+                    <p className="text-sm text-ink-secondary leading-relaxed">
+                      {selectedLayout.summary}
                     </p>
                   </div>
-                  <p className="text-sm text-ink-secondary leading-relaxed">
-                    {selectedLayout.summary}
-                  </p>
-                  <div className="pt-2">
+                  <div>
                     <Link
                       to="/booth/setup"
                       className="inline-flex items-center gap-1.5 text-sm font-medium text-ink hover:text-shutter transition-colors"
@@ -390,7 +440,7 @@ export function LandingPage() {
         </section>
 
         {/* Dual-Theme Studio Light & Darkroom Showcase */}
-        <section id="darkroom" className="border-t border-hairline bg-canvas">
+        <section id="darkroom" className="scroll-mt-16 border-t border-hairline bg-surface">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 space-y-8">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
               <div className="space-y-2.5 max-w-2xl">
@@ -531,7 +581,7 @@ export function LandingPage() {
         </section>
 
         {/* Safety & Privacy */}
-        <section id="safety" className="border-t border-hairline bg-surface">
+        <section id="safety" className="scroll-mt-16 border-t border-hairline bg-canvas">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 space-y-10">
             <div className="max-w-2xl space-y-2.5">
               <p className="text-xs font-medium text-muted">
@@ -612,7 +662,7 @@ export function LandingPage() {
         </section>
       </main>
 
-      <footer className="border-t border-hairline bg-canvas">
+      <footer className="border-t border-hairline bg-surface">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <BrandWordmark to="/" className="text-base" />
