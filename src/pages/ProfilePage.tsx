@@ -35,11 +35,14 @@ import {
 import type { BoothModeId, ConnectionIntent } from '../lib/validation';
 import {
   buildUserProfilePath,
+  formatHighlightLabel,
   formatProfileStatCount,
   getProfileInitials,
+  selectOwnHighlightPhotos,
   selectSharedPhotosBetweenUsers,
   type ProfileGridPhoto,
 } from '../lib/profile-view';
+import { invalidateCachedMediaAsset } from '../lib/media-cache';
 import type {
   AuthorizedPhotoDetailView,
   OwnedPhotoListItem,
@@ -61,6 +64,7 @@ import {
   EditProfileModal,
   type EditProfileInitialTab,
 } from '../components/profile/EditProfileModal';
+import { AddHighlightModal } from '../components/profile/AddHighlightModal';
 
 export interface ProfilePageProps {
   targetUsername?: string;
@@ -78,9 +82,10 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
   const normalizedTarget = (targetUsername ?? '').trim().toLowerCase().replace(/^@+/, '');
   const isOwnProfile = !normalizedTarget || normalizedTarget === ownUsername.toLowerCase();
 
-  // Edit profile modal (own profile)
+  // Edit profile & highlight modals (own profile)
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editModalTab, setEditModalTab] = useState<EditProfileInitialTab>('details');
+  const [highlightModalOpen, setHighlightModalOpen] = useState(false);
 
   // Own profile data
   const [ownTab, setOwnTab] = useState<OwnProfileTab>('strips');
@@ -114,7 +119,7 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
     setEditModalOpen(true);
   };
 
-  // Load own profile photos + connections count
+  // Load own profile photos + connections count in parallel
   const loadOwnProfileData = useCallback(async () => {
     setOwnPhotosLoading(true);
     try {
@@ -122,35 +127,29 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         apiFetch<{ items: OwnedPhotoListItem[] }>('/api/photos?limit=36').catch(() => ({
           items: [] as OwnedPhotoListItem[],
         })),
-        apiFetch<{ items: EstablishedConnectionData[] }>('/api/connections').catch(() => ({
-          items: [] as EstablishedConnectionData[],
+        apiFetch<{ connections?: EstablishedConnectionData[]; totalCount?: number }>(
+          '/api/connections'
+        ).catch(() => ({
+          connections: [] as EstablishedConnectionData[],
+          totalCount: 0,
         })),
       ]);
       setOwnedPhotos(photosRes.items ?? []);
-      setOwnConnectionsCount(connsRes.items?.length ?? 0);
+      setOwnConnectionsCount(connsRes.totalCount ?? connsRes.connections?.length ?? 0);
     } finally {
       setOwnPhotosLoading(false);
     }
   }, [apiFetch]);
 
-  // Load another user's public profile + mutually shared photos
+  // Load another user's public profile + mutually shared photos in parallel (no waterfall)
   const loadOtherProfileData = useCallback(
     async (handle: string) => {
       setOtherLoading(true);
       setOtherError('');
       setSharedPhotosLoading(true);
       try {
-        const detail = await apiFetch<DetailedProfileData>(
-          `/api/profiles/${encodeURIComponent(handle)}`
-        );
-        setOtherProfile(detail);
-
-        if (detail.profile.displayName) {
-          document.title = `${detail.profile.displayName} (@${detail.profile.username}) — DuetBooth`;
-        }
-
-        // Load only photos actively shared between viewer and this profile
-        const [sharesRes, ownRes] = await Promise.all([
+        const [detail, sharesRes, ownRes] = await Promise.all([
+          apiFetch<DetailedProfileData>(`/api/profiles/${encodeURIComponent(handle)}`),
           apiFetch<{
             sharedWithMe: SharedWithMeItem[];
             outgoingShares: PhotoShareView[];
@@ -162,6 +161,11 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
             items: [] as OwnedPhotoListItem[],
           })),
         ]);
+
+        setOtherProfile(detail);
+        if (detail.profile.displayName) {
+          document.title = `${detail.profile.displayName} (@${detail.profile.username}) — DuetBooth`;
+        }
 
         const mutual = selectSharedPhotosBetweenUsers({
           otherUserId: detail.userId,
@@ -192,6 +196,11 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
       void loadOtherProfileData(normalizedTarget);
     }
   }, [isOwnProfile, normalizedTarget, loadOwnProfileData, loadOtherProfileData]);
+
+  const ownHighlights: ProfileGridPhoto[] = useMemo(
+    () => selectOwnHighlightPhotos(ownedPhotos, 12),
+    [ownedPhotos]
+  );
 
   const ownGridPhotos: ProfileGridPhoto[] = useMemo(() => {
     const source = ownTab === 'favorites' ? ownedPhotos.filter((p) => p.isFavorite) : ownedPhotos;
@@ -300,7 +309,17 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
     setPhotoRefreshSignal((v) => v + 1);
   };
 
+  const handleHighlightAdded = (created: AuthorizedPhotoDetailView) => {
+    setOwnedPhotos((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+    setPhotoRefreshSignal((v) => v + 1);
+  };
+
   const handlePhotoDeleted = (deletedId: string) => {
+    const removed = ownedPhotos.find((item) => item.id === deletedId);
+    if (removed) {
+      if (removed.thumbnailAssetId) invalidateCachedMediaAsset(removed.thumbnailAssetId);
+      invalidateCachedMediaAsset(removed.primaryAsset.id);
+    }
     setOwnedPhotos((prev) => prev.filter((item) => item.id !== deletedId));
     setSharedGridPhotos((prev) => prev.filter((item) => item.photoId !== deletedId));
     setActivePhotoId(null);
@@ -702,63 +721,51 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         </div>
       </section>
 
-      {/* Story-Style Highlights Strip (Interests & Favorite Booth Styles) */}
-      <section aria-label="Interests and booth highlights" className="pt-1">
-        <div className="flex items-stretch gap-3 overflow-x-auto pb-2 -mx-1 px-1">
-          {activeProfile.preferredBoothModes.map((mode) => (
-            <div
-              key={`booth-${mode}`}
-              className="shrink-0 w-[92px] flex flex-col items-center gap-1.5 text-center"
-            >
-              <div className="w-16 h-16 rounded-full bg-surface border border-hairline-strong flex items-center justify-center text-ink">
-                <Camera className="w-5 h-5 text-shutter" aria-hidden="true" />
-              </div>
-              <span className="text-[11px] font-medium text-ink-secondary leading-tight line-clamp-2">
-                {BOOTH_MODE_LABELS[mode as BoothModeId] ?? mode}
-              </span>
-            </div>
-          ))}
-
-          {activeProfile.interests.slice(0, 8).map((interest) => {
-            const isShared = sharedInterestIdSet.has(interest.id);
-            return (
-              <div
-                key={interest.id}
-                className="shrink-0 w-[86px] flex flex-col items-center gap-1.5 text-center"
+      {/* Instagram-Style Photo Highlights Strip (Real Photos Only — Zero Clutter) */}
+      {isOwnProfile || sharedGridPhotos.length > 0 ? (
+        <section aria-label="Photo highlights" className="pt-1">
+          <div className="flex items-start gap-4 overflow-x-auto pb-2 -mx-1 px-1">
+            {(isOwnProfile ? ownHighlights : sharedGridPhotos.slice(0, 8)).map((item) => (
+              <button
+                key={`hl-${item.photoId}`}
+                type="button"
+                onClick={() => setActivePhotoId(item.photoId)}
+                aria-label={`Open highlight ${formatHighlightLabel(item.title)}`}
+                className="group shrink-0 w-[76px] sm:w-[82px] flex flex-col items-center gap-1.5 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt rounded-xl"
               >
-                <div
-                  className={[
-                    'w-16 h-16 rounded-full bg-subtle border flex items-center justify-center font-display text-sm font-semibold',
-                    isShared
-                      ? 'border-shutter text-ink ring-1 ring-shutter/30'
-                      : 'border-hairline-strong text-ink-secondary',
-                  ].join(' ')}
-                >
-                  {getProfileInitials(interest.label, '#')}
+                <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-full p-[2.5px] ring-2 ring-hairline-strong group-hover:ring-shutter transition-colors overflow-hidden bg-subtle">
+                  <AuthenticatedMediaImage
+                    assetId={item.assetId}
+                    alt={item.title || 'Highlight'}
+                    priority
+                    className="w-full h-full rounded-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    containerClassName="w-full h-full rounded-full"
+                  />
                 </div>
-                <span className="text-[11px] text-muted leading-tight line-clamp-2">
-                  {interest.label}
+                <span className="text-[11px] font-medium text-ink-secondary truncate w-full">
+                  {formatHighlightLabel(item.title)}
                 </span>
-              </div>
-            );
-          })}
+              </button>
+            ))}
 
-          {isOwnProfile ? (
-            <button
-              type="button"
-              onClick={() => openEditModal('interests')}
-              className="shrink-0 w-[86px] flex flex-col items-center gap-1.5 text-center cursor-pointer group"
-            >
-              <div className="w-16 h-16 rounded-full bg-canvas border border-dashed border-hairline-strong group-hover:border-ink flex items-center justify-center text-muted group-hover:text-ink transition-colors">
-                <Plus className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <span className="text-[11px] font-medium text-muted group-hover:text-ink transition-colors">
-                Edit Sparks
-              </span>
-            </button>
-          ) : null}
-        </div>
-      </section>
+            {isOwnProfile ? (
+              <button
+                type="button"
+                onClick={() => setHighlightModalOpen(true)}
+                aria-label="Add photo highlight"
+                className="group shrink-0 w-[76px] sm:w-[82px] flex flex-col items-center gap-1.5 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt rounded-xl"
+              >
+                <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-full bg-canvas border border-dashed border-hairline-strong group-hover:border-ink flex items-center justify-center text-muted group-hover:text-ink transition-colors">
+                  <Plus className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <span className="text-[11px] font-medium text-muted group-hover:text-ink transition-colors">
+                  New
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       {/* Instagram-Style Hairline Tab Bar */}
       <div className="border-t border-hairline">
@@ -896,7 +903,7 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
           />
         ) : (
           <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
-            {displayedGridPhotos.map((item) => (
+            {displayedGridPhotos.map((item, idx) => (
               <button
                 key={item.photoId}
                 type="button"
@@ -907,6 +914,7 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
                 <AuthenticatedMediaImage
                   assetId={item.assetId}
                   alt={item.title || 'DuetBooth strip'}
+                  priority={idx < 6}
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                 />
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2 text-white">
@@ -1015,13 +1023,22 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         </div>
       )}
 
-      {/* Own Profile Edit Modal */}
+      {/* Own Profile Edit & Highlight Modals */}
       {isOwnProfile ? (
-        <EditProfileModal
-          open={editModalOpen}
-          initialTab={editModalTab}
-          onClose={() => setEditModalOpen(false)}
-        />
+        <>
+          <EditProfileModal
+            open={editModalOpen}
+            initialTab={editModalTab}
+            onClose={() => setEditModalOpen(false)}
+          />
+          <AddHighlightModal
+            open={highlightModalOpen}
+            ownedPhotos={ownedPhotos}
+            onClose={() => setHighlightModalOpen(false)}
+            onHighlightAdded={handleHighlightAdded}
+            onHighlightUpdated={handlePhotoUpdated}
+          />
+        </>
       ) : null}
 
       {/* Photo Lightbox & Share Modals */}

@@ -4,6 +4,7 @@ import {
   DEFAULT_SIGNED_URL_TTL_SECONDS,
   clampSignedUrlTtlSeconds,
 } from '../../lib/gallery.ts';
+import { CachedMediaStorageAdapter } from './cached-adapter.ts';
 import { GcsMediaStorageAdapter } from './gcs-adapter.ts';
 import { LocalPrivateDiskStorageAdapter } from './local-private-adapter.ts';
 import { SupabaseMediaStorageAdapter } from './supabase-adapter.ts';
@@ -18,6 +19,7 @@ import {
 } from './types.ts';
 
 export * from './types.ts';
+export { CachedMediaStorageAdapter } from './cached-adapter.ts';
 export { SupabaseMediaStorageAdapter } from './supabase-adapter.ts';
 export { GcsMediaStorageAdapter } from './gcs-adapter.ts';
 export { LocalPrivateDiskStorageAdapter } from './local-private-adapter.ts';
@@ -246,22 +248,28 @@ export function createMediaStorageAdapter(
   const cfg = validateStorageStartupConfig(env);
 
   if (cfg.provider === 'supabase' && cfg.supabaseUrl && cfg.supabaseBucket && env.SUPABASE_SERVICE_ROLE_KEY) {
-    return new SupabaseMediaStorageAdapter({
-      supabaseUrl: cfg.supabaseUrl,
-      serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY.trim(),
-      bucketName: cfg.supabaseBucket,
-    });
+    return new CachedMediaStorageAdapter(
+      new SupabaseMediaStorageAdapter({
+        supabaseUrl: cfg.supabaseUrl,
+        serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY.trim(),
+        bucketName: cfg.supabaseBucket,
+      })
+    );
   }
 
   if (cfg.provider === 'gcs' && cfg.gcsBucket) {
-    return new GcsMediaStorageAdapter({
-      bucketName: cfg.gcsBucket,
-      projectId: env.GOOGLE_CLOUD_PROJECT || env.GCLOUD_PROJECT,
-    });
+    return new CachedMediaStorageAdapter(
+      new GcsMediaStorageAdapter({
+        bucketName: cfg.gcsBucket,
+        projectId: env.GOOGLE_CLOUD_PROJECT || env.GCLOUD_PROJECT,
+      })
+    );
   }
 
   if (cfg.provider === 'local_private' && cfg.localPrivateDir) {
-    return new LocalPrivateDiskStorageAdapter(cfg.localPrivateDir);
+    return new CachedMediaStorageAdapter(
+      new LocalPrivateDiskStorageAdapter(cfg.localPrivateDir)
+    );
   }
 
   const missing = [...cfg.missingConfiguration, ...cfg.validationErrors];

@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  HIGHLIGHTS_COLLECTION_NAME,
   buildUserProfilePath,
+  formatHighlightLabel,
   formatProfileStatCount,
   getProfileInitials,
+  isHighlightPhoto,
+  selectOwnHighlightPhotos,
   selectSharedPhotosBetweenUsers,
 } from './profile-view';
 import type {
@@ -28,6 +32,77 @@ test('formatProfileStatCount formats small and large counts cleanly', () => {
   assert.equal(formatProfileStatCount(42), '42');
   assert.equal(formatProfileStatCount(12500), '12.5K');
   assert.equal(formatProfileStatCount(-4), '0');
+});
+
+test('highlight helpers filter only Highlights collection photos and format concise labels', () => {
+  assert.equal(isHighlightPhoto({ collectionName: HIGHLIGHTS_COLLECTION_NAME }), true);
+  assert.equal(isHighlightPhoto({ collectionName: '  highlights ' }), true);
+  assert.equal(isHighlightPhoto({ collectionName: 'Photobooth Strips' }), false);
+  assert.equal(formatHighlightLabel('  Summer   Booth  '), 'Summer Booth');
+  assert.equal(formatHighlightLabel(''), 'Highlight');
+  assert.equal(formatHighlightLabel('A Very Long Highlight Title Name').length <= 20, true);
+
+  const baseAsset = {
+    id: 'asset-h1',
+    mediaCategory: 'photobooth_composition' as const,
+    mimeType: 'image/jpeg' as const,
+    byteSize: 1024,
+    width: 400,
+    height: 400,
+    storageProvider: 'supabase' as const,
+    createdAt: '2026-11-29T10:00:00.000Z',
+  };
+
+  const highlights = selectOwnHighlightPhotos([
+    {
+      id: 'p1',
+      ownerUserId: 'u1',
+      sessionId: null,
+      coParticipant: null,
+      captureMode: 'upload',
+      mediaCategory: 'photobooth_composition',
+      layoutId: 'classic_vertical_strip',
+      title: 'Weekend',
+      caption: '',
+      collectionName: 'Highlights',
+      isFavorite: false,
+      hasEditRecipe: false,
+      primaryAsset: baseAsset,
+      thumbnailAssetId: 'thumb-h1',
+      sourceAssetCount: 0,
+      activeShareCount: 0,
+      pendingShareCount: 0,
+      expiresAt: null,
+      createdAt: '2026-11-29T12:00:00.000Z',
+      updatedAt: '2026-11-29T12:00:00.000Z',
+    },
+    {
+      id: 'p2',
+      ownerUserId: 'u1',
+      sessionId: null,
+      coParticipant: null,
+      captureMode: 'solo',
+      mediaCategory: 'photobooth_composition',
+      layoutId: 'classic_vertical_strip',
+      title: 'Regular Strip',
+      caption: '',
+      collectionName: 'Photobooth Strips',
+      isFavorite: false,
+      hasEditRecipe: false,
+      primaryAsset: baseAsset,
+      thumbnailAssetId: null,
+      sourceAssetCount: 0,
+      activeShareCount: 0,
+      pendingShareCount: 0,
+      expiresAt: null,
+      createdAt: '2026-11-29T11:00:00.000Z',
+      updatedAt: '2026-11-29T11:00:00.000Z',
+    },
+  ]);
+
+  assert.equal(highlights.length, 1);
+  assert.equal(highlights[0].photoId, 'p1');
+  assert.equal(highlights[0].assetId, 'thumb-h1');
 });
 
 test('selectSharedPhotosBetweenUsers includes only active shares with target user and excludes private/revoked photos', () => {

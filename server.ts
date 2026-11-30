@@ -52,13 +52,40 @@ async function startServer() {
     next();
   });
 
+  const tokenVerifyCache = new Map<
+    string,
+    { claims: { uid: string; email?: string; emailVerified: boolean }; validUntilMs: number }
+  >();
+  const TOKEN_CACHE_TTL_MS = 30_000;
+  const TOKEN_CACHE_MAX = 500;
+
   const verifyToken = async (token: string) => {
+    const nowMs = Date.now();
+    const cached = tokenVerifyCache.get(token);
+    if (cached && cached.validUntilMs > nowMs) {
+      return cached.claims;
+    }
+    if (cached) {
+      tokenVerifyCache.delete(token);
+    }
+
     const decoded = await adminAuth.verifyIdToken(token);
-    return {
+    const claims = {
       uid: decoded.uid,
       email: decoded.email,
       emailVerified: decoded.email_verified === true,
     };
+
+    const jwtExpMs = typeof decoded.exp === 'number' ? decoded.exp * 1000 : nowMs + TOKEN_CACHE_TTL_MS;
+    const validUntilMs = Math.min(jwtExpMs - 2_000, nowMs + TOKEN_CACHE_TTL_MS);
+    if (validUntilMs > nowMs) {
+      if (tokenVerifyCache.size >= TOKEN_CACHE_MAX) {
+        const oldestKey = tokenVerifyCache.keys().next().value;
+        if (oldestKey) tokenVerifyCache.delete(oldestKey);
+      }
+      tokenVerifyCache.set(token, { claims, validUntilMs });
+    }
+    return claims;
   };
 
   if (IS_PRODUCTION) {

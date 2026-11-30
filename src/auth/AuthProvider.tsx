@@ -22,6 +22,7 @@ import {
   signOut,
 } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/runtime-config';
+import { clearMediaCache } from '../lib/media-cache';
 import type { BoothModeId, ConnectionIntent } from '../lib/validation';
 
 export interface InterestCatalogItem {
@@ -202,6 +203,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setFirebaseUser(user);
 
       if (!user) {
+        clearMediaCache();
         setAccountBundle(null);
         setAuthLoading(false);
         return;

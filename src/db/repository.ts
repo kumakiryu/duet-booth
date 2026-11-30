@@ -90,6 +90,28 @@ function wrapDbError(message: string, error: unknown): never {
   });
 }
 
+const LAST_ACTIVE_THROTTLE_MS = 5 * 60 * 1000; // 5 minutes
+const lastActiveTouchByUserId = new Map<string, number>();
+
+function touchLastActiveInBackground(userId: string, now: Date) {
+  const nowMs = now.getTime();
+  const prevMs = lastActiveTouchByUserId.get(userId) ?? 0;
+  if (nowMs - prevMs < LAST_ACTIVE_THROTTLE_MS) {
+    return;
+  }
+  if (lastActiveTouchByUserId.size > 2000) {
+    lastActiveTouchByUserId.clear();
+  }
+  lastActiveTouchByUserId.set(userId, nowMs);
+  void db
+    .update(users)
+    .set({ lastActiveAt: now })
+    .where(eq(users.id, userId))
+    .catch(() => {
+      // Non-critical telemetry touch
+    });
+}
+
 export async function upsertUserFromAuth(
   authUid: string,
   email: string,
@@ -103,34 +125,50 @@ export async function upsertUserFromAuth(
 
     const now = new Date();
     const [existing] = await db
-      .select({ id: users.id, role: users.role })
+      .select()
       .from(users)
       .where(eq(users.authUid, authUid))
       .limit(1);
 
-    const inserted = await db
-      .insert(users)
-      .values({
-        authUid,
-        email: normalizedEmail,
-        role: shouldBootstrapAdmin ? 'admin' : 'member',
-        lastActiveAt: now,
-      })
-      .onConflictDoUpdate({
-        target: users.authUid,
-        set: {
+    let user = existing;
+    let bootstrappedReason: 'initial_insert' | 'promoted_from_member' | null = null;
+
+    if (!existing) {
+      const inserted = await db
+        .insert(users)
+        .values({
+          authUid,
+          email: normalizedEmail,
+          role: shouldBootstrapAdmin ? 'admin' : 'member',
+          lastActiveAt: now,
+        })
+        .onConflictDoUpdate({
+          target: users.authUid,
+          set: {
+            email: normalizedEmail,
+            lastActiveAt: now,
+            updatedAt: now,
+          },
+        })
+        .returning();
+      user = inserted[0];
+      if (shouldBootstrapAdmin && user.role === 'admin') {
+        bootstrappedReason = 'initial_insert';
+      }
+    } else if (existing.email !== normalizedEmail) {
+      const updated = await db
+        .update(users)
+        .set({
           email: normalizedEmail,
           lastActiveAt: now,
           updatedAt: now,
-        },
-      })
-      .returning();
-
-    let user = inserted[0];
-    let bootstrappedReason: 'initial_insert' | 'promoted_from_member' | null = null;
-
-    if (!existing && shouldBootstrapAdmin && user.role === 'admin') {
-      bootstrappedReason = 'initial_insert';
+        })
+        .where(eq(users.id, existing.id))
+        .returning();
+      user = updated[0] ?? existing;
+    } else {
+      // Fast read-only path: avoids PostgreSQL row locks when loading parallel photos/API calls
+      touchLastActiveInBackground(existing.id, now);
     }
 
     // If an explicit server-configured & verified bootstrap admin email signed in while still 'member', promote once server-side

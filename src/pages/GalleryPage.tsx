@@ -168,8 +168,11 @@ export function GalleryPage() {
 
   useEffect(() => {
     void loadStorageStatus();
-    void loadShares();
-  }, [loadStorageStatus, loadShares]);
+    if (activeTab !== 'shared' && activeTab !== 'consents') {
+      void loadShares();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (activeTab === 'shared' || activeTab === 'consents') {
@@ -456,7 +459,7 @@ export function GalleryPage() {
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
             data-testid="owned-gallery-grid"
           >
-            {photos.map((item) => {
+            {photos.map((item, idx) => {
               const previewAssetId = item.thumbnailAssetId || item.primaryAsset.id;
               return (
                 <Surface
@@ -474,6 +477,7 @@ export function GalleryPage() {
                       <AuthenticatedMediaImage
                         assetId={previewAssetId}
                         alt={item.title || 'Private DuetBooth strip'}
+                        priority={idx < 6}
                         className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
                       />
                     </div>

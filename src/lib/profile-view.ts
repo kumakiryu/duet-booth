@@ -33,6 +33,38 @@ export function getProfileInitials(displayName: string, fallback = 'DB'): string
   return initials || fallback;
 }
 
+export const HIGHLIGHTS_COLLECTION_NAME = 'Highlights';
+
+export function isHighlightPhoto(photo: { collectionName?: string | null }): boolean {
+  return (photo.collectionName ?? '').trim().toLowerCase() === HIGHLIGHTS_COLLECTION_NAME.toLowerCase();
+}
+
+export function formatHighlightLabel(title: string | null | undefined, fallback = 'Highlight'): string {
+  const cleaned = (title ?? '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return fallback;
+  return cleaned.length > 20 ? `${cleaned.slice(0, 19).trimEnd()}…` : cleaned;
+}
+
+export function selectOwnHighlightPhotos(
+  ownedPhotos: readonly OwnedPhotoListItem[],
+  maxCount = 12
+): ProfileGridPhoto[] {
+  return ownedPhotos
+    .filter((photo) => isHighlightPhoto(photo))
+    .slice(0, Math.max(0, maxCount))
+    .map((photo) => ({
+      photoId: photo.id,
+      assetId: photo.thumbnailAssetId || photo.primaryAsset.id,
+      title: photo.title,
+      caption: photo.caption,
+      layoutId: photo.layoutId,
+      captureMode: photo.captureMode,
+      isFavorite: photo.isFavorite,
+      createdAt: photo.createdAt,
+      moderationStatus: photo.moderationStatus,
+    }));
+}
+
 export function formatProfileStatCount(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '0';
   const rounded = Math.floor(value);

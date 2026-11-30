@@ -390,6 +390,7 @@ export function PhotoDetailModal({
               <AuthenticatedMediaImage
                 assetId={photo.primaryAsset.id}
                 alt={photo.title || 'Private DuetBooth photo'}
+                priority
                 containerClassName="w-full flex items-center justify-center"
                 className="max-h-[68vh] w-auto max-w-full rounded-xl border border-hairline shadow-sm object-contain"
                 testId="photo-detail-image"

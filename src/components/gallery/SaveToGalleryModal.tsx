@@ -4,6 +4,7 @@ import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { useRouter } from '../../router/RouterProvider';
 import { useToast } from '../ui/Toast';
+import { useAuth } from '../../auth/AuthProvider';
 import {
   GalleryUploadError,
   createThumbnailBlob,
@@ -12,6 +13,7 @@ import {
   uploadPhotoWithProgress,
   type AuthorizedPhotoDetailView,
 } from '../../lib/gallery-client';
+import { primeCachedMediaBlob } from '../../lib/media-cache';
 import type { PhotoCaptureMode, PhotoMediaCategory } from '../../lib/gallery';
 
 const PRESET_COLLECTIONS = [
@@ -52,6 +54,7 @@ export function SaveToGalleryModal({
 }: SaveToGalleryModalProps) {
   const { navigate } = useRouter();
   const { pushToast } = useToast();
+  const { firebaseUser } = useAuth();
 
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
@@ -166,6 +169,14 @@ export function SaveToGalleryModal({
           setProgress(Math.max(20, pct));
         },
       });
+
+      const uid = firebaseUser?.uid;
+      if (uid) {
+        if (response.photo.thumbnailAssetId && thumbBlob) {
+          primeCachedMediaBlob(uid, response.photo.thumbnailAssetId, thumbBlob);
+        }
+        primeCachedMediaBlob(uid, response.photo.primaryAsset.id, primaryBlob);
+      }
 
       setSavedPhoto(response.photo);
       setPhaseLabel('Saved to private gallery');
