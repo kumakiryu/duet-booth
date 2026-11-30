@@ -4,6 +4,7 @@
  */
 
 export interface RuntimeUrlEnv {
+  DEV?: boolean;
   VITE_API_BASE_URL?: string;
   VITE_WS_BASE_URL?: string;
   VITE_FIREBASE_AUTH_DOMAIN?: string;
@@ -13,6 +14,7 @@ function readViteEnv(): RuntimeUrlEnv {
   try {
     const metaEnv = (import.meta as { env?: RuntimeUrlEnv }).env;
     return {
+      DEV: metaEnv?.DEV,
       VITE_API_BASE_URL: metaEnv?.VITE_API_BASE_URL,
       VITE_WS_BASE_URL: metaEnv?.VITE_WS_BASE_URL,
       VITE_FIREBASE_AUTH_DOMAIN: metaEnv?.VITE_FIREBASE_AUTH_DOMAIN,
@@ -62,13 +64,17 @@ export function normalizeWsBaseUrl(raw?: string | null): string {
 
 /**
  * Returns true when the frontend is served directly by the full-stack DuetBooth
- * Express server (local development or Cloud Run / AI Studio preview containers),
- * where `/api/*` and `/ws` live on the same origin and must not be rerouted to a
- * separate Render backend that rejects preview origins via CORS.
+ * Express server (local development, Vite middleware mode, or Cloud Run / AI Studio
+ * preview containers), where `/api/*` and `/ws` live on the same origin and must
+ * not be rerouted to a separate Render backend.
  */
 export function isSameOriginHosted(
-  browserLocation?: { host?: string; hostname?: string } | null
+  browserLocation?: { host?: string; hostname?: string } | null,
+  env?: RuntimeUrlEnv
 ): boolean {
+  if (env?.DEV === true) {
+    return true;
+  }
   const loc =
     browserLocation !== undefined
       ? browserLocation
@@ -86,7 +92,10 @@ export function isSameOriginHosted(
     hostname === '127.0.0.1' ||
     hostname === '[::1]' ||
     hostname === '::1' ||
-    hostname.endsWith('.run.app')
+    hostname.endsWith('.run.app') ||
+    hostname.endsWith('.scf.usercontent.goog') ||
+    hostname.endsWith('.googleusercontent.com') ||
+    hostname.endsWith('.cloudworkstations.dev')
   );
 }
 
@@ -104,7 +113,7 @@ export function resolveApiUrl(
     return path;
   }
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  if (isSameOriginHosted(browserLocation)) {
+  if (isSameOriginHosted(browserLocation, env)) {
     return normalizedPath;
   }
   const base = normalizeHttpBaseUrl(env.VITE_API_BASE_URL);
@@ -130,7 +139,7 @@ export function resolveWsUrl(
         ? window.location
         : null;
 
-  if (loc && loc.host && isSameOriginHosted(loc)) {
+  if (loc && loc.host && isSameOriginHosted(loc, env)) {
     const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${loc.host}/ws`;
   }

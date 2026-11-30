@@ -61,6 +61,25 @@ test('runtime-config keeps localhost and *.run.app previews on same-origin API a
     }),
     'wss://ais-dev-7dlxrakw4bsscbis64doob-1010334848199.asia-southeast1.run.app/ws'
   );
+  assert.equal(
+    resolveApiUrl('/api/me/profile-customization', { ...env, DEV: true }, {
+      host: 'custom-preview.example.internal',
+    }),
+    '/api/me/profile-customization'
+  );
+  assert.equal(
+    resolveApiUrl('/api/me/profile-customization', env, {
+      host: 'preview-123.scf.usercontent.goog',
+    }),
+    '/api/me/profile-customization'
+  );
+  assert.equal(
+    resolveWsUrl({ ...env, DEV: true }, {
+      protocol: 'https:',
+      host: 'custom-preview.example.internal',
+    }),
+    'wss://custom-preview.example.internal/ws'
+  );
 });
 
 test('runtime-config honors explicit VITE_WS_BASE_URL and rejects unsafe schemes', () => {

@@ -204,9 +204,16 @@ export function ProfileCustomizePage() {
       setSavedSnapshotJson(JSON.stringify(initialDraft));
       setSelectedDecorationId(initialDraft.decorations[0]?.id ?? null);
     } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : 'Unable to load Profile Customization Studio.',
-      );
+      const apiErr = err as { status?: number; code?: string; message?: string };
+      if (apiErr?.status === 404 || apiErr?.code === 'NOT_FOUND') {
+        setLoadError(
+          'Profile Customization API endpoint was not found on the connected backend server. If you are using a separate deployed API (such as Render), please redeploy the backend with the latest changes and refresh.',
+        );
+      } else {
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to load Profile Customization Studio.',
+        );
+      }
     } finally {
       setLoading(false);
     }

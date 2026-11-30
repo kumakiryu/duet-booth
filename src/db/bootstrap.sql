@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS "photo_assets" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"deleted_at" timestamp with time zone,
 	CONSTRAINT "photo_assets_storage_key_unique" UNIQUE("storage_key"),
-	CONSTRAINT "photo_assets_category_check" CHECK ("photo_assets"."media_category" IN ('original_capture', 'photobooth_composition', 'edited_composition', 'exported_image', 'thumbnail', 'avatar')),
+	CONSTRAINT "photo_assets_category_v2_check" CHECK ("photo_assets"."media_category" IN ('original_capture', 'photobooth_composition', 'edited_composition', 'exported_image', 'thumbnail', 'avatar', 'profile_banner')),
 	CONSTRAINT "photo_assets_status_check" CHECK ("photo_assets"."status" IN ('pending_upload', 'uploaded', 'deleting', 'deleted', 'cleanup_pending')),
 	CONSTRAINT "photo_assets_mime_check" CHECK ("photo_assets"."mime_type" IN ('image/webp', 'image/png', 'image/jpeg')),
 	CONSTRAINT "photo_assets_size_check" CHECK ("photo_assets"."byte_size" > 0 AND "photo_assets"."byte_size" <= 10485760),
@@ -175,12 +175,18 @@ CREATE TABLE IF NOT EXISTS "privacy_preferences" (
 	"default_mic_muted" boolean DEFAULT true NOT NULL,
 	"require_save_approval" boolean DEFAULT true NOT NULL,
 	"photo_retention_days" integer,
+	"show_read_receipts" boolean DEFAULT true NOT NULL,
+	"show_typing_indicators" boolean DEFAULT true NOT NULL,
+	"allow_message_requests" text DEFAULT 'everyone_eligible' NOT NULL,
+	"message_notifications_enabled" boolean DEFAULT true NOT NULL,
+	"hide_message_previews" boolean DEFAULT false NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "privacy_profile_visibility_check" CHECK ("privacy_preferences"."profile_visibility" IN ('eligible_discovery', 'connections_only', 'hidden')),
 	CONSTRAINT "privacy_online_status_check" CHECK ("privacy_preferences"."show_online_status" IN ('everyone_eligible', 'connections_only', 'nobody')),
 	CONSTRAINT "privacy_session_invites_check" CHECK ("privacy_preferences"."allow_session_invites_from" IN ('connections_only', 'compatible_matches')),
 	CONSTRAINT "privacy_camera_resolution_check" CHECK ("privacy_preferences"."default_camera_resolution" IN ('480p', '720p', '1080p')),
-	CONSTRAINT "privacy_photo_retention_check" CHECK ("privacy_preferences"."photo_retention_days" IS NULL OR "privacy_preferences"."photo_retention_days" IN (30, 90, 365))
+	CONSTRAINT "privacy_photo_retention_check" CHECK ("privacy_preferences"."photo_retention_days" IS NULL OR "privacy_preferences"."photo_retention_days" IN (30, 90, 365)),
+	CONSTRAINT "privacy_message_requests_check" CHECK ("privacy_preferences"."allow_message_requests" IN ('everyone_eligible', 'connections_only'))
 );
 
 CREATE TABLE IF NOT EXISTS "profiles" (
@@ -433,3 +439,227 @@ CREATE INDEX IF NOT EXISTS "sessions_status_inv_exp_idx" ON "sessions" USING btr
 CREATE INDEX IF NOT EXISTS "sessions_status_exp_idx" ON "sessions" USING btree ("status","session_expires_at");
 CREATE INDEX IF NOT EXISTS "user_interests_interest_user_idx" ON "user_interests" USING btree ("interest_id","user_id");
 CREATE INDEX IF NOT EXISTS "users_age_status_idx" ON "users" USING btree ("age_verification_status","account_status");
+
+-- Idempotent Phase 11 & 12 upgrades for existing databases
+ALTER TABLE "privacy_preferences" ADD COLUMN IF NOT EXISTS "show_read_receipts" boolean DEFAULT true NOT NULL;
+ALTER TABLE "privacy_preferences" ADD COLUMN IF NOT EXISTS "show_typing_indicators" boolean DEFAULT true NOT NULL;
+ALTER TABLE "privacy_preferences" ADD COLUMN IF NOT EXISTS "allow_message_requests" text DEFAULT 'everyone_eligible' NOT NULL;
+ALTER TABLE "privacy_preferences" ADD COLUMN IF NOT EXISTS "message_notifications_enabled" boolean DEFAULT true NOT NULL;
+ALTER TABLE "privacy_preferences" ADD COLUMN IF NOT EXISTS "hide_message_previews" boolean DEFAULT false NOT NULL;
+DO $$ BEGIN ALTER TABLE "privacy_preferences" ADD CONSTRAINT "privacy_message_requests_check" CHECK ("allow_message_requests" IN ('everyone_eligible', 'connections_only')); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+ALTER TABLE "photo_assets" DROP CONSTRAINT IF EXISTS "photo_assets_category_check";
+DO $$ BEGIN ALTER TABLE "photo_assets" ADD CONSTRAINT "photo_assets_category_v2_check" CHECK ("media_category" IN ('original_capture', 'photobooth_composition', 'edited_composition', 'exported_image', 'thumbnail', 'avatar', 'profile_banner')); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- Phase 11: Messaging tables
+CREATE TABLE IF NOT EXISTS "conversations" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_a_id" uuid NOT NULL,
+	"user_b_id" uuid NOT NULL,
+	"status" text DEFAULT 'active' NOT NULL,
+	"theme" text DEFAULT 'warm_studio' NOT NULL,
+	"last_message_id" uuid,
+	"last_message_at" timestamp with time zone,
+	"last_message_preview" text DEFAULT '' NOT NULL,
+	"last_message_type" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "conversations_canonical_order_check" CHECK ("conversations"."user_a_id" < "conversations"."user_b_id"),
+	CONSTRAINT "conversations_status_check" CHECK ("conversations"."status" IN ('active', 'pending_request', 'archived')),
+	CONSTRAINT "conversations_theme_check" CHECK ("conversations"."theme" IN ('warm_studio', 'darkroom', 'lavender', 'midnight', 'soft_peach', 'minimal'))
+);
+
+CREATE TABLE IF NOT EXISTS "conversation_participants" (
+	"conversation_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"joined_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"last_read_message_id" uuid,
+	"last_read_at" timestamp with time zone,
+	"unread_count" integer DEFAULT 0 NOT NULL,
+	"marked_unread" boolean DEFAULT false NOT NULL,
+	"is_pinned" boolean DEFAULT false NOT NULL,
+	"is_muted" boolean DEFAULT false NOT NULL,
+	"is_archived" boolean DEFAULT false NOT NULL,
+	"hidden_before_at" timestamp with time zone,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "conversation_participants_conversation_id_user_id_pk" PRIMARY KEY("conversation_id","user_id"),
+	CONSTRAINT "conversation_participants_unread_check" CHECK ("conversation_participants"."unread_count" >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS "message_requests" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"sender_id" uuid NOT NULL,
+	"recipient_id" uuid NOT NULL,
+	"conversation_id" uuid,
+	"initial_message" text NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"responded_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "message_requests_no_self_check" CHECK ("message_requests"."sender_id" <> "message_requests"."recipient_id"),
+	CONSTRAINT "message_requests_status_check" CHECK ("message_requests"."status" IN ('pending', 'accepted', 'declined', 'canceled', 'expired')),
+	CONSTRAINT "message_requests_body_len_check" CHECK (char_length("message_requests"."initial_message") BETWEEN 1 AND 500)
+);
+
+CREATE TABLE IF NOT EXISTS "messages" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"conversation_id" uuid NOT NULL,
+	"sender_id" uuid,
+	"message_type" text DEFAULT 'text' NOT NULL,
+	"body" text DEFAULT '' NOT NULL,
+	"reply_to_message_id" uuid,
+	"idempotency_key" text,
+	"edited_at" timestamp with time zone,
+	"deleted_for_everyone_at" timestamp with time zone,
+	"deleted_by_user_id" uuid,
+	"hidden_for_user_ids" uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "messages_type_check" CHECK ("messages"."message_type" IN ('text', 'photo', 'system')),
+	CONSTRAINT "messages_body_len_check" CHECK (char_length("messages"."body") <= 2000)
+);
+
+CREATE TABLE IF NOT EXISTS "message_reactions" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"message_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"emoji" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "message_reactions_emoji_check" CHECK ("message_reactions"."emoji" IN ('❤️', '😂', '😮', '😢', '🔥', '👍', '👎'))
+);
+
+CREATE TABLE IF NOT EXISTS "message_attachments" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"message_id" uuid NOT NULL,
+	"photo_id" uuid,
+	"asset_id" uuid NOT NULL,
+	"thumbnail_asset_id" uuid,
+	"owner_user_id" uuid NOT NULL,
+	"photo_share_id" uuid,
+	"status" text DEFAULT 'active' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "message_attachments_status_check" CHECK ("message_attachments"."status" IN ('active', 'revoked', 'deleted'))
+);
+
+-- Phase 12: Profile Customization 2.0 tables
+CREATE TABLE IF NOT EXISTS "profile_customizations" (
+	"user_id" uuid PRIMARY KEY NOT NULL,
+	"theme_id" text DEFAULT 'warm_studio' NOT NULL,
+	"layout_id" text DEFAULT 'classic' NOT NULL,
+	"intro_style" text DEFAULT 'minimal' NOT NULL,
+	"intro_accent" text DEFAULT 'none' NOT NULL,
+	"banner_type" text DEFAULT 'none' NOT NULL,
+	"banner_preset_id" text,
+	"banner_asset_id" uuid,
+	"banner_position_x" integer DEFAULT 50 NOT NULL,
+	"banner_position_y" integer DEFAULT 50 NOT NULL,
+	"banner_zoom" integer DEFAULT 100 NOT NULL,
+	"show_badges" boolean DEFAULT true NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "profile_customizations_theme_check" CHECK ("profile_customizations"."theme_id" IN ('warm_studio', 'darkroom', 'lavender_dream', 'soft_peach', 'midnight', 'minimal_editorial', 'vintage_film', 'pastel_scrapbook')),
+	CONSTRAINT "profile_customizations_layout_check" CHECK ("profile_customizations"."layout_id" IN ('classic', 'editorial', 'scrapbook', 'gallery', 'creator')),
+	CONSTRAINT "profile_customizations_intro_style_check" CHECK ("profile_customizations"."intro_style" IN ('minimal', 'editorial', 'polaroid', 'studio_card')),
+	CONSTRAINT "profile_customizations_intro_accent_check" CHECK ("profile_customizations"."intro_accent" IN ('none', 'film_sprockets', 'studio_frame', 'spark_rule', 'corner_marks')),
+	CONSTRAINT "profile_customizations_banner_type_check" CHECK ("profile_customizations"."banner_type" IN ('none', 'preset', 'custom')),
+	CONSTRAINT "profile_customizations_banner_pos_check" CHECK ("profile_customizations"."banner_position_x" BETWEEN 0 AND 100 AND "profile_customizations"."banner_position_y" BETWEEN 0 AND 100 AND "profile_customizations"."banner_zoom" BETWEEN 100 AND 250)
+);
+
+CREATE TABLE IF NOT EXISTS "profile_widgets" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" uuid NOT NULL,
+	"widget_type" text NOT NULL,
+	"enabled" boolean DEFAULT true NOT NULL,
+	"sort_order" integer DEFAULT 0 NOT NULL,
+	"visibility" text DEFAULT 'everyone' NOT NULL,
+	"appearance" text DEFAULT 'default' NOT NULL,
+	"config" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "profile_widgets_type_check" CHECK ("profile_widgets"."widget_type" IN ('about_me', 'featured_photos', 'featured_albums', 'interests', 'favorite_memories', 'profile_stats', 'achievement_badges', 'custom_text')),
+	CONSTRAINT "profile_widgets_visibility_check" CHECK ("profile_widgets"."visibility" IN ('everyone', 'connections_only', 'only_me')),
+	CONSTRAINT "profile_widgets_appearance_check" CHECK ("profile_widgets"."appearance" IN ('default', 'elevated', 'outline', 'soft')),
+	CONSTRAINT "profile_widgets_sort_order_check" CHECK ("profile_widgets"."sort_order" BETWEEN 0 AND 50)
+);
+
+CREATE TABLE IF NOT EXISTS "profile_featured_items" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" uuid NOT NULL,
+	"item_type" text NOT NULL,
+	"photo_id" uuid,
+	"album_name" text,
+	"audience" text DEFAULT 'connections_only' NOT NULL,
+	"sort_order" integer DEFAULT 0 NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "profile_featured_items_type_check" CHECK ("profile_featured_items"."item_type" IN ('photo', 'album')),
+	CONSTRAINT "profile_featured_items_audience_check" CHECK ("profile_featured_items"."audience" IN ('connections_only', 'eligible_discovery')),
+	CONSTRAINT "profile_featured_items_target_check" CHECK (("profile_featured_items"."item_type" = 'photo' AND "profile_featured_items"."photo_id" IS NOT NULL) OR ("profile_featured_items"."item_type" = 'album' AND "profile_featured_items"."album_name" IS NOT NULL AND char_length("profile_featured_items"."album_name") BETWEEN 1 AND 60))
+);
+
+CREATE TABLE IF NOT EXISTS "profile_decorations" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" uuid NOT NULL,
+	"decoration_id" text NOT NULL,
+	"placement" text DEFAULT 'banner' NOT NULL,
+	"pos_x" integer DEFAULT 50 NOT NULL,
+	"pos_y" integer DEFAULT 50 NOT NULL,
+	"scale" integer DEFAULT 100 NOT NULL,
+	"rotation" integer DEFAULT 0 NOT NULL,
+	"z_index" integer DEFAULT 2 NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "profile_decorations_id_check" CHECK ("profile_decorations"."decoration_id" IN ('film_roll', 'instant_frame', 'shutter_mark', 'tape_strip', 'heart_stamp', 'vintage_ticket', 'flower_doodle', 'date_badge', 'corner_bracket', 'prism_arc', 'spark_glint', 'twinkle_halo')),
+	CONSTRAINT "profile_decorations_placement_check" CHECK ("profile_decorations"."placement" IN ('banner', 'header')),
+	CONSTRAINT "profile_decorations_bounds_check" CHECK ("profile_decorations"."pos_x" BETWEEN 0 AND 100 AND "profile_decorations"."pos_y" BETWEEN 0 AND 100 AND "profile_decorations"."scale" BETWEEN 50 AND 200 AND "profile_decorations"."rotation" BETWEEN -45 AND 45 AND "profile_decorations"."z_index" BETWEEN 1 AND 10)
+);
+
+-- Foreign keys for Phase 11 & 12 tables
+DO $$ BEGIN ALTER TABLE "conversations" ADD CONSTRAINT "conversations_user_a_id_users_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "conversations" ADD CONSTRAINT "conversations_user_b_id_users_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "conversation_participants" ADD CONSTRAINT "conversation_participants_conversation_id_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "conversation_participants" ADD CONSTRAINT "conversation_participants_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_requests" ADD CONSTRAINT "message_requests_sender_id_users_id_fk" FOREIGN KEY ("sender_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_requests" ADD CONSTRAINT "message_requests_recipient_id_users_id_fk" FOREIGN KEY ("recipient_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_requests" ADD CONSTRAINT "message_requests_conversation_id_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "messages" ADD CONSTRAINT "messages_conversation_id_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "messages" ADD CONSTRAINT "messages_sender_id_users_id_fk" FOREIGN KEY ("sender_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "messages" ADD CONSTRAINT "messages_deleted_by_user_id_users_id_fk" FOREIGN KEY ("deleted_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_reactions" ADD CONSTRAINT "message_reactions_message_id_messages_id_fk" FOREIGN KEY ("message_id") REFERENCES "public"."messages"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_reactions" ADD CONSTRAINT "message_reactions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_attachments" ADD CONSTRAINT "message_attachments_message_id_messages_id_fk" FOREIGN KEY ("message_id") REFERENCES "public"."messages"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_attachments" ADD CONSTRAINT "message_attachments_photo_id_photos_id_fk" FOREIGN KEY ("photo_id") REFERENCES "public"."photos"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_attachments" ADD CONSTRAINT "message_attachments_asset_id_photo_assets_id_fk" FOREIGN KEY ("asset_id") REFERENCES "public"."photo_assets"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_attachments" ADD CONSTRAINT "message_attachments_thumbnail_asset_id_photo_assets_id_fk" FOREIGN KEY ("thumbnail_asset_id") REFERENCES "public"."photo_assets"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_attachments" ADD CONSTRAINT "message_attachments_owner_user_id_users_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "message_attachments" ADD CONSTRAINT "message_attachments_photo_share_id_photo_shares_id_fk" FOREIGN KEY ("photo_share_id") REFERENCES "public"."photo_shares"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "profile_customizations" ADD CONSTRAINT "profile_customizations_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "profile_customizations" ADD CONSTRAINT "profile_customizations_banner_asset_id_photo_assets_id_fk" FOREIGN KEY ("banner_asset_id") REFERENCES "public"."photo_assets"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "profile_widgets" ADD CONSTRAINT "profile_widgets_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "profile_featured_items" ADD CONSTRAINT "profile_featured_items_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "profile_featured_items" ADD CONSTRAINT "profile_featured_items_photo_id_photos_id_fk" FOREIGN KEY ("photo_id") REFERENCES "public"."photos"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "profile_decorations" ADD CONSTRAINT "profile_decorations_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- Indexes for Phase 11 & 12 tables
+CREATE UNIQUE INDEX IF NOT EXISTS "conversations_canonical_pair_unique_idx" ON "conversations" USING btree ("user_a_id","user_b_id");
+CREATE INDEX IF NOT EXISTS "conversations_user_a_last_idx" ON "conversations" USING btree ("user_a_id","last_message_at");
+CREATE INDEX IF NOT EXISTS "conversations_user_b_last_idx" ON "conversations" USING btree ("user_b_id","last_message_at");
+CREATE INDEX IF NOT EXISTS "conversation_participants_user_idx" ON "conversation_participants" USING btree ("user_id","is_archived","is_pinned");
+CREATE UNIQUE INDEX IF NOT EXISTS "message_requests_pending_pair_unique_idx" ON "message_requests" USING btree ("sender_id","recipient_id") WHERE "message_requests"."status" = 'pending';
+CREATE INDEX IF NOT EXISTS "message_requests_recipient_status_idx" ON "message_requests" USING btree ("recipient_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "message_requests_sender_status_idx" ON "message_requests" USING btree ("sender_id","status","created_at");
+CREATE INDEX IF NOT EXISTS "messages_conversation_created_idx" ON "messages" USING btree ("conversation_id","created_at","id");
+CREATE INDEX IF NOT EXISTS "messages_sender_created_idx" ON "messages" USING btree ("sender_id","created_at");
+CREATE UNIQUE INDEX IF NOT EXISTS "messages_idempotency_unique_idx" ON "messages" USING btree ("conversation_id","sender_id","idempotency_key") WHERE "messages"."idempotency_key" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "message_reactions_msg_user_unique_idx" ON "message_reactions" USING btree ("message_id","user_id");
+CREATE INDEX IF NOT EXISTS "message_reactions_message_idx" ON "message_reactions" USING btree ("message_id");
+CREATE INDEX IF NOT EXISTS "message_attachments_message_idx" ON "message_attachments" USING btree ("message_id");
+CREATE INDEX IF NOT EXISTS "message_attachments_asset_idx" ON "message_attachments" USING btree ("asset_id","status");
+CREATE INDEX IF NOT EXISTS "message_attachments_photo_idx" ON "message_attachments" USING btree ("photo_id","status");
+CREATE INDEX IF NOT EXISTS "profile_customizations_banner_asset_idx" ON "profile_customizations" USING btree ("banner_asset_id");
+CREATE INDEX IF NOT EXISTS "profile_widgets_user_order_idx" ON "profile_widgets" USING btree ("user_id","sort_order");
+CREATE INDEX IF NOT EXISTS "profile_featured_items_user_order_idx" ON "profile_featured_items" USING btree ("user_id","sort_order");
+CREATE INDEX IF NOT EXISTS "profile_featured_items_photo_idx" ON "profile_featured_items" USING btree ("photo_id");
+CREATE INDEX IF NOT EXISTS "profile_decorations_user_idx" ON "profile_decorations" USING btree ("user_id");
+
