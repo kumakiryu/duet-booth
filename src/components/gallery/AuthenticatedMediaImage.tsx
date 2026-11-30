@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ImageOff } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
 import { fetchAuthenticatedMediaBlob } from '../../lib/gallery-client';
@@ -9,6 +9,7 @@ interface AuthenticatedMediaImageProps {
   alt: string;
   className?: string;
   containerClassName?: string;
+  imgStyle?: CSSProperties;
   testId?: string;
   /** Load immediately without waiting for viewport intersection (use for highlights & lightboxes) */
   priority?: boolean;
@@ -25,6 +26,7 @@ export function AuthenticatedMediaImage({
   alt,
   className = 'w-full h-full object-cover',
   containerClassName = 'w-full h-full',
+  imgStyle,
   testId,
   priority = false,
 }: AuthenticatedMediaImageProps) {
@@ -167,6 +169,7 @@ export function AuthenticatedMediaImage({
       src={objectUrl}
       alt={alt}
       className={className}
+      style={imgStyle}
       loading={priority ? 'eager' : 'lazy'}
       decoding="async"
       data-testid={testId}

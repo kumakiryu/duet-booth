@@ -25,6 +25,14 @@ import {
   type ClientWsMessage,
 } from '../lib/session.ts';
 import { RandomMatchQueue, validateSessionChatMessage } from '../lib/random-match.ts';
+import {
+  getMessagingUnreadSummary,
+  getTypingContext,
+  markConversationRead,
+  sendMessage,
+  type MessageItemView,
+} from '../db/messaging-repository.ts';
+import type { MessageReactionSummary } from '../lib/messaging.ts';
 import type { TokenVerifier } from './middleware/auth.ts';
 
 interface AuthenticatedClient {
@@ -66,6 +74,10 @@ export class SignalingGateway {
   private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // Per-user signaling message rate limiter (60 messages per 10 seconds burst window)
   private readonly messageRateLimiter = new SlidingWindowRateLimiter(60, 10_000);
+  // Per-user persistent chat send rate limiter (25 messages per 10 seconds)
+  private readonly chatSendRateLimiter = new SlidingWindowRateLimiter(25, 10_000);
+  // Per-user ephemeral typing indicator limiter (20 events per 10 seconds)
+  private readonly typingRateLimiter = new SlidingWindowRateLimiter(20, 10_000);
   // Real-time Random Match queue (authenticated, block-aware, interest-prioritized)
   private readonly randomMatchQueue = new RandomMatchQueue();
 
@@ -155,6 +167,174 @@ export class SignalingGateway {
     const client = this.clientsByUserId.get(userId);
     if (client) {
       this.sendJson(client.socket, payload);
+    }
+  }
+
+  public async emitUnreadSummary(userId: string) {
+    if (!this.clientsByUserId.has(userId)) return;
+    try {
+      const summary = await getMessagingUnreadSummary(userId);
+      this.notifyUser(userId, {
+        type: 'conversation:unread_updated',
+        summary,
+      });
+    } catch {
+      // Non-critical badge sync
+    }
+  }
+
+  public emitMessageCreated(params: {
+    senderUserId: string;
+    peerUserId: string;
+    conversationId: string;
+    senderMessage: MessageItemView;
+    peerMessage: MessageItemView;
+    lastMessagePreview: string;
+    peerUnreadCount: number;
+    peerIsMuted: boolean;
+    deduplicated: boolean;
+  }) {
+    if (params.deduplicated) return;
+
+    this.notifyUser(params.senderUserId, {
+      type: 'message:created',
+      conversationId: params.conversationId,
+      message: params.senderMessage,
+    });
+    this.notifyUser(params.peerUserId, {
+      type: 'message:created',
+      conversationId: params.conversationId,
+      message: params.peerMessage,
+    });
+
+    const convEvent = {
+      type: 'conversation:updated',
+      conversationId: params.conversationId,
+      lastMessageId: params.senderMessage.id,
+      lastMessageAt: params.senderMessage.createdAt,
+      lastMessagePreview: params.lastMessagePreview,
+      lastMessageType: params.senderMessage.messageType,
+    };
+    this.notifyUser(params.senderUserId, convEvent);
+    this.notifyUser(params.peerUserId, {
+      ...convEvent,
+      unreadCount: params.peerUnreadCount,
+      isMuted: params.peerIsMuted,
+    });
+
+    void this.emitUnreadSummary(params.peerUserId);
+  }
+
+  public emitMessageUpdated(params: {
+    senderUserId: string;
+    peerUserId: string;
+    conversationId: string;
+    senderMessage: MessageItemView;
+    peerMessage: MessageItemView;
+  }) {
+    this.notifyUser(params.senderUserId, {
+      type: 'message:updated',
+      conversationId: params.conversationId,
+      message: params.senderMessage,
+    });
+    this.notifyUser(params.peerUserId, {
+      type: 'message:updated',
+      conversationId: params.conversationId,
+      message: params.peerMessage,
+    });
+  }
+
+  public emitMessageDeleted(params: {
+    actorUserId: string;
+    peerUserId: string;
+    conversationId: string;
+    messageId: string;
+    scope: 'me' | 'everyone';
+    deletedForEveryoneAt: string | null;
+  }) {
+    const payload = {
+      type: 'message:deleted',
+      conversationId: params.conversationId,
+      messageId: params.messageId,
+      scope: params.scope,
+      deletedForEveryoneAt: params.deletedForEveryoneAt,
+    };
+    this.notifyUser(params.actorUserId, payload);
+    if (params.scope === 'everyone') {
+      this.notifyUser(params.peerUserId, payload);
+    }
+  }
+
+  public emitMessageReactionUpdated(params: {
+    actorUserId: string;
+    peerUserId: string;
+    conversationId: string;
+    messageId: string;
+    actorReactions: MessageReactionSummary[];
+    peerReactions: MessageReactionSummary[];
+  }) {
+    this.notifyUser(params.actorUserId, {
+      type: 'message:reaction_updated',
+      conversationId: params.conversationId,
+      messageId: params.messageId,
+      reactions: params.actorReactions,
+    });
+    this.notifyUser(params.peerUserId, {
+      type: 'message:reaction_updated',
+      conversationId: params.conversationId,
+      messageId: params.messageId,
+      reactions: params.peerReactions,
+    });
+  }
+
+  public emitConversationRead(params: {
+    readerUserId: string;
+    peerUserId: string;
+    conversationId: string;
+    lastReadMessageId: string | null;
+    lastReadAt: string;
+    shouldNotifyPeer: boolean;
+  }) {
+    void this.emitUnreadSummary(params.readerUserId);
+    if (params.shouldNotifyPeer) {
+      this.notifyUser(params.peerUserId, {
+        type: 'message:read',
+        conversationId: params.conversationId,
+        readerUserId: params.readerUserId,
+        lastReadMessageId: params.lastReadMessageId,
+        lastReadAt: params.lastReadAt,
+      });
+    }
+  }
+
+  public emitConversationUpdated(
+    participantIds: readonly string[],
+    conversationId: string,
+    extra?: Record<string, unknown>
+  ) {
+    for (const uid of participantIds) {
+      this.notifyUser(uid, {
+        type: 'conversation:updated',
+        conversationId,
+        ...extra,
+      });
+    }
+  }
+
+  public emitMessageRequestUpdated(
+    participantIds: readonly string[],
+    payload: {
+      event: 'created' | 'accepted' | 'declined' | 'canceled';
+      requestId?: string;
+      conversationId?: string | null;
+    }
+  ) {
+    for (const uid of participantIds) {
+      this.notifyUser(uid, {
+        type: 'message_request:updated',
+        ...payload,
+      });
+      void this.emitUnreadSummary(uid);
     }
   }
 
@@ -673,6 +853,94 @@ export class SignalingGateway {
           if (peerClient) {
             this.sendJson(peerClient.socket, chatPayload);
           }
+          return;
+        }
+
+        case 'message:send': {
+          if (!this.chatSendRateLimiter.checkAndConsume(client.userId).allowed) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: 'MESSAGE_RATE_LIMITED',
+              error: 'You are sending messages too quickly. Please pause a moment.',
+              conversationId: message.conversationId,
+              idempotencyKey: message.idempotencyKey ?? null,
+            });
+            return;
+          }
+
+          // Persist FIRST before acknowledging or broadcasting to peer
+          const created = await sendMessage(client.userId, message.conversationId, {
+            text: message.text,
+            photoId: message.photoId,
+            replyToMessageId: message.replyToMessageId,
+            idempotencyKey: message.idempotencyKey,
+          });
+
+          this.sendJson(client.socket, {
+            type: 'message:acknowledged',
+            conversationId: created.conversationId,
+            idempotencyKey: message.idempotencyKey ?? null,
+            deduplicated: created.deduplicated,
+            message: created.message,
+          });
+
+          if (!created.deduplicated) {
+            this.notifyUser(created.peerUserId, {
+              type: 'message:created',
+              conversationId: created.conversationId,
+              message: created.peerMessage,
+            });
+            const convUpdate = {
+              type: 'conversation:updated',
+              conversationId: created.conversationId,
+              lastMessageId: created.message.id,
+              lastMessageAt: created.message.createdAt,
+              lastMessagePreview: created.lastMessagePreview,
+              lastMessageType: created.message.messageType,
+            };
+            this.notifyUser(client.userId, convUpdate);
+            this.notifyUser(created.peerUserId, {
+              ...convUpdate,
+              unreadCount: created.peerUnreadCount,
+              isMuted: created.peerIsMuted,
+            });
+            void this.emitUnreadSummary(created.peerUserId);
+          }
+          return;
+        }
+
+        case 'message:typing':
+        case 'message:typing_stopped': {
+          if (!this.typingRateLimiter.checkAndConsume(client.userId).allowed) {
+            return;
+          }
+          const ctx = await getTypingContext(client.userId, message.conversationId);
+          if (!ctx.allowed || !ctx.peerUserId) {
+            return;
+          }
+          this.notifyUser(ctx.peerUserId, {
+            type: message.type,
+            conversationId: message.conversationId,
+            fromUserId: client.userId,
+            serverTime: Date.now(),
+          });
+          return;
+        }
+
+        case 'message:read': {
+          const readResult = await markConversationRead(
+            client.userId,
+            message.conversationId,
+            message.upToMessageId
+          );
+          this.emitConversationRead({
+            readerUserId: client.userId,
+            peerUserId: readResult.peerUserId,
+            conversationId: readResult.conversationId,
+            lastReadMessageId: readResult.lastReadMessageId,
+            lastReadAt: readResult.lastReadAt,
+            shouldNotifyPeer: readResult.shouldNotifyPeer,
+          });
           return;
         }
       }

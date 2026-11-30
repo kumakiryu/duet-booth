@@ -78,6 +78,9 @@ export type CameraResolution = (typeof VALID_CAMERA_RESOLUTIONS)[number];
 
 export const VALID_PHOTO_RETENTION_DAYS = [30, 90, 365] as const;
 
+export const VALID_MESSAGE_REQUEST_POLICIES = ['everyone_eligible', 'connections_only'] as const;
+export type MessageRequestPolicy = (typeof VALID_MESSAGE_REQUEST_POLICIES)[number];
+
 export const MIN_INTERESTS = 3;
 export const MAX_INTERESTS = 15;
 
@@ -311,6 +314,11 @@ export interface PrivacyPatchInput {
   defaultMicMuted?: boolean;
   requireSaveApproval?: boolean;
   photoRetentionDays?: number | null;
+  showReadReceipts?: boolean;
+  showTypingIndicators?: boolean;
+  allowMessageRequests?: MessageRequestPolicy;
+  messageNotificationsEnabled?: boolean;
+  hideMessagePreviews?: boolean;
 }
 
 export function validatePrivacyPatch(raw: unknown): {
@@ -379,6 +387,41 @@ export function validatePrivacyPatch(raw: unknown): {
       };
     }
     patch.photoRetentionDays = val;
+  }
+
+  if ('showReadReceipts' in input) {
+    if (typeof input.showReadReceipts !== 'boolean') {
+      return { valid: false, patch: {}, error: 'showReadReceipts must be boolean.' };
+    }
+    patch.showReadReceipts = input.showReadReceipts;
+  }
+
+  if ('showTypingIndicators' in input) {
+    if (typeof input.showTypingIndicators !== 'boolean') {
+      return { valid: false, patch: {}, error: 'showTypingIndicators must be boolean.' };
+    }
+    patch.showTypingIndicators = input.showTypingIndicators;
+  }
+
+  if ('allowMessageRequests' in input) {
+    if (!VALID_MESSAGE_REQUEST_POLICIES.includes(input.allowMessageRequests as MessageRequestPolicy)) {
+      return { valid: false, patch: {}, error: 'Invalid message request policy.' };
+    }
+    patch.allowMessageRequests = input.allowMessageRequests as MessageRequestPolicy;
+  }
+
+  if ('messageNotificationsEnabled' in input) {
+    if (typeof input.messageNotificationsEnabled !== 'boolean') {
+      return { valid: false, patch: {}, error: 'messageNotificationsEnabled must be boolean.' };
+    }
+    patch.messageNotificationsEnabled = input.messageNotificationsEnabled;
+  }
+
+  if ('hideMessagePreviews' in input) {
+    if (typeof input.hideMessagePreviews !== 'boolean') {
+      return { valid: false, patch: {}, error: 'hideMessagePreviews must be boolean.' };
+    }
+    patch.hideMessagePreviews = input.hideMessagePreviews;
   }
 
   return { valid: true, patch };

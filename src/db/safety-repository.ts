@@ -4,6 +4,9 @@ import {
   blocks,
   connectionRequests,
   connections,
+  conversations,
+  messageRequests,
+  messages,
   moderationActions,
   photoAssets,
   photoShares,
@@ -258,6 +261,54 @@ export async function submitSafetyReport(
       }
     }
 
+    let resolvedConversationId = input.conversationId ?? null;
+    if (input.messageId) {
+      const [msgRow] = await db
+        .select({
+          id: messages.id,
+          conversationId: messages.conversationId,
+        })
+        .from(messages)
+        .where(eq(messages.id, input.messageId))
+        .limit(1);
+
+      if (!msgRow) {
+        throw new DomainError(404, 'INVALID_EVIDENCE_REFERENCE', 'Referenced message was not found.');
+      }
+      if (resolvedConversationId && resolvedConversationId !== msgRow.conversationId) {
+        throw new DomainError(
+          400,
+          'INVALID_EVIDENCE_REFERENCE',
+          'The referenced message does not belong to the specified conversation.'
+        );
+      }
+      resolvedConversationId = msgRow.conversationId;
+    }
+
+    if (resolvedConversationId) {
+      const [conv] = await db
+        .select({
+          id: conversations.id,
+          userAId: conversations.userAId,
+          userBId: conversations.userBId,
+        })
+        .from(conversations)
+        .where(eq(conversations.id, resolvedConversationId))
+        .limit(1);
+
+      const involvesBoth =
+        conv &&
+        ((conv.userAId === reporterId && conv.userBId === target.userId) ||
+          (conv.userAId === target.userId && conv.userBId === reporterId));
+      if (!involvesBoth) {
+        throw new DomainError(
+          403,
+          'INVALID_EVIDENCE_REFERENCE',
+          'You can only attach a conversation or message reference shared with the reported account.'
+        );
+      }
+    }
+
     const pair = canonicalConnectionPair(reporterId, target.userId);
     const now = new Date();
 
@@ -314,6 +365,8 @@ export async function submitSafetyReport(
           sessionId: input.sessionId,
           photoId: input.photoId,
           shareId: input.shareId,
+          conversationId: resolvedConversationId,
+          messageId: input.messageId ?? null,
           status: 'open',
           createdAt: now,
           updatedAt: now,
@@ -359,6 +412,29 @@ export async function submitSafetyReport(
               )
             )
           );
+
+        await tx
+          .update(messageRequests)
+          .set({
+            status: 'canceled',
+            respondedAt: now,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(messageRequests.status, 'pending'),
+              or(
+                and(
+                  eq(messageRequests.senderId, reporterId),
+                  eq(messageRequests.recipientId, target.userId)
+                ),
+                and(
+                  eq(messageRequests.senderId, target.userId),
+                  eq(messageRequests.recipientId, reporterId)
+                )
+              )
+            )
+          );
       }
 
       return inserted;
@@ -379,6 +455,8 @@ export async function submitSafetyReport(
         hasSessionRef: Boolean(input.sessionId),
         hasPhotoRef: Boolean(input.photoId),
         hasShareRef: Boolean(input.shareId),
+        hasConversationRef: Boolean(resolvedConversationId),
+        hasMessageRef: Boolean(input.messageId),
       },
     });
 

@@ -1,4 +1,5 @@
 import type { CompatibilityBreakdown, ConnectionRequestStatus, RelationshipState } from '../../lib/discovery';
+import type { ResolvedProfileCustomization } from '../../lib/profile-customization';
 
 export interface SocialInterest {
   id: string;
@@ -32,6 +33,7 @@ export interface DiscoveryCardData {
 export interface DetailedProfileData extends DiscoveryCardData {
   isSelf: boolean;
   connectionsCount?: number;
+  customization?: ResolvedProfileCustomization;
 }
 
 export interface ConnectionRequestData {

@@ -72,6 +72,32 @@ import {
   updateOwnedPhotoMetadata,
 } from '../db/gallery-repository.ts';
 import {
+  cleanupMessagingOnBlock,
+  deleteMessage,
+  editMessage,
+  getConversationDetail,
+  getMessagingUnreadSummary,
+  hideConversationForUser,
+  listConversations,
+  listMessageRequests,
+  listMessages,
+  markConversationRead,
+  respondToMessageRequest,
+  sendMessage,
+  sendMessageRequest,
+  startOrGetConversation,
+  toggleMessageReaction,
+  updateConversationPreferences,
+} from '../db/messaging-repository.ts';
+import {
+  getOwnerProfileCustomizationWorkspace,
+  removeOwnerProfileBanner,
+  resetOwnerProfileCustomization,
+  saveOwnerProfileCustomization,
+  uploadOwnerProfileBanner,
+} from '../db/profile-customization-repository.ts';
+import { MAX_BANNER_BYTES } from '../lib/profile-customization.ts';
+import {
   SlidingWindowRateLimiter,
   buildIceConfiguration,
   isTerminalSessionState,
@@ -145,6 +171,8 @@ export interface ApiAppDependencies {
   blockRateLimiter?: SlidingWindowRateLimiter;
   accountMutationRateLimiter?: SlidingWindowRateLimiter;
   moderationRateLimiter?: SlidingWindowRateLimiter;
+  messageSendRateLimiter?: SlidingWindowRateLimiter;
+  messageRequestRateLimiter?: SlidingWindowRateLimiter;
 }
 
 const PROTECTED_ACCOUNT_FIELDS = new Set([
@@ -312,6 +340,10 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
     deps.accountMutationRateLimiter ?? new SlidingWindowRateLimiter(30, 15 * 60_000);
   const moderationRateLimiter =
     deps.moderationRateLimiter ?? new SlidingWindowRateLimiter(60, 60_000);
+  const messageSendRateLimiter =
+    deps.messageSendRateLimiter ?? new SlidingWindowRateLimiter(60, 60_000);
+  const messageRequestRateLimiter =
+    deps.messageRequestRateLimiter ?? new SlidingWindowRateLimiter(15, 15 * 60_000);
   const mediaStorage = deps.mediaStorage ?? createMediaStorageAdapter();
   const maxUploadBytes = deps.maxUploadBytes ?? resolveMaxUploadBytes();
   const defaultSignedUrlTtlSeconds = deps.signedUrlTtlSeconds ?? resolveSignedUrlTtlSeconds();
@@ -426,6 +458,72 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
 
         res.setHeader('Cache-Control', 'private, no-store');
         return res.status(result.deduplicated ? 200 : 201).json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  // Phase 12: Private custom profile banner upload (MUST be registered before express.json)
+  router.post(
+    '/me/profile-customization/banner',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = uploadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many media uploads recently. Please wait a moment.',
+            code: 'UPLOAD_RATE_LIMITED',
+          });
+        }
+
+        const multipart = await readMultipartRequest(req, {
+          maxTotalBytes: MAX_BANNER_BYTES + 256 * 1024,
+          maxParts: 4,
+        });
+
+        const bannerFile =
+          multipart.files.find((f) => f.fieldName === 'banner' || f.fieldName === 'file') ??
+          multipart.files[0];
+
+        if (!bannerFile) {
+          return res.status(400).json({
+            error: 'A banner image file is required.',
+            code: 'MISSING_BANNER_FILE',
+          });
+        }
+
+        let cropPayload: Record<string, unknown> = {};
+        if (multipart.fields.crop) {
+          try {
+            cropPayload = JSON.parse(multipart.fields.crop) as Record<string, unknown>;
+          } catch {
+            return res.status(400).json({
+              error: 'Banner crop metadata must be valid JSON.',
+              code: 'INVALID_CROP_JSON',
+            });
+          }
+        } else {
+          cropPayload = {
+            positionX: multipart.fields.positionX,
+            positionY: multipart.fields.positionY,
+            zoom: multipart.fields.zoom,
+          };
+        }
+
+        const result = await uploadOwnerProfileBanner(
+          req.authUser!.userId,
+          { buffer: bannerFile.buffer, declaredMime: bannerFile.contentType },
+          cropPayload,
+          mediaStorage
+        );
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(201).json(result);
       } catch (error) {
         return handleApiError(res, error);
       }
@@ -865,6 +963,118 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
     }
   );
 
+  // --- PHASE 12: PROFILE CUSTOMIZATION 2.0 ---
+
+  router.get(
+    '/me/profile-customization',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const workspace = await getOwnerProfileCustomizationWorkspace(req.authUser!.userId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(workspace);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.put(
+    '/me/profile-customization',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = accountMutationRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many profile customization updates. Please slow down.',
+            code: 'RATE_LIMITED',
+          });
+        }
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        // Strictly ignore any client-supplied userId, badges, or stats (always server-authoritative)
+        const workspace = await saveOwnerProfileCustomization(
+          req.authUser!.userId,
+          {
+            themeId: body.themeId,
+            layoutId: body.layoutId,
+            introStyle: body.introStyle,
+            introAccent: body.introAccent,
+            bannerType: body.bannerType,
+            bannerPresetId: body.bannerPresetId,
+            bannerCrop: body.bannerCrop,
+            showBadges: body.showBadges,
+            widgets: body.widgets,
+            featuredItems: body.featuredItems,
+            decorations: body.decorations,
+          },
+          mediaStorage
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(workspace);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.delete(
+    '/me/profile-customization/banner',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const workspace = await removeOwnerProfileBanner(req.authUser!.userId, mediaStorage);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(workspace);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/me/profile-customization/reset',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const workspace = await resetOwnerProfileCustomization(req.authUser!.userId, mediaStorage);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(workspace);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/profiles/:username/customization',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const check = validateUsername(req.params.username);
+        if (!check.valid) {
+          return res.status(404).json({ error: 'Profile not found.', code: 'PROFILE_NOT_FOUND' });
+        }
+        const detail = await getDetailedPublicProfile(req.authUser!.userId, check.normalized);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ customization: detail.customization });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
   // --- PHASE 3: SOCIAL DISCOVERY & MUTUAL CONNECTIONS ---
 
   // Interest-based adult discovery feed with search, filters & deterministic cursor pagination
@@ -1130,6 +1340,23 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
         result.blockedUserId
       );
 
+      const messagingCleanup = await cleanupMessagingOnBlock(
+        req.authUser!.userId,
+        result.blockedUserId
+      );
+      if (messagingCleanup.conversationId) {
+        deps.signaling?.emitConversationUpdated(
+          [req.authUser!.userId, result.blockedUserId],
+          messagingCleanup.conversationId,
+          { isBlocked: true }
+        );
+      }
+      if (messagingCleanup.canceledRequestCount > 0) {
+        deps.signaling?.emitMessageRequestUpdated([req.authUser!.userId, result.blockedUserId], {
+          event: 'canceled',
+        });
+      }
+
       await recordSafetyAuditEvent({
         eventType: 'block_created',
         actorUserId: req.authUser!.userId,
@@ -1139,6 +1366,7 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
           source: 'direct_block',
           terminatedSessionCount: terminatedSessions.length,
           revokedShareCount,
+          canceledMessageRequestCount: messagingCleanup.canceledRequestCount,
         },
       });
 
@@ -1209,6 +1437,17 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
           );
         }
         await revokeAllSharesBetweenUsers(req.authUser!.userId, result.reportedUserId);
+        const msgCleanup = await cleanupMessagingOnBlock(
+          req.authUser!.userId,
+          result.reportedUserId
+        );
+        if (msgCleanup.conversationId) {
+          deps.signaling?.emitConversationUpdated(
+            [req.authUser!.userId, result.reportedUserId],
+            msgCleanup.conversationId,
+            { isBlocked: true }
+          );
+        }
       }
 
       return res.status(201).json(result);
@@ -1815,7 +2054,10 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
             : authz.asset.mimeType === 'image/jpeg'
               ? 'jpg'
               : 'webp';
-        const safeFilename = `duetbooth-${authz.photo.id.slice(0, 8)}.${ext}`;
+        const fileSlug = authz.photo
+          ? authz.photo.id.slice(0, 8)
+          : `banner-${authz.asset.id.slice(0, 8)}`;
+        const safeFilename = `duetbooth-${fileSlug}.${ext}`;
 
         res.setHeader('Cache-Control', 'private, no-store');
 
@@ -2196,6 +2438,548 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
         const events = await listSafetyAuditEvents({ eventType, limit });
         res.setHeader('Cache-Control', 'private, no-store');
         return res.json({ events });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  // --- PHASE 11: SOCIAL MESSAGING SYSTEM ---
+
+  router.get(
+    '/messages/summary',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const summary = await getMessagingUnreadSummary(req.authUser!.userId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(summary);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/messages/conversations',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const rawFilter = typeof req.query.filter === 'string' ? req.query.filter : 'all';
+        const filter =
+          rawFilter === 'unread' || rawFilter === 'archived' ? rawFilter : 'all';
+        const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+        const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+        const limit =
+          rawLimit !== undefined && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : undefined;
+
+        const data = await listConversations(req.authUser!.userId, { filter, q, limit });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(data);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/messages/conversations',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = messageSendRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many messaging actions recently. Please wait a moment.',
+            code: 'MESSAGE_RATE_LIMITED',
+          });
+        }
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({ error: 'Invalid conversation payload.', code: 'BAD_REQUEST' });
+        }
+        const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId : undefined;
+        const targetUsername =
+          typeof body.targetUsername === 'string' ? body.targetUsername : undefined;
+
+        const result = await startOrGetConversation(req.authUser!.userId, {
+          targetUserId,
+          targetUsername,
+        });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(result.created ? 201 : 200).json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/messages/conversations/:conversationId',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const conversation = await getConversationDetail(
+          req.authUser!.userId,
+          req.params.conversationId
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ conversation });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.patch(
+    '/messages/conversations/:conversationId',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({ error: 'Invalid conversation update payload.', code: 'BAD_REQUEST' });
+        }
+        const result = await updateConversationPreferences(
+          req.authUser!.userId,
+          req.params.conversationId,
+          {
+            isPinned: body.isPinned,
+            isMuted: body.isMuted,
+            isArchived: body.isArchived,
+            markedUnread: body.markedUnread,
+            theme: body.theme,
+          }
+        );
+
+        if (result.themeChanged) {
+          deps.signaling?.emitConversationUpdated(
+            [req.authUser!.userId, result.peerUserId],
+            result.conversation.id,
+            { theme: result.conversation.theme }
+          );
+        }
+        void deps.signaling?.emitUnreadSummary(req.authUser!.userId);
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ conversation: result.conversation });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.delete(
+    '/messages/conversations/:conversationId',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await hideConversationForUser(
+          req.authUser!.userId,
+          req.params.conversationId
+        );
+        void deps.signaling?.emitUnreadSummary(req.authUser!.userId);
+        return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/messages/conversations/:conversationId/messages',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+        const limit =
+          rawLimit !== undefined && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : undefined;
+        const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+        const after = typeof req.query.after === 'string' ? req.query.after : undefined;
+        const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+
+        const data = await listMessages(req.authUser!.userId, req.params.conversationId, {
+          limit,
+          cursor,
+          after,
+          search,
+        });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(data);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/messages/conversations/:conversationId/messages',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = messageSendRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'You are sending messages too quickly. Please wait a moment.',
+            code: 'MESSAGE_RATE_LIMITED',
+          });
+        }
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({ error: 'Invalid message payload.', code: 'BAD_REQUEST' });
+        }
+        const headerIdem =
+          typeof req.headers['idempotency-key'] === 'string'
+            ? req.headers['idempotency-key']
+            : undefined;
+
+        const created = await sendMessage(req.authUser!.userId, req.params.conversationId, {
+          text: body.text,
+          photoId: body.photoId,
+          replyToMessageId: body.replyToMessageId,
+          idempotencyKey: headerIdem ?? body.idempotencyKey,
+        });
+
+        deps.signaling?.emitMessageCreated({
+          senderUserId: req.authUser!.userId,
+          peerUserId: created.peerUserId,
+          conversationId: created.conversationId,
+          senderMessage: created.message,
+          peerMessage: created.peerMessage,
+          lastMessagePreview: created.lastMessagePreview,
+          peerUnreadCount: created.peerUnreadCount,
+          peerIsMuted: created.peerIsMuted,
+          deduplicated: created.deduplicated,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(created.deduplicated ? 200 : 201).json({
+          message: created.message,
+          deduplicated: created.deduplicated,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.patch(
+    '/messages/conversations/:conversationId/messages/:messageId',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = messageSendRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many message edits recently. Please wait a moment.',
+            code: 'MESSAGE_RATE_LIMITED',
+          });
+        }
+        const edited = await editMessage(
+          req.authUser!.userId,
+          req.params.conversationId,
+          req.params.messageId,
+          req.body?.text
+        );
+
+        deps.signaling?.emitMessageUpdated({
+          senderUserId: req.authUser!.userId,
+          peerUserId: edited.peerUserId,
+          conversationId: edited.conversationId,
+          senderMessage: edited.message,
+          peerMessage: edited.peerMessage,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ message: edited.message });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.delete(
+    '/messages/conversations/:conversationId/messages/:messageId',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rawScope =
+          typeof req.query.scope === 'string'
+            ? req.query.scope
+            : typeof req.body?.scope === 'string'
+              ? req.body.scope
+              : 'me';
+        const scope = rawScope === 'everyone' ? 'everyone' : rawScope === 'me' ? 'me' : null;
+        if (!scope) {
+          return res.status(400).json({
+            error: 'Delete scope must be "me" or "everyone".',
+            code: 'INVALID_DELETE_SCOPE',
+          });
+        }
+
+        const deleted = await deleteMessage(
+          req.authUser!.userId,
+          req.params.conversationId,
+          req.params.messageId,
+          scope
+        );
+
+        deps.signaling?.emitMessageDeleted({
+          actorUserId: req.authUser!.userId,
+          peerUserId: deleted.peerUserId,
+          conversationId: deleted.conversationId,
+          messageId: deleted.messageId,
+          scope: deleted.scope,
+          deletedForEveryoneAt: deleted.deletedForEveryoneAt,
+        });
+
+        return res.json({
+          deleted: true,
+          messageId: deleted.messageId,
+          scope: deleted.scope,
+          deletedForEveryoneAt: deleted.deletedForEveryoneAt,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.put(
+    '/messages/conversations/:conversationId/messages/:messageId/reaction',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = messageSendRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many reactions sent too quickly. Please wait a moment.',
+            code: 'MESSAGE_RATE_LIMITED',
+          });
+        }
+        const updated = await toggleMessageReaction(
+          req.authUser!.userId,
+          req.params.conversationId,
+          req.params.messageId,
+          req.body?.emoji ?? null
+        );
+
+        deps.signaling?.emitMessageReactionUpdated({
+          actorUserId: req.authUser!.userId,
+          peerUserId: updated.peerUserId,
+          conversationId: updated.conversationId,
+          messageId: updated.messageId,
+          actorReactions: updated.actorReactions,
+          peerReactions: updated.peerReactions,
+        });
+
+        return res.json({
+          messageId: updated.messageId,
+          reactions: updated.actorReactions,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/messages/conversations/:conversationId/read',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const upToMessageId =
+          typeof req.body?.upToMessageId === 'string' ? req.body.upToMessageId : undefined;
+        const readResult = await markConversationRead(
+          req.authUser!.userId,
+          req.params.conversationId,
+          upToMessageId
+        );
+
+        deps.signaling?.emitConversationRead({
+          readerUserId: req.authUser!.userId,
+          peerUserId: readResult.peerUserId,
+          conversationId: readResult.conversationId,
+          lastReadMessageId: readResult.lastReadMessageId,
+          lastReadAt: readResult.lastReadAt,
+          shouldNotifyPeer: readResult.shouldNotifyPeer,
+        });
+
+        return res.json({
+          conversationId: readResult.conversationId,
+          lastReadMessageId: readResult.lastReadMessageId,
+          lastReadAt: readResult.lastReadAt,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/messages/requests',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const data = await listMessageRequests(req.authUser!.userId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(data);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/messages/requests',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = messageRequestRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many message requests sent recently. Please wait before sending another.',
+            code: 'MESSAGE_REQUEST_RATE_LIMITED',
+          });
+        }
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({ error: 'Invalid message request payload.', code: 'BAD_REQUEST' });
+        }
+        const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId : undefined;
+        const targetUsername =
+          typeof body.targetUsername === 'string' ? body.targetUsername : undefined;
+
+        const result = await sendMessageRequest(req.authUser!.userId, {
+          targetUserId,
+          targetUsername,
+          message: body.message,
+        });
+
+        if (result.outcome === 'auto_accepted') {
+          deps.signaling?.emitMessageRequestUpdated(
+            [req.authUser!.userId, result.recipientUserId],
+            {
+              event: 'accepted',
+              conversationId: result.conversationId,
+            }
+          );
+          return res.status(200).json({
+            outcome: 'auto_accepted',
+            conversationId: result.conversationId,
+          });
+        }
+
+        deps.signaling?.emitMessageRequestUpdated([result.recipientUserId], {
+          event: 'created',
+          requestId: result.request.id,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(201).json({
+          outcome: 'pending',
+          request: result.request,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/messages/requests/:requestId/accept',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await respondToMessageRequest(
+          req.authUser!.userId,
+          req.params.requestId,
+          'accept'
+        );
+        deps.signaling?.emitMessageRequestUpdated([result.senderId, result.recipientId], {
+          event: 'accepted',
+          requestId: result.requestId,
+          conversationId: result.conversationId,
+        });
+        return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/messages/requests/:requestId/decline',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await respondToMessageRequest(
+          req.authUser!.userId,
+          req.params.requestId,
+          'decline'
+        );
+        // Only update recipient's own inbox badges — do not leak recipient decline activity to sender
+        void deps.signaling?.emitUnreadSummary(req.authUser!.userId);
+        return res.json({
+          requestId: result.requestId,
+          status: result.status,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/messages/requests/:requestId/cancel',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await respondToMessageRequest(
+          req.authUser!.userId,
+          req.params.requestId,
+          'cancel'
+        );
+        deps.signaling?.emitMessageRequestUpdated([result.recipientId], {
+          event: 'canceled',
+          requestId: result.requestId,
+        });
+        return res.json({
+          requestId: result.requestId,
+          status: result.status,
+        });
       } catch (error) {
         return handleApiError(res, error);
       }

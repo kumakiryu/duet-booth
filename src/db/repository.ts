@@ -70,6 +70,11 @@ export interface AccountBundle {
     defaultMicMuted: boolean;
     requireSaveApproval: boolean;
     photoRetentionDays: number | null;
+    showReadReceipts: boolean;
+    showTypingIndicators: boolean;
+    allowMessageRequests: string;
+    messageNotificationsEnabled: boolean;
+    hideMessagePreviews: boolean;
     updatedAt: string;
   };
   blockedCount: number;
@@ -325,6 +330,11 @@ export async function getAccountBundle(userId: string): Promise<AccountBundle> {
         defaultMicMuted: privacyRow.defaultMicMuted,
         requireSaveApproval: privacyRow.requireSaveApproval,
         photoRetentionDays: privacyRow.photoRetentionDays,
+        showReadReceipts: privacyRow.showReadReceipts,
+        showTypingIndicators: privacyRow.showTypingIndicators,
+        allowMessageRequests: privacyRow.allowMessageRequests,
+        messageNotificationsEnabled: privacyRow.messageNotificationsEnabled,
+        hideMessagePreviews: privacyRow.hideMessagePreviews,
         updatedAt: privacyRow.updatedAt.toISOString(),
       },
       blockedCount: blockedRows.length,

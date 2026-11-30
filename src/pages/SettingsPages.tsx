@@ -8,6 +8,7 @@ import {
   Loader2,
   LogOut,
   Moon,
+  Palette,
   RefreshCw,
   Save,
   Shield,
@@ -40,6 +41,7 @@ import type {
   OnlineStatusVisibility,
   ProfileVisibility,
 } from '../lib/validation';
+import type { MessageRequestPolicy } from '../lib/messaging';
 import {
   REPORT_CATEGORY_LABELS,
   REPORT_STATUS_LABELS,
@@ -184,6 +186,30 @@ export function SettingsPage() {
         description="Choose your theme, camera defaults, and account preferences."
         subNav={subNav}
       />
+
+      {/* Profile Customization 2.0 Entry Card */}
+      <Surface padding="md" className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Palette className="w-4 h-4 text-shutter" aria-hidden="true" />
+            <h2 className="font-display text-lg font-semibold text-ink">
+              Profile Customization Studio
+            </h2>
+          </div>
+          <p className="text-sm text-muted max-w-xl">
+            Style your profile with curated themes, layout templates, private banners, featured
+            albums, widgets, stickers, and verified achievement badges.
+          </p>
+        </div>
+        <Button
+          variant="primary"
+          icon={<Palette className="w-4 h-4" />}
+          onClick={() => navigate('/settings/profile/customize')}
+          className="shrink-0"
+        >
+          Customize Profile
+        </Button>
+      </Surface>
 
       {/* Functional Studio Theme Control */}
       <Surface padding="md" className="space-y-5">
@@ -435,6 +461,21 @@ export function PrivacyCenterPage() {
       ? String(accountBundle.privacy.photoRetentionDays)
       : 'indefinite'
   );
+  const [allowMessageRequests, setAllowMessageRequests] = useState<MessageRequestPolicy>(
+    (accountBundle?.privacy.allowMessageRequests as MessageRequestPolicy) ?? 'everyone_eligible'
+  );
+  const [showReadReceipts, setShowReadReceipts] = useState<boolean>(
+    accountBundle?.privacy.showReadReceipts ?? true
+  );
+  const [showTypingIndicators, setShowTypingIndicators] = useState<boolean>(
+    accountBundle?.privacy.showTypingIndicators ?? true
+  );
+  const [messageNotificationsEnabled, setMessageNotificationsEnabled] = useState<boolean>(
+    accountBundle?.privacy.messageNotificationsEnabled ?? true
+  );
+  const [hideMessagePreviews, setHideMessagePreviews] = useState<boolean>(
+    accountBundle?.privacy.hideMessagePreviews ?? false
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
@@ -453,6 +494,13 @@ export function PrivacyCenterPage() {
         ? String(accountBundle.privacy.photoRetentionDays)
         : 'indefinite'
     );
+    setAllowMessageRequests(
+      (accountBundle.privacy.allowMessageRequests as MessageRequestPolicy) ?? 'everyone_eligible'
+    );
+    setShowReadReceipts(accountBundle.privacy.showReadReceipts ?? true);
+    setShowTypingIndicators(accountBundle.privacy.showTypingIndicators ?? true);
+    setMessageNotificationsEnabled(accountBundle.privacy.messageNotificationsEnabled ?? true);
+    setHideMessagePreviews(accountBundle.privacy.hideMessagePreviews ?? false);
   }, [accountBundle]);
 
   useEffect(() => {
@@ -487,13 +535,18 @@ export function PrivacyCenterPage() {
           showOnlineStatus,
           allowSessionInvitesFrom,
           photoRetentionDays: retentionDays,
+          allowMessageRequests,
+          showReadReceipts,
+          showTypingIndicators,
+          messageNotificationsEnabled,
+          hideMessagePreviews,
         }),
       });
       setAccountBundle(updated);
       pushToast({
         tone: 'success',
         title: 'Privacy controls updated',
-        description: 'Visibility and retention rules are now active across DuetBooth.',
+        description: 'Visibility, messaging, and retention rules are now active across DuetBooth.',
       });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Unable to update privacy settings.');
@@ -594,6 +647,68 @@ export function PrivacyCenterPage() {
               { value: '365', label: 'Auto-delete after 365 days' },
             ]}
           />
+
+          <div className="pt-4 border-t border-hairline space-y-4">
+            <div className="space-y-0.5">
+              <h3 className="font-display text-base font-semibold text-ink">
+                Messaging Privacy
+              </h3>
+              <p className="text-xs text-muted">
+                Control who can send message requests, whether read receipts and typing activity are
+                shared, and how previews appear in your inbox.
+              </p>
+            </div>
+
+            <Select
+              label="Who can send you message requests"
+              value={allowMessageRequests}
+              disabled={saving}
+              onChange={(e) => setAllowMessageRequests(e.target.value as MessageRequestPolicy)}
+              helperText="Established mutual connections can always message you directly."
+              options={[
+                {
+                  value: 'everyone_eligible',
+                  label: 'Eligible Members via Message Request (Default)',
+                },
+                {
+                  value: 'connections_only',
+                  label: 'Mutual Connections Only (Block New Requests)',
+                },
+              ]}
+            />
+
+            <Switch
+              label="Show read receipts"
+              description="When turned off, others will not see when you read messages, and you will not see theirs."
+              checked={showReadReceipts}
+              disabled={saving}
+              onChange={setShowReadReceipts}
+            />
+
+            <Switch
+              label="Show typing indicators"
+              description="Share real-time typing activity inside active conversations."
+              checked={showTypingIndicators}
+              disabled={saving}
+              onChange={setShowTypingIndicators}
+            />
+
+            <Switch
+              label="Messaging notifications"
+              description="Receive unread message and incoming request alerts across DuetBooth."
+              checked={messageNotificationsEnabled}
+              disabled={saving}
+              onChange={setMessageNotificationsEnabled}
+            />
+
+            <Switch
+              label="Hide message previews"
+              description="Replace message snippets in conversation lists with a generic label for extra privacy."
+              checked={hideMessagePreviews}
+              disabled={saving}
+              onChange={setHideMessagePreviews}
+            />
+          </div>
 
           {saveError ? (
             <Alert tone="danger" title="Could not update privacy settings">

@@ -11,6 +11,7 @@ export const VALID_ASSET_CATEGORIES = [
   'exported_image',
   'thumbnail',
   'avatar',
+  'profile_banner',
 ] as const;
 export type MediaAssetCategory = (typeof VALID_ASSET_CATEGORIES)[number];
 

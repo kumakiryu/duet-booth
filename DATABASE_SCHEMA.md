@@ -1,9 +1,9 @@
 # DuetBooth — Database Architecture & Schema (Phase 0)
 
-**Version:** 1.0.0 (Phase 9 Verified — 20 Live Tables in Cloud SQL PostgreSQL)  
-**Status:** Phases 2–8 Relational Schema (20 Tables) Audited & Verified in Cloud SQL (`ai-studio-fe770920`, `asia-southeast1`) with Zero `BYTEA` Columns, Full FK/CHECK/Partial-Unique Index Integrity, and Zero Leftover Test Rows; Private Image Binaries Stored Exclusively in Private Object Storage via `MediaStorageAdapter` (Primary Target: Supabase Storage `duet-booth`, Live Remote Probe Blocked Pending `SUPABASE_SERVICE_ROLE_KEY`) — Cloud SQL Remains Sole Relational Database (Awaiting Phase 10 Authorization; Phase 10 has NOT started)  
+**Version:** 1.1.0 (Phase 11 Complete & Verified — 26 Live Tables in Cloud SQL PostgreSQL)  
+**Status:** Phases 2–11 Relational Schema (26 Live Tables) Applied & Verified in Cloud SQL (`ai-studio-fe770920`, `asia-southeast1`) with Zero `BYTEA` Columns, Full FK/CHECK/Partial-Unique Index Integrity, and Zero Leftover Test Rows; Private Image Binaries Stored Exclusively in Private Object Storage via `MediaStorageAdapter` (Primary Target: Supabase Storage `duet-booth`) — Cloud SQL Remains Sole Relational Database (Phases 12–14 NOT Started)  
 **Target Engine:** PostgreSQL 16+ (Cloud SQL for PostgreSQL via Drizzle ORM)  
-**Deployed in Phases 2–8 (`src/db/schema.ts`):** `users` (with Phase 8 `restriction_reason`, `restriction_expires_at`, `warning_count`, and `users_account_status_v2_check` covering `active | restricted | suspended | disabled | deleted`), `profiles`, `interests` (24 seeded rows across 7 categories), `user_interests`, `privacy_preferences`, `blocks`, `connection_requests`, `connections`, `sessions`, `session_invitations`, `session_participants`, `session_events`, `photo_assets`, `photos` (with Phase 8 `moderation_status`, `moderation_reason`, `moderated_at`, `moderated_by_user_id`), `photo_shares`, `photo_consents`, `photo_cleanup_jobs`, `reports` (upgraded in Phase 8 with `target_type`, `session_id`, `photo_id`, `share_id`, `resolution_notes`, `reviewed_by_user_id`, `reviewed_at`, `updated_at`, `privacy_violation` category, and `needs_more_review` status), and **Phase 8 live tables**: `moderation_actions` (immutable audit trail of all 11 staff actions with non-empty `reason` constraint) and `safety_audit_events` (server-timestamped security & moderation audit events with sanitized JSONB metadata and zero secrets/PII). Layout/filter/frame/sticker registries remain code-defined (`src/lib/photobooth/layouts.ts`, `src/lib/studio/*`).
+**Deployed in Phases 2–11 (`src/db/schema.ts` — 26 Tables):** `users`, `profiles`, `interests` (24 seeded rows), `user_interests`, `privacy_preferences` (extended in Phase 11 with 5 messaging privacy columns), `blocks`, `connection_requests`, `connections`, `sessions`, `session_invitations`, `session_participants`, `session_events`, `photo_assets`, `photos`, `photo_shares`, `photo_consents`, `photo_cleanup_jobs`, `reports` (extended in Phase 11 with `conversation_id`, `message_id`, and `reports_target_type_v2_check` adding `'message'`), `moderation_actions`, `safety_audit_events`, and **6 new Phase 11 live tables**: `conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, and `message_attachments`. Layout/filter/frame/sticker registries remain code-defined (`src/lib/photobooth/layouts.ts`, `src/lib/studio/*`).
 
 ---
 
@@ -118,6 +118,11 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `default_mic_muted` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Mic starts muted by default. |
 | `require_save_approval` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Always requires explicit approval for dual captures. |
 | `photo_retention_days` | `INTEGER` | `NULL` `CHECK (photo_retention_days IS NULL OR photo_retention_days IN (30, 90, 365))` | Optional automatic expiry for private gallery items. |
+| `show_read_receipts` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Phase 11: Reciprocal read receipt toggle (both participants must enable to see "Seen"). |
+| `show_typing_indicators` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Phase 11: Controls emitting ephemeral typing indicators over `/ws`. |
+| `allow_message_requests` | `TEXT` | `NOT NULL DEFAULT 'eligible_users'` `CHECK (allow_message_requests IN ('connections_only','eligible_users','nobody'))` | Phase 11: Controls whether non-connected eligible users can send message requests. |
+| `message_notifications_enabled` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Phase 11: Global messaging notifications preference. |
+| `hide_message_previews` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Phase 11: Masks latest message preview text in conversation lists and summaries. |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 ---
@@ -372,9 +377,11 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `reporter_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
 | `reported_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
 | `session_id` | `UUID` | `NULL, FK -> sessions(id) ON DELETE SET NULL` | Session context if reported in-booth. |
-| `category` | `TEXT` | `NOT NULL` `CHECK (category IN ('harassment','inappropriate_content','underage_concern','impersonation','spam','non_consensual_sharing','other'))` | |
+| `conversation_id` | `UUID` | `NULL, FK -> conversations(id) ON DELETE SET NULL` | Phase 11: Conversation context when reporting a message. |
+| `message_id` | `UUID` | `NULL, FK -> messages(id) ON DELETE SET NULL` | Phase 11: Specific reported message reference (`reports_target_type_v2_check` allows `'message'`). |
+| `category` | `TEXT` | `NOT NULL` `CHECK (category IN ('harassment','inappropriate_content','underage_concern','impersonation','spam','non_consensual_sharing','privacy_violation','other'))` | |
 | `description` | `TEXT` | `NOT NULL DEFAULT ''` `CHECK (char_length(description) <= 1000)` | |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'open'` `CHECK (status IN ('open','under_review','resolved','dismissed'))` | |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'open'` `CHECK (status IN ('open','under_review','needs_more_review','resolved','dismissed'))` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
@@ -388,6 +395,100 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `action_type` | `TEXT` | `NOT NULL` `CHECK (action_type IN ('warning','cooldown_24h','discovery_restrict','session_restrict','suspend','reinstate'))` | |
 | `reason` | `TEXT` | `NOT NULL` | |
 | `expires_at` | `TIMESTAMPTZ` | `NULL` | For temporary restrictions/cooldowns. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+---
+
+### 3.5 Social Messaging System (Deployed in Phase 11 — 6 Live Tables)
+
+#### 22. `conversations` (Canonical 1:1 Private Conversation Root)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Conversation UUID. |
+| `user_a_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | Canonical ordering: `CHECK (user_a_id < user_b_id)`. |
+| `user_b_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | Prevents duplicate 1:1 conversations for any user pair. |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'active'` `CHECK (status IN ('active','archived'))` | |
+| `theme` | `TEXT` | `NOT NULL DEFAULT 'warm_studio'` `CHECK (theme IN ('warm_studio','darkroom','lavender','midnight','soft_peach','minimal'))` | Accessible theme preset shared by conversation. |
+| `last_message_id` | `UUID` | `NULL` | Latest non-purged message UUID. |
+| `last_message_at` | `TIMESTAMPTZ` | `NULL` | Powers inbox sorting. |
+| `last_message_preview` | `TEXT` | `NOT NULL DEFAULT ''` `CHECK (char_length(last_message_preview) <= 180)` | Plain-text preview (masked when `hide_message_previews = true`). |
+| `last_message_sender_id` | `UUID` | `NULL, FK -> users(id) ON DELETE SET NULL` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| *Unique* | `(user_a_id, user_b_id)` | | Guarantees at most one 1:1 conversation per pair. |
+
+#### 23. `conversation_participants` (Per-User Unread, Read State, Mute & Visibility)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `conversation_id` | `UUID` | `NOT NULL, FK -> conversations(id) ON DELETE CASCADE` | |
+| `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `last_read_message_id` | `UUID` | `NULL` | Last read message cursor. |
+| `last_read_at` | `TIMESTAMPTZ` | `NULL` | Used for reciprocal read receipts when both users opt in. |
+| `unread_count` | `INTEGER` | `NOT NULL DEFAULT 0` `CHECK (unread_count >= 0)` | Server-maintained unread counter. |
+| `notifications_muted` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Per-conversation mute toggle. |
+| `is_hidden` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Soft-hide conversation for this participant until new message arrives. |
+| `hidden_at` | `TIMESTAMPTZ` | `NULL` | |
+| `cleared_before_at` | `TIMESTAMPTZ` | `NULL` | Excludes older messages for this participant after delete/hide-for-me. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| *Composite PK* | `(conversation_id, user_id)` | | |
+
+#### 24. `message_requests` (Non-Connection Inbox Gate)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `sender_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | `CHECK (sender_id <> recipient_id)`. |
+| `recipient_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `initial_message_text` | `TEXT` | `NOT NULL` `CHECK (char_length(initial_message_text) BETWEEN 1 AND 500)` | Initial request note delivered on acceptance. |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'pending'` `CHECK (status IN ('pending','accepted','declined','canceled','expired'))` | |
+| `conversation_id` | `UUID` | `NULL, FK -> conversations(id) ON DELETE SET NULL` | Linked upon acceptance. |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 14-day TTL. |
+| `responded_at` | `TIMESTAMPTZ` | `NULL` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| *Partial Unique* | `(sender_id, recipient_id) WHERE status = 'pending'` | | Prevents duplicate active message requests. |
+
+#### 25. `messages` (Persistent Text, Photo & System Messages)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `conversation_id` | `UUID` | `NOT NULL, FK -> conversations(id) ON DELETE CASCADE` | |
+| `sender_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `message_type` | `TEXT` | `NOT NULL DEFAULT 'text'` `CHECK (message_type IN ('text','photo','system'))` | |
+| `body_text` | `TEXT` | `NOT NULL DEFAULT ''` `CHECK (char_length(body_text) <= 2000)` | Plain-text body (cleared when deleted for everyone). |
+| `reply_to_message_id` | `UUID` | `NULL` | Must belong to the same `conversation_id`. |
+| `client_idempotency_key` | `TEXT` | `NULL` | Partial unique `(conversation_id, sender_id, client_idempotency_key)` prevents duplicate sends on reconnect/retry. |
+| `edited_at` | `TIMESTAMPTZ` | `NULL` | Permitted within 15-minute sender window on non-deleted text messages. |
+| `deleted_for_everyone_at` | `TIMESTAMPTZ` | `NULL` | Redacts body & revokes attachments for all participants. |
+| `deleted_by_user_id` | `UUID` | `NULL, FK -> users(id) ON DELETE SET NULL` | |
+| `hidden_for_user_ids` | `UUID[]` | `NOT NULL DEFAULT '{}'::uuid[]` | Per-user "delete for me" list. |
+| `system_event_type` | `TEXT` | `NULL` | e.g., `'request_accepted'`, `'theme_updated'`. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+#### 26. `message_reactions` (Per-User Curated Emoji Reactions)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `message_id` | `UUID` | `NOT NULL, FK -> messages(id) ON DELETE CASCADE` | |
+| `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `emoji` | `TEXT` | `NOT NULL` `CHECK (char_length(emoji) BETWEEN 1 AND 16)` | Validated against 7 curated emojis in domain layer. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| *Unique* | `(message_id, user_id, emoji)` | | Toggle-safe per-user reaction uniqueness. |
+
+#### 27. `message_attachments` (Private Photo Attachment References — Zero Binaries)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `message_id` | `UUID` | `NOT NULL, FK -> messages(id) ON DELETE CASCADE` | |
+| `conversation_id` | `UUID` | `NOT NULL, FK -> conversations(id) ON DELETE CASCADE` | |
+| `sender_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `photo_id` | `UUID` | `NULL, FK -> photos(id) ON DELETE SET NULL` | Links to owned private gallery photo. |
+| `asset_id` | `UUID` | `NULL, FK -> photo_assets(id) ON DELETE SET NULL` | Primary composition asset authorized for conversation participants. |
+| `thumbnail_asset_id` | `UUID` | `NULL, FK -> photo_assets(id) ON DELETE SET NULL` | Optional thumbnail asset. |
+| `caption` | `TEXT` | `NOT NULL DEFAULT ''` `CHECK (char_length(caption) <= 240)` | |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'active'` `CHECK (status IN ('active','revoked','deleted'))` | Immediately updated on photo delete, message delete, block, or account deletion. |
+| `revoked_at` | `TIMESTAMPTZ` | `NULL` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 ---
@@ -412,6 +513,12 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `photo_consents` | `INDEX (actor_user_id, decision, created_at)`, `INDEX (share_id)` | Fast pending consent inbox & audit lookup. |
 | `photo_cleanup_jobs` | `INDEX (status, created_at)` | Durable failed-delete retry queue. |
 | `reports` | `INDEX (status, created_at DESC)`, `INDEX (reported_user_id)` | Moderation triage queue & repeat-offender detection. |
+| `conversations` | `UNIQUE (user_a_id, user_b_id)`, `INDEX (last_message_at DESC)` | Deduplicated 1:1 pair lookup & recent inbox ordering. |
+| `conversation_participants` | `PK (conversation_id, user_id)`, `INDEX (user_id, is_hidden, updated_at)` | Fast per-user visible inbox queries & unread aggregation. |
+| `message_requests` | `UNIQUE (sender_id, recipient_id) WHERE status = 'pending'`, `INDEX (recipient_id, status, created_at)`, `INDEX (sender_id, status, created_at)`, `INDEX (status, expires_at)` | Pending request inbox/outbox, duplicate guard & 14-day TTL sweep. |
+| `messages` | `INDEX (conversation_id, created_at, id)`, `UNIQUE (conversation_id, sender_id, client_idempotency_key) WHERE client_idempotency_key IS NOT NULL` | Keyset cursor pagination, `?after=` reconnect sync, and idempotent send dedup. |
+| `message_reactions` | `UNIQUE (message_id, user_id, emoji)`, `INDEX (message_id)` | Fast reaction summary grouping & toggle. |
+| `message_attachments` | `INDEX (message_id)`, `INDEX (conversation_id, status)`, `INDEX (photo_id)` | Participant media authorization & instant revocation on photo delete/block. |
 
 ---
 
@@ -439,4 +546,5 @@ Because all client traffic terminates at our Express API (`server.ts`) rather th
 | **Private Gallery Items & Assets** | Indefinite (or user-configured 30 / 90 / 365 days via `privacy_preferences.photo_retention_days`) | Hard-deleted immediately on user delete or scheduled retention sweep (`expires_at <= NOW()`). |
 | **Session Metadata** | 90 days for session history | Anonymized/removed on account deletion. |
 | **Safety Reports & Moderation Actions** | 365 days minimum (safety compliance) | Reporter/target PII minimized upon account deletion while preserving anonymized abuse audit signals where required. |
-| **Full Account Deletion (`DELETE /api/me`)** | Immediate execution | Terminates active WebSocket sessions, cascades deletion across `users`, `profiles`, `privacy_preferences`, `user_interests`, `connections`, `blocks`, `gallery_items`, and owned `photo_assets`, and revokes auth identity. |
+| **Private Messages & Requests** | Persistent until user deletes/hides or account is deleted | Deleting a photo or blocking immediately sets affected `message_attachments.status` to `'deleted'` / `'revoked'` and cancels pending `message_requests`; deleting an account cascades deletion across `conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, and `message_attachments`. |
+| **Full Account Deletion (`DELETE /api/me`)** | Immediate execution | Terminates active WebSocket sessions, cascades deletion across `users`, `profiles`, `privacy_preferences`, `user_interests`, `connections`, `blocks`, `conversations`, `messages`, `message_requests`, `photos`, and owned `photo_assets`, and revokes auth identity. |

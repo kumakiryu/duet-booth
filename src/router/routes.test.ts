@@ -2,10 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PRIMARY_NAV_ITEMS, matchRoute, normalizePathname } from './routes';
 
-test('PRIMARY_NAV_ITEMS defines exact 7 approved navigation destinations', () => {
+test('PRIMARY_NAV_ITEMS defines approved navigation destinations including Messages', () => {
   assert.deepEqual(
     PRIMARY_NAV_ITEMS.map((item) => item.label),
-    ['Home', 'Discover', 'Connections', 'Photobooth', 'My Gallery', 'Profile', 'Settings']
+    ['Home', 'Discover', 'Connections', 'Messages', 'Photobooth', 'My Gallery', 'Profile', 'Settings']
+  );
+  assert.equal(
+    PRIMARY_NAV_ITEMS.filter((item) => item.mobilePrimary).length,
+    4,
+    'mobile bottom bar must keep 4 primary destinations plus More button (5 columns)'
   );
 });
 
@@ -16,7 +21,7 @@ test('normalizePathname cleans trailing slashes and duplicate separators', () =>
   assert.equal(normalizePathname('/discover?tag=film#top'), '/discover');
 });
 
-test('matchRoute resolves all static Phase 0 screens with correct shell and activeNav', () => {
+test('matchRoute resolves all static screens with correct shell and activeNav', () => {
   const cases: Array<[string, string, string, string | null]> = [
     ['/', 'landing', 'landing', null],
     ['/register', 'register', 'auth', null],
@@ -26,11 +31,13 @@ test('matchRoute resolves all static Phase 0 screens with correct shell and acti
     ['/discover', 'discover', 'app', 'discover'],
     ['/connections', 'connections', 'app', 'connections'],
     ['/connections/requests', 'connection-requests', 'app', 'connections'],
+    ['/messages', 'messages', 'app', 'messages'],
     ['/booth', 'photobooth', 'app', 'booth'],
     ['/booth/setup', 'camera-setup', 'app', 'booth'],
     ['/booth/live', 'photobooth-live', 'app', 'booth'],
     ['/gallery', 'photo-gallery', 'app', 'gallery'],
     ['/profile', 'profile', 'app', 'profile'],
+    ['/settings/profile/customize', 'profile-customize', 'app', 'profile'],
     ['/settings', 'settings', 'app', 'settings'],
     ['/settings/privacy', 'privacy-center', 'app', 'settings'],
     ['/safety', 'safety-center', 'app', 'settings'],
@@ -49,6 +56,11 @@ test('matchRoute extracts dynamic URL parameters and decodes URI components', ()
   assert.equal(sessionMatch.screen, 'connection-session');
   assert.equal(sessionMatch.params.id, 'sess-42');
   assert.equal(sessionMatch.activeNav, 'connections');
+
+  const messagesMatch = matchRoute('/messages/11111111-2222-3333-4444-555555555555');
+  assert.equal(messagesMatch.screen, 'messages');
+  assert.equal(messagesMatch.params.conversationId, '11111111-2222-3333-4444-555555555555');
+  assert.equal(messagesMatch.activeNav, 'messages');
 
   const liveMatch = matchRoute('/booth/live/room%20alpha');
   assert.equal(liveMatch.screen, 'photobooth-live');

@@ -1,7 +1,7 @@
 # DuetBooth — Product Specification (Phase 0)
 
-**Version:** 1.0.0 (Phase 9 Complete)  
-**Status:** Approved — Phase 9 Full-System Quality Assurance & End-to-End Verification Complete & Verified across Phases 0–8 (Awaiting Phase 10 Authorization; Phase 10 has NOT started)  
+**Version:** 1.1.0 (Phase 11 Complete — Social Messaging System)  
+**Status:** Approved — Phases 0–11 Complete & Verified (Phases 12–14 NOT Started; Awaiting Phase 12 Authorization)  
 **Product Name:** DuetBooth  
 **Tagline:** *Meet through shared sparks. Capture the moment together.*
 
@@ -46,7 +46,7 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 
 ---
 
-## 3. Feature Specification (Modules A–H)
+## 3. Feature Specification (Modules A–I)
 
 ### Module A — User Accounts & Profiles
 - **Authentication:** Secure account sign-in/registration and logout with session token verification on every protected endpoint.
@@ -178,6 +178,24 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
   - **Instant Revocation & Honest Disclaimer:** Owners or co-participants can revoke any active or pending share immediately; blocking a user, reporting with block, or deleting an account immediately revokes all active shares between those accounts. UI honestly discloses that revocation immediately terminates in-app and signed-URL access but cannot recall files previously downloaded onto another user's device.
   - **Zero Automatic Publishing:** No public feed, no automatic social posting, and no unauthenticated public media URLs.
 
+### Module I — Social Messaging System (Live in Phase 11, v1.1.0)
+- **Dedicated Messaging Workspace (`/messages`, `/messages/:conversationId`):**
+  - Desktop two-pane workspace (conversation sidebar with search, request badge, and unread indicators + active chat panel with header, timeline, composer, and contextual actions).
+  - Responsive mobile single-pane flow (conversation list default → chat view with explicit back navigation, safe-area awareness, and `0px` horizontal overflow).
+  - Zero fake conversations or hardcoded users; real empty, loading skeleton, and error states.
+- **Private One-to-One Conversations:**
+  - Server-authoritative canonical pair deduplication (`user_a_id < user_b_id`), self-conversation prevention, and strict 18+ / active standing / zero-block enforcement on every request.
+  - Established mutual connections can start direct conversations immediately (from `/messages`, `/connections`, or another user's `/profile/:username`).
+  - Supports cursor pagination for older messages, missed-message sync on reconnect (`?after=`), in-conversation message search, unread tracking, per-conversation notification mute, hide/delete-for-me, and 6 accessible conversation themes (`warm_studio`, `darkroom`, `lavender`, `midnight`, `soft_peach`, `minimal`).
+- **Message Requests Policy:**
+  - Non-connections cannot drop directly into a recipient's primary inbox; requests follow `privacy_preferences.allow_message_requests` (`connections_only` | `eligible_users` | `nobody`).
+  - Supports incoming/outgoing request views, accept (establishes permitted conversation and delivers initial note), decline (without exposing inbox contents or recipient activity), cancel outgoing, 14-day expiration, duplicate prevention, block/restriction enforcement, and rate limiting.
+- **Real-Time Messaging, Interactions & Private Photo Sharing:**
+  - Extends existing authenticated `/ws` signaling server (no Socket.IO) with persistence-first message delivery, idempotency deduplication, delivery acknowledgments, reciprocal read receipts, and ephemeral privacy-gated typing indicators (`5s` auto-expiry).
+  - Supports text (`<= 2000` chars, plain-text XSS-safe rendering), private photo messages (selecting from My Private Gallery or uploading directly through the existing private storage pipeline, requiring co-participant consent for dual-capture photos), and system messages.
+  - Message interactions: 7 curated emoji reactions (`❤️ 😂 😮 😢 🔥 👍 👎`) with server-persisted toggle counts, inline message replies, 15-minute sender text edit window with `(edited)` indicator, delete for me vs. delete for everyone, and contextual message reporting (`targetType: 'message'`).
+  - Messaging privacy controls in Privacy Center (`/settings/privacy`): Allow Message Requests, Show Read Receipts (reciprocal), Show Typing Indicators, Message Notifications, and Hide Message Previews.
+
 ---
 
 ## 4. Core User Journeys
@@ -217,44 +235,46 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 
 ## 5. Navigation & Screen Inventory
 
-### 5.1 Primary Navigation (7 Destinations)
+### 5.1 Primary Navigation (8 Destinations)
 1. **Home** (`/home`) — Quick booth launch, pending invitations, recent gallery strip, active friends.
 2. **Discover** (`/discover`) — Interest-based compatibility feed, filters, match explanations, send request.
-3. **Connections** (`/connections`) — Accepted connections, favorites, pending incoming/outgoing requests, session history.
-4. **Photobooth** (`/booth`) — Experience picker, live solo/dual booth, camera controls, synchronized capture.
-5. **My Gallery** (`/gallery`) — Private photo archive, saved sessions, favorites, shared items, download/delete.
-6. **Profile** (`/profile`) — Public profile preview, bio, avatar, interests, connection preferences.
-7. **Settings** (`/settings`) — Account settings, privacy center, camera defaults, blocked users, safety & deletion.
+3. **Connections** (`/connections`) — Accepted connections, favorites, pending incoming/outgoing requests, session history, direct Message launch.
+4. **Messages** (`/messages`) — Real-time 1:1 private conversations, message requests, private photo sharing, reactions, and conversation themes (with live unread + request badge).
+5. **Photobooth** (`/booth`) — Experience picker, live solo/dual booth, camera controls, synchronized capture.
+6. **My Gallery** (`/gallery`) — Private photo archive, saved sessions, favorites, shared items, download/delete.
+7. **Profile** (`/profile`) — Public profile preview, bio, avatar, interests, connection preferences.
+8. **Settings** (`/settings`) — Account settings, privacy center (including Messaging Privacy), camera defaults, blocked users, safety & deletion.
 
-### 5.2 Complete Screen Inventory (16 Screens)
+### 5.2 Complete Screen Inventory (17 Core Screens + Moderation Console)
 
 | # | Screen | Route | Auth / Guard | Primary Purpose | Key States |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **Landing Page** | `/` | Public | Communicate product identity, interactive static booth preview, safety pillars, sign-in CTA. | Default, signed-in redirect. |
+| 1 | **Landing Page** | `/` | Public | Communicate product identity, interactive studio viewfinder preview, safety pillars, sign-in CTA. | Default, signed-in redirect. |
 | 2 | **Registration** | `/register` | Public | Account creation entry + policy/terms acceptance. | Idle, loading, error. |
 | 3 | **Login** | `/login` | Public | Returning user authentication. | Idle, loading, invalid/error. |
 | 4 | **Onboarding** | `/onboarding` | Auth (incomplete) | Age assurance, `@username`, profile, interests, privacy defaults. | Steps 1–4, under-age blocked state, validation errors. |
 | 5 | **Home Dashboard** | `/home` | Auth + Onboarded | Daily launchpad: start solo/dual booth, pending invites, recent captures, suggested matches. | Empty (new user), populated, incoming invite alert. |
 | 6 | **Discover** | `/discover` | Auth + Onboarded | Interest-matched discovery cards with transparent compatibility scores & filters. | Populated, filtered empty, loading, rate-limit notice. |
 | 7 | **Connection Requests** | `/connections/requests` | Auth + Onboarded | Manage incoming & outgoing mutual connection requests + session invites. | Empty, pending items, accepted/declined feedback. |
-| 8 | **Connection Session** | `/session/:id` | Auth + Participant | Invitation lobby, mutual consent handshake, reconnection status, session controls. | Waiting for invitee, expired, declined, active, reconnecting, ended. |
-| 9 | **Camera Setup** | `/booth/setup` | Auth + Onboarded | Explicit camera/mic permission request, device picker, resolution, mirror, hardware test. | Permission prompt, denied recovery guide, device disconnected, ready. |
-| 10 | **Photobooth** | `/booth/live/:id?` | Auth + Consent | Primary live dual/solo photobooth, layout selector, live filter preview, synchronized countdown & multi-shot capture. | Ready, counting, capturing, shot review, partner disconnected. |
-| 11 | **Photo Editor** | `/studio/:photoSessionId` | Auth + Owner/Participant | Full creative studio: crop, rotate, filters, 8 sliders, frames, stickers, text, layout switch, undo/redo, export. | Editing, saving, exporting, unsaved-changes guard. |
-| 12 | **Photo Gallery** | `/gallery` | Auth + Onboarded | Personal private-by-default gallery, session grouping, favorites, collections, download, consent-sharing, delete. | Empty, grid view, lightbox detail, share-consent pending. |
-| 13 | **Profile** | `/profile` | Auth + Onboarded | View & edit own public profile, avatar, bio, interests, booth preferences. | View mode, edit mode, saving, validation errors. |
-| 14 | **Settings** | `/settings` | Auth + Onboarded | Account management, theme (Studio Light / Darkroom), default camera resolution, notifications, account deletion. | Default, delete-account confirmation modal. |
-| 15 | **Privacy Center** | `/settings/privacy` | Auth + Onboarded | Granular visibility controls, online status, invite permissions, blocked users list, data retention & export. | Default, blocked users management, retention settings. |
-| 16 | **Report & Safety Center** | `/safety` | Auth + Onboarded | Submit abuse reports, view safety rules, review submitted report statuses, manage restrictions/blocks. | Report form, report history, safety guidelines. |
+| 8 | **Messages** | `/messages`, `/messages/:conversationId` | Auth + Onboarded + Unrestricted | Real-time 1:1 private messaging, message requests, private photo sharing, reactions, replies, edits, deletes, and conversation themes. | Empty, loading skeletons, active chat, request inbox/outbox, offline/reconnect sync, blocked/restricted notices. |
+| 9 | **Connection Session** | `/session/:id` | Auth + Participant | Invitation lobby, mutual consent handshake, reconnection status, session controls. | Waiting for invitee, expired, declined, active, reconnecting, ended. |
+| 10 | **Camera Setup** | `/booth/setup` | Auth + Onboarded | Explicit camera/mic permission request, device picker, resolution, mirror, hardware test. | Permission prompt, denied recovery guide, device disconnected, ready. |
+| 11 | **Photobooth** | `/booth/live/:id?` | Auth + Consent | Primary live dual/solo photobooth, layout selector, live filter preview, synchronized countdown & multi-shot capture. | Ready, counting, capturing, shot review, partner disconnected. |
+| 12 | **Photo Editor** | `/studio/:photoSessionId` | Auth + Owner/Participant | Full creative studio: crop, rotate, filters, 8 sliders, frames, stickers, text, layout switch, undo/redo, export. | Editing, saving, exporting, unsaved-changes guard. |
+| 13 | **Photo Gallery** | `/gallery` | Auth + Onboarded | Personal private-by-default gallery, session grouping, favorites, collections, download, consent-sharing, delete. | Empty, grid view, lightbox detail, share-consent pending. |
+| 14 | **Profile** | `/profile`, `/profile/:username` | Auth + Onboarded | View & edit own public profile or inspect another user's profile with Connect / Message actions. | View mode, edit mode, saving, validation errors. |
+| 15 | **Settings** | `/settings` | Auth + Onboarded | Account management, theme (Studio Light / Darkroom), default camera resolution, notifications, account deletion. | Default, delete-account confirmation modal. |
+| 16 | **Privacy Center** | `/settings/privacy` | Auth + Onboarded | Granular visibility controls, online status, invite permissions, Messaging Privacy, blocked users list, data retention & export. | Default, blocked users management, retention settings. |
+| 17 | **Report & Safety Center** | `/safety` | Auth + Onboarded | Submit abuse reports (including message reports), view safety rules, review submitted report statuses, manage restrictions/blocks. | Report form, report history, safety guidelines. |
 
 ---
 
-## 6. Development Roadmap (Phases 0–10)
+## 6. Development Roadmap (Phases 0–11)
 
 | Phase | Scope | Key Exit Criteria |
 | --- | --- | --- |
 | **Phase 0** | Product, Technical, Database, Security & Privacy Specifications | All 7 docs authored; unresolved decisions approved by stakeholder. |
-| **Phase 1** | Foundation: design system, routing, responsive 7-item shell, theme (Light/Darkroom), reusable primitives | Clean build, responsive desktop + mobile shell verified in browser. |
+| **Phase 1** | Foundation: design system, routing, responsive shell, theme (Light/Darkroom), reusable primitives | Clean build, responsive desktop + mobile shell verified in browser. |
 | **Phase 2** | Auth, Onboarding (age gate), Profiles, Settings & Privacy Center (with real DB) | Real auth + PostgreSQL persistence, profile CRUD, privacy guards & unit tests passing. |
 | **Phase 3** | Social Discovery, Compatibility Engine, Mutual Connection Requests & Favorites | Deterministic match scoring tested; request accept/decline/block flows persisted & verified. |
 | **Phase 4** | Real-Time Sessions: WebSocket signaling, presence, invites, mutual consent & WebRTC transport | Real 2-client WebSocket + WebRTC handshake, reconnect handling, and immediate leave/terminate verified. |
@@ -264,6 +284,7 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 | **Phase 8** | Safety & Moderation: reporting, blocking, rate limiting, spam guards, moderation actions & account deletion | Rate limits active; block terminates live session; account deletion purges owned data. |
 | **Phase 9** | Quality Assurance: unit, integration, browser/Playwright E2E, security, camera & interruption testing | All automated suites green; accessibility & responsive audits resolved. |
 | **Phase 10** | Production Readiness: deployment config, DB migrations, observability/error handling, runbooks | Production build verified, migration & backup runbooks documented. |
+| **Phase 11** | Social Messaging System: 1:1 real-time conversations, message requests, private photo attachments, reactions, replies, edits, deletes, themes & messaging privacy | 26-table schema applied, 17 REST endpoints + `/ws` messaging events verified, 99/99 tests passing, desktop/mobile UI verified. |
 
 ---
 

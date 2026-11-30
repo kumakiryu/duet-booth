@@ -157,6 +157,12 @@ export const privacyPreferences = pgTable(
     defaultMicMuted: boolean('default_mic_muted').notNull().default(true),
     requireSaveApproval: boolean('require_save_approval').notNull().default(true),
     photoRetentionDays: integer('photo_retention_days'),
+    // Phase 11: Messaging privacy preferences
+    showReadReceipts: boolean('show_read_receipts').notNull().default(true),
+    showTypingIndicators: boolean('show_typing_indicators').notNull().default(true),
+    allowMessageRequests: text('allow_message_requests').notNull().default('everyone_eligible'),
+    messageNotificationsEnabled: boolean('message_notifications_enabled').notNull().default(true),
+    hideMessagePreviews: boolean('hide_message_previews').notNull().default(false),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -179,6 +185,10 @@ export const privacyPreferences = pgTable(
     check(
       'privacy_photo_retention_check',
       sql`${table.photoRetentionDays} IS NULL OR ${table.photoRetentionDays} IN (30, 90, 365)`
+    ),
+    check(
+      'privacy_message_requests_check',
+      sql`${table.allowMessageRequests} IN ('everyone_eligible', 'connections_only')`
     ),
   ]
 );
@@ -437,8 +447,8 @@ export const photoAssets = pgTable(
   (table) => [
     index('photo_assets_owner_status_idx').on(table.ownerUserId, table.status, table.createdAt),
     check(
-      'photo_assets_category_check',
-      sql`${table.mediaCategory} IN ('original_capture', 'photobooth_composition', 'edited_composition', 'exported_image', 'thumbnail', 'avatar')`
+      'photo_assets_category_v2_check',
+      sql`${table.mediaCategory} IN ('original_capture', 'photobooth_composition', 'edited_composition', 'exported_image', 'thumbnail', 'avatar', 'profile_banner')`
     ),
     check(
       'photo_assets_status_check',
@@ -689,6 +699,8 @@ export const reports = pgTable(
     sessionId: uuid('session_id').references(() => sessions.id, { onDelete: 'set null' }),
     photoId: uuid('photo_id').references(() => photos.id, { onDelete: 'set null' }),
     shareId: uuid('share_id').references(() => photoShares.id, { onDelete: 'set null' }),
+    conversationId: uuid('conversation_id'),
+    messageId: uuid('message_id'),
     status: text('status').notNull().default('open'),
     resolutionNotes: text('resolution_notes').notNull().default(''),
     reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, {
@@ -705,8 +717,8 @@ export const reports = pgTable(
     index('reports_reporter_target_idx').on(table.reporterId, table.reportedUserId, table.status),
     check('reports_no_self_report_check', sql`${table.reporterId} <> ${table.reportedUserId}`),
     check(
-      'reports_target_type_check',
-      sql`${table.targetType} IN ('profile', 'connection', 'session', 'shared_media', 'privacy_violation', 'other')`
+      'reports_target_type_v2_check',
+      sql`${table.targetType} IN ('profile', 'connection', 'session', 'shared_media', 'message', 'privacy_violation', 'other')`
     ),
     check(
       'reports_category_v2_check',
@@ -720,6 +732,214 @@ export const reports = pgTable(
     check(
       'reports_resolution_notes_len_check',
       sql`char_length(${table.resolutionNotes}) <= 1000`
+    ),
+  ]
+);
+
+// --- PHASE 11: SOCIAL MESSAGING SYSTEM ---
+
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userAId: uuid('user_a_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    userBId: uuid('user_b_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('active'),
+    theme: text('theme').notNull().default('warm_studio'),
+    lastMessageId: uuid('last_message_id'),
+    lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+    lastMessagePreview: text('last_message_preview').notNull().default(''),
+    lastMessageType: text('last_message_type'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('conversations_canonical_pair_unique_idx').on(table.userAId, table.userBId),
+    index('conversations_user_a_last_idx').on(table.userAId, table.lastMessageAt),
+    index('conversations_user_b_last_idx').on(table.userBId, table.lastMessageAt),
+    check('conversations_canonical_order_check', sql`${table.userAId} < ${table.userBId}`),
+    check(
+      'conversations_status_check',
+      sql`${table.status} IN ('active', 'pending_request', 'archived')`
+    ),
+    check(
+      'conversations_theme_check',
+      sql`${table.theme} IN ('warm_studio', 'darkroom', 'lavender', 'midnight', 'soft_peach', 'minimal')`
+    ),
+  ]
+);
+
+export const conversationParticipants = pgTable(
+  'conversation_participants',
+  {
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
+    lastReadMessageId: uuid('last_read_message_id'),
+    lastReadAt: timestamp('last_read_at', { withTimezone: true }),
+    unreadCount: integer('unread_count').notNull().default(0),
+    markedUnread: boolean('marked_unread').notNull().default(false),
+    isPinned: boolean('is_pinned').notNull().default(false),
+    isMuted: boolean('is_muted').notNull().default(false),
+    isArchived: boolean('is_archived').notNull().default(false),
+    hiddenBeforeAt: timestamp('hidden_before_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.conversationId, table.userId] }),
+    index('conversation_participants_user_idx').on(
+      table.userId,
+      table.isArchived,
+      table.isPinned
+    ),
+    check('conversation_participants_unread_check', sql`${table.unreadCount} >= 0`),
+  ]
+);
+
+export const messageRequests = pgTable(
+  'message_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    senderId: uuid('sender_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    recipientId: uuid('recipient_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id').references(() => conversations.id, {
+      onDelete: 'set null',
+    }),
+    initialMessage: text('initial_message').notNull(),
+    status: text('status').notNull().default('pending'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('message_requests_pending_pair_unique_idx')
+      .on(table.senderId, table.recipientId)
+      .where(sql`${table.status} = 'pending'`),
+    index('message_requests_recipient_status_idx').on(
+      table.recipientId,
+      table.status,
+      table.createdAt
+    ),
+    index('message_requests_sender_status_idx').on(table.senderId, table.status, table.createdAt),
+    check('message_requests_no_self_check', sql`${table.senderId} <> ${table.recipientId}`),
+    check(
+      'message_requests_status_check',
+      sql`${table.status} IN ('pending', 'accepted', 'declined', 'canceled', 'expired')`
+    ),
+    check(
+      'message_requests_body_len_check',
+      sql`char_length(${table.initialMessage}) BETWEEN 1 AND 500`
+    ),
+  ]
+);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    senderId: uuid('sender_id').references(() => users.id, { onDelete: 'set null' }),
+    messageType: text('message_type').notNull().default('text'),
+    body: text('body').notNull().default(''),
+    replyToMessageId: uuid('reply_to_message_id'),
+    idempotencyKey: text('idempotency_key'),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedForEveryoneAt: timestamp('deleted_for_everyone_at', { withTimezone: true }),
+    deletedByUserId: uuid('deleted_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    hiddenForUserIds: uuid('hidden_for_user_ids')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('messages_conversation_created_idx').on(
+      table.conversationId,
+      table.createdAt,
+      table.id
+    ),
+    index('messages_sender_created_idx').on(table.senderId, table.createdAt),
+    uniqueIndex('messages_idempotency_unique_idx')
+      .on(table.conversationId, table.senderId, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
+    check('messages_type_check', sql`${table.messageType} IN ('text', 'photo', 'system')`),
+    check('messages_body_len_check', sql`char_length(${table.body}) <= 2000`),
+  ]
+);
+
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    emoji: text('emoji').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('message_reactions_msg_user_unique_idx').on(table.messageId, table.userId),
+    index('message_reactions_message_idx').on(table.messageId),
+    check(
+      'message_reactions_emoji_check',
+      sql`${table.emoji} IN ('❤️', '😂', '😮', '😢', '🔥', '👍', '👎')`
+    ),
+  ]
+);
+
+export const messageAttachments = pgTable(
+  'message_attachments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    photoId: uuid('photo_id').references(() => photos.id, { onDelete: 'set null' }),
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => photoAssets.id, { onDelete: 'cascade' }),
+    thumbnailAssetId: uuid('thumbnail_asset_id').references(() => photoAssets.id, {
+      onDelete: 'set null',
+    }),
+    ownerUserId: uuid('owner_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    photoShareId: uuid('photo_share_id').references(() => photoShares.id, {
+      onDelete: 'set null',
+    }),
+    status: text('status').notNull().default('active'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('message_attachments_message_idx').on(table.messageId),
+    index('message_attachments_asset_idx').on(table.assetId, table.status),
+    index('message_attachments_photo_idx').on(table.photoId, table.status),
+    check(
+      'message_attachments_status_check',
+      sql`${table.status} IN ('active', 'revoked', 'deleted')`
     ),
   ]
 );
@@ -785,6 +1005,165 @@ export const safetyAuditEvents = pgTable(
     check(
       'safety_audit_events_outcome_check',
       sql`${table.outcome} IN ('allowed', 'denied', 'completed')`
+    ),
+  ]
+);
+
+// --- PHASE 12: PROFILE CUSTOMIZATION 2.0 ---
+
+export const profileCustomizations = pgTable(
+  'profile_customizations',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    themeId: text('theme_id').notNull().default('warm_studio'),
+    layoutId: text('layout_id').notNull().default('classic'),
+    introStyle: text('intro_style').notNull().default('minimal'),
+    introAccent: text('intro_accent').notNull().default('none'),
+    bannerType: text('banner_type').notNull().default('none'),
+    bannerPresetId: text('banner_preset_id'),
+    bannerAssetId: uuid('banner_asset_id').references(() => photoAssets.id, {
+      onDelete: 'set null',
+    }),
+    bannerPositionX: integer('banner_position_x').notNull().default(50),
+    bannerPositionY: integer('banner_position_y').notNull().default(50),
+    bannerZoom: integer('banner_zoom').notNull().default(100),
+    showBadges: boolean('show_badges').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('profile_customizations_banner_asset_idx').on(table.bannerAssetId),
+    check(
+      'profile_customizations_theme_check',
+      sql`${table.themeId} IN ('warm_studio', 'darkroom', 'lavender_dream', 'soft_peach', 'midnight', 'minimal_editorial', 'vintage_film', 'pastel_scrapbook')`
+    ),
+    check(
+      'profile_customizations_layout_check',
+      sql`${table.layoutId} IN ('classic', 'editorial', 'scrapbook', 'gallery', 'creator')`
+    ),
+    check(
+      'profile_customizations_intro_style_check',
+      sql`${table.introStyle} IN ('minimal', 'editorial', 'polaroid', 'studio_card')`
+    ),
+    check(
+      'profile_customizations_intro_accent_check',
+      sql`${table.introAccent} IN ('none', 'film_sprockets', 'studio_frame', 'spark_rule', 'corner_marks')`
+    ),
+    check(
+      'profile_customizations_banner_type_check',
+      sql`${table.bannerType} IN ('none', 'preset', 'custom')`
+    ),
+    check(
+      'profile_customizations_banner_pos_check',
+      sql`${table.bannerPositionX} BETWEEN 0 AND 100 AND ${table.bannerPositionY} BETWEEN 0 AND 100 AND ${table.bannerZoom} BETWEEN 100 AND 250`
+    ),
+  ]
+);
+
+export const profileWidgets = pgTable(
+  'profile_widgets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    widgetType: text('widget_type').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    visibility: text('visibility').notNull().default('everyone'),
+    appearance: text('appearance').notNull().default('default'),
+    config: jsonb('config')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('profile_widgets_user_order_idx').on(table.userId, table.sortOrder),
+    check(
+      'profile_widgets_type_check',
+      sql`${table.widgetType} IN ('about_me', 'featured_photos', 'featured_albums', 'interests', 'favorite_memories', 'profile_stats', 'achievement_badges', 'custom_text')`
+    ),
+    check(
+      'profile_widgets_visibility_check',
+      sql`${table.visibility} IN ('everyone', 'connections_only', 'only_me')`
+    ),
+    check(
+      'profile_widgets_appearance_check',
+      sql`${table.appearance} IN ('default', 'elevated', 'outline', 'soft')`
+    ),
+    check(
+      'profile_widgets_sort_order_check',
+      sql`${table.sortOrder} BETWEEN 0 AND 50`
+    ),
+  ]
+);
+
+export const profileFeaturedItems = pgTable(
+  'profile_featured_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    itemType: text('item_type').notNull(),
+    photoId: uuid('photo_id').references(() => photos.id, { onDelete: 'cascade' }),
+    albumName: text('album_name'),
+    audience: text('audience').notNull().default('connections_only'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('profile_featured_items_user_order_idx').on(table.userId, table.sortOrder),
+    index('profile_featured_items_photo_idx').on(table.photoId),
+    check(
+      'profile_featured_items_type_check',
+      sql`${table.itemType} IN ('photo', 'album')`
+    ),
+    check(
+      'profile_featured_items_audience_check',
+      sql`${table.audience} IN ('connections_only', 'eligible_discovery')`
+    ),
+    check(
+      'profile_featured_items_target_check',
+      sql`(${table.itemType} = 'photo' AND ${table.photoId} IS NOT NULL) OR (${table.itemType} = 'album' AND ${table.albumName} IS NOT NULL AND char_length(${table.albumName}) BETWEEN 1 AND 60)`
+    ),
+  ]
+);
+
+export const profileDecorations = pgTable(
+  'profile_decorations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    decorationId: text('decoration_id').notNull(),
+    placement: text('placement').notNull().default('banner'),
+    posX: integer('pos_x').notNull().default(50),
+    posY: integer('pos_y').notNull().default(50),
+    scale: integer('scale').notNull().default(100),
+    rotation: integer('rotation').notNull().default(0),
+    zIndex: integer('z_index').notNull().default(2),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('profile_decorations_user_idx').on(table.userId),
+    check(
+      'profile_decorations_id_check',
+      sql`${table.decorationId} IN ('film_roll', 'instant_frame', 'shutter_mark', 'tape_strip', 'heart_stamp', 'vintage_ticket', 'flower_doodle', 'date_badge', 'corner_bracket', 'prism_arc', 'spark_glint', 'twinkle_halo')`
+    ),
+    check(
+      'profile_decorations_placement_check',
+      sql`${table.placement} IN ('banner', 'header')`
+    ),
+    check(
+      'profile_decorations_bounds_check',
+      sql`${table.posX} BETWEEN 0 AND 100 AND ${table.posY} BETWEEN 0 AND 100 AND ${table.scale} BETWEEN 50 AND 200 AND ${table.rotation} BETWEEN -45 AND 45 AND ${table.zIndex} BETWEEN 1 AND 10`
     ),
   ]
 );
@@ -1050,4 +1429,125 @@ export const safetyAuditEventsRelations = relations(safetyAuditEvents, ({ one })
     references: [users.id],
   }),
 }));
+
+export const conversationsRelations = relations(conversations, ({ one, many }) => ({
+  userA: one(users, {
+    fields: [conversations.userAId],
+    references: [users.id],
+  }),
+  userB: one(users, {
+    fields: [conversations.userBId],
+    references: [users.id],
+  }),
+  participants: many(conversationParticipants),
+  messages: many(messages),
+  requests: many(messageRequests),
+}));
+
+export const conversationParticipantsRelations = relations(conversationParticipants, ({ one }) => ({
+  conversation: one(conversations, {
+    fields: [conversationParticipants.conversationId],
+    references: [conversations.id],
+  }),
+  user: one(users, {
+    fields: [conversationParticipants.userId],
+    references: [users.id],
+  }),
+}));
+
+export const messageRequestsRelations = relations(messageRequests, ({ one }) => ({
+  sender: one(users, {
+    fields: [messageRequests.senderId],
+    references: [users.id],
+  }),
+  recipient: one(users, {
+    fields: [messageRequests.recipientId],
+    references: [users.id],
+  }),
+  conversation: one(conversations, {
+    fields: [messageRequests.conversationId],
+    references: [conversations.id],
+  }),
+}));
+
+export const messagesRelations = relations(messages, ({ one, many }) => ({
+  conversation: one(conversations, {
+    fields: [messages.conversationId],
+    references: [conversations.id],
+  }),
+  sender: one(users, {
+    fields: [messages.senderId],
+    references: [users.id],
+  }),
+  reactions: many(messageReactions),
+  attachments: many(messageAttachments),
+}));
+
+export const messageReactionsRelations = relations(messageReactions, ({ one }) => ({
+  message: one(messages, {
+    fields: [messageReactions.messageId],
+    references: [messages.id],
+  }),
+  user: one(users, {
+    fields: [messageReactions.userId],
+    references: [users.id],
+  }),
+}));
+
+export const messageAttachmentsRelations = relations(messageAttachments, ({ one }) => ({
+  message: one(messages, {
+    fields: [messageAttachments.messageId],
+    references: [messages.id],
+  }),
+  photo: one(photos, {
+    fields: [messageAttachments.photoId],
+    references: [photos.id],
+  }),
+  asset: one(photoAssets, {
+    fields: [messageAttachments.assetId],
+    references: [photoAssets.id],
+  }),
+  owner: one(users, {
+    fields: [messageAttachments.ownerUserId],
+    references: [users.id],
+  }),
+}));
+
+export const profileCustomizationsRelations = relations(profileCustomizations, ({ one }) => ({
+  user: one(users, {
+    fields: [profileCustomizations.userId],
+    references: [users.id],
+  }),
+  bannerAsset: one(photoAssets, {
+    fields: [profileCustomizations.bannerAssetId],
+    references: [photoAssets.id],
+  }),
+}));
+
+export const profileWidgetsRelations = relations(profileWidgets, ({ one }) => ({
+  user: one(users, {
+    fields: [profileWidgets.userId],
+    references: [users.id],
+  }),
+}));
+
+export const profileFeaturedItemsRelations = relations(profileFeaturedItems, ({ one }) => ({
+  user: one(users, {
+    fields: [profileFeaturedItems.userId],
+    references: [users.id],
+  }),
+  photo: one(photos, {
+    fields: [profileFeaturedItems.photoId],
+    references: [photos.id],
+  }),
+}));
+
+export const profileDecorationsRelations = relations(profileDecorations, ({ one }) => ({
+  user: one(users, {
+    fields: [profileDecorations.userId],
+    references: [users.id],
+  }),
+}));
+
+
 

@@ -2,6 +2,62 @@
 
 All notable changes to **DuetBooth** will be documented in this file.
 
+## [1.2.0 — Phase 12] — 2026-11-30 (Phase 12 — Profile Customization 2.0)
+
+### Added
+- **Phase 12 Cloud SQL PostgreSQL Schema (`src/db/schema.ts` — 30 Live Tables):**
+  - Added 4 normalized customization tables with strict foreign keys, `CHECK` constraints, indexes, and cascade deletes: `profile_customizations` (theme, layout, intro style/accent, banner type/preset/private asset ID + crop bounds, `show_badges`), `profile_widgets` (curated widget type, visibility, appearance, sort order, validated JSONB config), `profile_featured_items` (`photo` or `album` pointer, audience visibility, sort order), and `profile_decorations` (curated decoration ID, `banner | header` placement, bounded `pos_x`/`pos_y`/`scale`/`rotation`/`z_index`).
+  - Extended `photo_assets_category_v2_check` to allow `'profile_banner'` private assets (still zero binaries or public URLs in PostgreSQL).
+- **Pure Customization Domain, Catalogs & Verifiable Badges (`src/lib/profile-customization.ts`, `src/lib/profile-customization.test.ts`):**
+  - Added 8 curated themes (`Warm Studio`, `Darkroom`, `Lavender Dream`, `Soft Peach`, `Midnight`, `Minimal Editorial`, `Vintage Film`, `Pastel Scrapbook`) with safe fallbacks, 5 layout templates (`Classic`, `Editorial`, `Scrapbook`, `Gallery`, `Creator`), 4 intro styles, 5 intro accents, 8 preset banners, 8 curated widgets (rejecting raw HTML/script markup and arbitrary CSS/JS), 12 curated inline SVG decorations (`ProfileDecorationArt.tsx`, rejecting external URLs, honoring `prefers-reduced-motion`), and server-side verifiable achievement badge evaluation derived solely from real DB activity (7/7 unit tests passing).
+- **Transactional Customization Repository, Private Banner Security & 6 REST Endpoints (`src/db/profile-customization-repository.ts`, `src/db/gallery-repository.ts`, `src/db/social-repository.ts`, `src/server/app.ts`):**
+  - Added `GET /api/me/profile-customization`, `PUT /api/me/profile-customization`, `POST /api/me/profile-customization/banner` (multipart private upload with magic-byte + `320×120` min dimension validation and old banner cleanup), `DELETE /api/me/profile-customization/banner`, `POST /api/me/profile-customization/reset`, and `GET /api/profiles/:username/customization` (also attached to `GET /api/profiles/:username`).
+  - Extended `authorizeAssetAccess` for private `profile_banner` assets and live-featured strips/albums while enforcing standing, bidirectional blocks, audience visibility, dual-capture co-participant consent, immediate removal of featured items on photo deletion, and full cascade cleanup on `DELETE /api/me`.
+- **Single Shared Profile Canvas & Profile Customization Studio (`src/components/profile/ProfileCanvas.tsx`, `src/pages/ProfileCustomizePage.tsx`, `src/pages/ProfilePage.tsx`, `src/pages/SettingsPages.tsx`, `src/router/routes.ts`):**
+  - Built unified `<ProfileCanvas />` shared identically between `/profile`, `/u/:username`, and live preview in `/settings/profile/customize`, including orphan-free responsive widget layouts and theme-scoped CSS variable contrast overrides for dark themes in light mode.
+  - Built 3-column desktop & tabbed mobile **Profile Customization Studio** at `/settings/profile/customize` with Desktop/Mobile live viewport toggle, draggable stickers, banner crop/zoom sliders, widget reordering & visibility controls, unsaved-changes guard, and confirmed Reset to Defaults.
+- **Automated Integration & Security Verification (`src/server/profile-customization.test.ts`):**
+  - Added 12-part live Cloud SQL + Express security suite covering auth/18+ gating, zero fabricated badges, XSS/arbitrary theme/external sticker rejection, cross-user IDOR featured-photo rejection, audience & dual-capture consent filtering, private banner magic-byte/size/auth checks, immediate revocation on photo deletion & blocking, reset cleanup, and account deletion cascade.
+
+### Verified
+- **Automated Regression Suite:** **138/138 `node:test` tests passing across 11 suites (0 fail, 0 skipped)** across Phases 1–12.
+- **Build & TypeScript Lint:** `npm run build` and `npm run lint` (`tsc --noEmit`) passed with 0 errors.
+- **Authenticated Browser & Responsive QA:** Verified real authenticated Profile Customization Studio and Profile Canvas in headless Chromium across desktop (`1440×900`) and mobile (`390×844`) for both light (`Lavender Dream`) and dark (`Midnight`) profile themes with `0px` horizontal overflow; caught and fixed banner `resolveApiUrl` routing, Scrapbook/Creator orphan widget gap, sticker picker truncation, human visibility labels, and dark-theme button contrast.
+
+---
+
+## [1.1.0 — Phase 11] — 2026-11-30 (Phase 11 — Social Messaging System)
+
+> *Versioning note: Phase 10 previously recorded a `[1.1.0]` entry below; Phase 11 fulfills the Phase 11 Social Messaging System target release (`v1.1.0`).*
+
+### Added
+- **Phase 11 Cloud SQL PostgreSQL Schema (`src/db/schema.ts` — 26 Live Tables):**
+  - Added 6 normalized messaging tables with strict foreign keys, `CHECK` constraints, partial unique indexes, and cascade deletes: `conversations` (canonical `user_a_id < user_b_id`, unique pair index, 6 theme values), `conversation_participants` (composite PK, `unread_count >= 0`, `last_read_message_id`, `last_read_at`, `notifications_muted`, `is_hidden`, `cleared_before_at`), `message_requests` (self-request check, `<= 500` char note, 14-day TTL, partial unique pending `(sender_id, recipient_id)`), `messages` (`text | photo | system`, `<= 2000` chars, partial unique idempotency `(conversation_id, sender_id, client_idempotency_key)`, `reply_to_message_id`, `edited_at`, `deleted_for_everyone_at`, `hidden_for_user_ids`), `message_reactions` (unique `(message_id, user_id, emoji)`), and `message_attachments` (private `photo_id` / `asset_id` / `thumbnail_asset_id` pointers with `active | revoked | deleted` status — zero binaries in PostgreSQL).
+  - Extended `privacy_preferences` with 5 messaging privacy columns (`show_read_receipts`, `show_typing_indicators`, `allow_message_requests`, `message_notifications_enabled`, `hide_message_previews`).
+  - Extended `reports` with `conversation_id`, `message_id`, and `reports_target_type_v2_check` adding `'message'`.
+- **Pure Messaging Domain Module (`src/lib/messaging.ts`, `src/lib/messaging.test.ts`):**
+  - Implemented constants (`MAX_MESSAGE_LENGTH=2000`, `MAX_MESSAGE_REQUEST_LENGTH=500`, `MESSAGE_EDIT_WINDOW_MS=15m`, `MESSAGE_REQUEST_TTL_MS=14d`, `TYPING_INDICATOR_TTL_MS=5s`), 7 curated reaction emojis (`❤️ 😂 😮 😢 🔥 👍 👎`), 6 accessible `CONVERSATION_THEMES` (`warm_studio`, `darkroom`, `lavender`, `midnight`, `soft_peach`, `minimal`), canonical pair ordering, text/request/emoji/theme/idempotency validators, 15-minute edit eligibility checks, opaque base64url cursor encoding/decoding, reciprocal read-receipt & typing privacy helpers, online visibility resolver, preview masking, and reaction summarizer (9/9 unit tests passing).
+- **Transactional Messaging Repository, 17 REST Endpoints & `/ws` Extensions (`src/db/messaging-repository.ts`, `src/server/app.ts`, `src/server/ws-signaling.ts`, `src/lib/session.ts`):**
+  - Added 17 `/api/messages/*` REST endpoints (`summary`, `conversations` CRUD + theme/mute/hide, `messages` cursor pagination + `?after=` reconnect sync + `?search=` + send/edit/delete/reaction/read, and `requests` list/send/accept/decline/cancel) guarded by `requireAuth`, `requireAdultOnboarded`, `requireActiveUnrestricted`, and dedicated sliding-window rate limiters.
+  - Extended existing authenticated `/ws` `SignalingGateway` (no Socket.IO) with `message:send`, `message:acknowledged`, `message:created`, `message:updated`, `message:deleted`, `message:reaction_updated`, `message:read`, `message:typing`, `message:typing_stopped`, `conversation:updated`, `conversation:unread_updated`, and `message_request:updated`, enforcing persistence-first delivery, idempotency protection, identity-spoof rejection, ephemeral typing privacy, and dedicated chat/typing WS rate limiters.
+- **Private Photo Attachment Security & Safety Integration (`src/db/gallery-repository.ts`, `src/db/safety-repository.ts`, `src/db/repository.ts`, `src/lib/validation.ts`, `src/lib/safety.ts`):**
+  - Extended `authorizeAssetAccess` to authorize active non-blocked conversation participants strictly for `asset_id` and `thumbnail_asset_id` on active, non-deleted, non-restricted `message_attachments` (never raw `source_asset_ids`).
+  - Enforced `DUAL_CONSENT_REQUIRED` when attempting to share a third-party dual-capture photo in chat; immediately revoked/deleted attachments on photo deletion, message delete-for-everyone, user block, report with `alsoBlock`, or account deletion.
+  - Wired contextual message reporting (`targetType: 'message'`, `conversationId`, `messageId`) and automatic pending `message_requests` cancellation on block.
+- **Messaging Workspace, Navigation, Privacy Center & Social Entry Points (`src/pages/MessagesPage.tsx`, `src/components/messaging/*`, `src/components/layout/AppShell.tsx`, `src/router/routes.ts`, `src/pages/SettingsPages.tsx`, `src/pages/ConnectionsPages.tsx`, `src/pages/ProfilePage.tsx`, `src/components/social/ProfileDetailModal.tsx`):**
+  - Built complete responsive `/messages` & `/messages/:conversationId` workspace (`ConversationSidebar`, `ConversationHeader`, `MessageTimeline`, `MessageComposer`, `MessageRequestPanel`, `AttachmentPickerModal` supporting My Private Gallery + direct upload, `ConversationThemePicker`, private photo lightbox & download, emoji reactions, replies, 15m inline edit, delete for me/everyone, typing indicator, reciprocal Seen receipt, search, mute, hide, and report/block modals).
+  - Updated primary navigation to 8 items (`Messages` added to desktop rail & 5-column mobile bottom bar) with live WebSocket unread + pending request badge, added **Messaging Privacy** controls to Privacy Center (`/settings/privacy`), and added **Message** actions on connection cards (`ConnectionsPages.tsx`) and user profile headers (`ProfilePage.tsx`).
+- **Automated Integration & Security Verification (`src/server/messaging.test.ts`, `src/router/routes.test.ts`):**
+  - Added full end-to-end live Cloud SQL + Express + `/ws` test suite covering established connections, canonical pair dedup, non-connection message requests (send/accept/decline/cancel/privacy policy), real-time WS send/idempotency/ack/typing/read receipts, `?after=` missed-message sync, reactions, replies, 15m edit, delete for me/everyone, photo attachments + dual-consent guard + photo-deletion & block revocation, IDOR/18+/restriction isolation, message reporting, and rate limiting.
+
+### Verified
+- **Automated Regression Suite:** **99/99 `node:test` tests passing (0 fail, 0 skipped)** across Phases 1–11.
+- **Build & TypeScript Lint:** `npm run build` and `npm run lint` (`tsc --noEmit`) passed with 0 errors.
+- **Browser & Responsive QA:** Headless Chromium verified `/messages` and `/settings` across desktop (`1440×900`) and mobile (`390×844`) in Warm Studio Light and Darkroom Capture Mode with `0` console errors and `0px` horizontal overflow (catching and fixing mobile padding on the unauthenticated `/messages` AuthGate state).
+- **Honest Limitations:** Live remote Supabase Storage bucket probe was not re-run in Phase 11 (`SUPABASE_SERVICE_ROLE_KEY` unset in preview container; photo attachment authorization/revocation tested with `LocalPrivateDiskStorageAdapter` + Cloud SQL); live interactive Firebase Google OAuth popup in headless Chromium and multi-node horizontal WS pub/sub scaling were not tested.
+
+---
+
 ## [1.1.0] — 2026-11-29 (Phase 10 — Production Readiness, Random Match & Editorial Visual Overhaul)
 
 ### Added

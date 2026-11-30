@@ -1,6 +1,6 @@
 # DuetBooth — Engineering Backlog (TODO)
 
-**Current Status:** Phase 10 (Production Readiness & Deployment Verification) Complete & Verified at v1.1.0.
+**Current Status:** Phase 12 (Profile Customization 2.0) Complete & Verified at v1.2.0. Phases 13–14 have NOT been started (awaiting Phase 13 authorization).
 
 ---
 
@@ -83,3 +83,23 @@
 - [x] Add pure production readiness evaluator, defensive HTTP security headers (preserving Google Sign-In popups and iframe previews), request tracing (`X-Request-Id`), and secret-redacting structured error logging (`src/lib/production-readiness.ts`, `src/lib/production-readiness.test.ts`).
 - [x] Add `/api/ready` readiness probe, graceful PostgreSQL pool teardown (`closeDatabasePool()`), process-level sanitized error hooks (`server.ts`, `src/server/app.ts`, `src/db/index.ts`), TURN env slots in `render.yaml`, and `PRODUCTION_RUNBOOK.md`.
 - [x] Verify production `npm run build`, `npm run lint`, client bundle secret/asset isolation, real `NODE_ENV=production node server.ts` boot + `/api/health` + `/api/ready` + `SIGTERM` graceful shutdown, and desktop/mobile Chromium rendering.
+
+## Phase 11 — Social Messaging System (Completed — v1.1.0)
+- [x] Extend Cloud SQL PostgreSQL schema to 26 live tables (`conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, `message_attachments`, +5 `privacy_preferences` messaging columns, +`conversation_id`/`message_id` on `reports`) and apply via Drizzle migration.
+- [x] Implement pure messaging domain validation, reaction/theme registries, 15m edit window, keyset cursor, and reciprocal privacy logic (`src/lib/messaging.ts`) with 9/9 `node:test` unit tests (`src/lib/messaging.test.ts`).
+- [x] Build transactional Cloud SQL messaging repository (`src/db/messaging-repository.ts`), 17 `/api/messages/*` REST endpoints (`src/server/app.ts`), and `/ws` messaging extensions inside existing `SignalingGateway` (`src/server/ws-signaling.ts`, no Socket.IO) with persistence-first delivery, idempotency dedup, `?after=` reconnect sync, ephemeral typing, reciprocal read receipts, and dedicated rate limiters.
+- [x] Extend private media authorization (`src/db/gallery-repository.ts`) for active non-blocked conversation participants on `message_attachments` with dual-capture consent protection and instant revocation on photo delete, message delete-for-everyone, user block, or account deletion; wire contextual message reporting (`targetType: 'message'`) and request cancellation on block.
+- [x] Build responsive `/messages` & `/messages/:conversationId` workspace (`src/pages/MessagesPage.tsx`, `src/components/messaging/*`), live WS unread + request badge in `AppShell.tsx` / 8-item nav, **Messaging Privacy** settings in `SettingsPages.tsx`, and direct Message / Request entry points in `ConnectionsPages.tsx` & `ProfilePage.tsx`.
+- [x] Verify full 99/99 automated regression suite (`node:test`), production build, TypeScript lint, and desktop (`1440×900`) & mobile (`390×844`) Light & Darkroom Chromium rendering with 0 console errors & `0px` horizontal overflow.
+
+## Phase 12 — Profile Customization 2.0 (Completed — v1.2.0)
+- [x] Extend Cloud SQL PostgreSQL schema to 30 live tables (`profile_customizations`, `profile_widgets`, `profile_featured_items`, `profile_decorations`, plus `'profile_banner'` in `photo_assets_category_v2_check`) and apply via Drizzle migration.
+- [x] Implement pure customization catalogs, strict XSS/URL/bounds validators, visibility filters, and server-side verifiable achievement badge evaluation (`src/lib/profile-customization.ts`) with 7/7 `node:test` unit tests (`src/lib/profile-customization.test.ts`).
+- [x] Build transactional Cloud SQL repository (`src/db/profile-customization-repository.ts`), 6 customization REST endpoints + multipart private banner upload with magic-byte & dimension validation (`src/server/app.ts`), and live `authorizeAssetAccess` re-authorization for private banners and featured strips/albums (`src/db/gallery-repository.ts`).
+- [x] Build single shared `<ProfileCanvas />` (`src/components/profile/ProfileCanvas.tsx`) with 8 curated themes, 5 layout templates, 4 intro styles, 5 intro accents, 8 preset banners, 12 curated SVG stickers (`ProfileDecorationArt.tsx`), and responsive 3-column desktop / tabbed mobile **Profile Customization Studio** (`/settings/profile/customize`, `src/pages/ProfileCustomizePage.tsx`).
+- [x] Verify full 138/138 automated regression suite (`node:test`), production build, TypeScript lint, and authenticated desktop (`1440×900`) & mobile (`390×844`) Chromium rendering across light and dark profile themes with `0px` horizontal overflow.
+
+## Future Phases (NOT Started — Awaiting Explicit Authorization)
+- [ ] **Phase 13 — Virtual Photo Studio:** Not started; awaiting explicit authorization.
+- [ ] **Phase 14 — Activity & Social Feed:** Not started; awaiting explicit authorization.
+- [ ] **Future Scalability (Post-Phase 11):** Add Redis or Postgres `LISTEN/NOTIFY` pub/sub fan-out if deploying multiple horizontal Node.js instances for `/ws` messaging/signaling.

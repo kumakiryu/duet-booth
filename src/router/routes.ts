@@ -2,6 +2,7 @@ export type PrimaryNavId =
   | 'home'
   | 'discover'
   | 'connections'
+  | 'messages'
   | 'booth'
   | 'gallery'
   | 'profile'
@@ -20,6 +21,7 @@ export type ScreenId =
   | 'connections'
   | 'connection-requests'
   | 'connection-session'
+  | 'messages'
   | 'photobooth'
   | 'camera-setup'
   | 'photobooth-live'
@@ -27,6 +29,7 @@ export type ScreenId =
   | 'photo-gallery'
   | 'profile'
   | 'user-profile'
+  | 'profile-customize'
   | 'settings'
   | 'privacy-center'
   | 'safety-center'
@@ -55,8 +58,8 @@ export interface RouteMatch {
 }
 
 /**
- * Authoritative registry of all approved DuetBooth screens (16 core screens +
- * live/hub entry paths) mapped cleanly to their shell and 7-item navigation.
+ * Authoritative registry of all approved DuetBooth screens mapped cleanly to
+ * their shell and primary navigation.
  */
 export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'landing', pattern: '/', title: 'DuetBooth — Social Discovery & Digital Photobooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Phase 1' },
@@ -69,6 +72,8 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'connections', pattern: '/connections', title: 'Connections — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 3' },
   { id: 'connection-requests', pattern: '/connections/requests', title: 'Connection Requests — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 3' },
   { id: 'connection-session', pattern: '/session/:id', title: 'Connection Session — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 4' },
+  { id: 'messages', pattern: '/messages', title: 'Messages — DuetBooth', shell: 'app', navId: 'messages', requiresAuth: true, phaseTarget: 'Phase 11' },
+  { id: 'messages', pattern: '/messages/:conversationId', title: 'Messages — DuetBooth', shell: 'app', navId: 'messages', requiresAuth: true, phaseTarget: 'Phase 11' },
   { id: 'photobooth', pattern: '/booth', title: 'Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
   { id: 'camera-setup', pattern: '/booth/setup', title: 'Camera Setup — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
   { id: 'photobooth-live', pattern: '/booth/live', title: 'Live Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
@@ -77,6 +82,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'photo-gallery', pattern: '/gallery', title: 'My Gallery — DuetBooth', shell: 'app', navId: 'gallery', requiresAuth: true, phaseTarget: 'Phase 7' },
   { id: 'profile', pattern: '/profile', title: 'Profile — DuetBooth', shell: 'app', navId: 'profile', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'user-profile', pattern: '/u/:username', title: 'Profile — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 3' },
+  { id: 'profile-customize', pattern: '/settings/profile/customize', title: 'Customize Profile — DuetBooth', shell: 'app', navId: 'profile', requiresAuth: true, phaseTarget: 'Phase 12' },
   { id: 'settings', pattern: '/settings', title: 'Settings — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 1 / Phase 2' },
   { id: 'privacy-center', pattern: '/settings/privacy', title: 'Privacy Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 2 / Phase 8' },
   { id: 'safety-center', pattern: '/safety', title: 'Report & Safety Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 8' },
@@ -91,14 +97,16 @@ export interface PrimaryNavItem {
 }
 
 /**
- * Approved 7-item main navigation structure from Phase 0 specification.
+ * Approved primary navigation structure including Phase 11 Social Messaging.
+ * Mobile bottom bar displays 4 primary items + More drawer trigger (5 columns).
  */
 export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   { id: 'home', label: 'Home', path: '/home', mobilePrimary: true },
   { id: 'discover', label: 'Discover', path: '/discover', mobilePrimary: true },
   { id: 'connections', label: 'Connections', path: '/connections', mobilePrimary: false },
+  { id: 'messages', label: 'Messages', path: '/messages', mobilePrimary: true },
   { id: 'booth', label: 'Photobooth', path: '/booth', mobilePrimary: true },
-  { id: 'gallery', label: 'My Gallery', path: '/gallery', mobilePrimary: true },
+  { id: 'gallery', label: 'My Gallery', path: '/gallery', mobilePrimary: false },
   { id: 'profile', label: 'Profile', path: '/profile', mobilePrimary: false },
   { id: 'settings', label: 'Settings', path: '/settings', mobilePrimary: false },
 ];

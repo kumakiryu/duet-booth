@@ -74,6 +74,11 @@ export interface AccountBundle {
     defaultMicMuted: boolean;
     requireSaveApproval: boolean;
     photoRetentionDays: number | null;
+    showReadReceipts: boolean;
+    showTypingIndicators: boolean;
+    allowMessageRequests: string;
+    messageNotificationsEnabled: boolean;
+    hideMessagePreviews: boolean;
     updatedAt: string;
   };
   blockedCount: number;

@@ -8,6 +8,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  MessageCircle,
   Moon,
   Settings,
   Shield,
@@ -24,26 +25,34 @@ import { isStaffRole } from '../../lib/safety';
 import { fetchCachedQuery, getCachedQuery } from '../../lib/query-cache';
 import { useToast } from '../ui/Toast';
 import { BrandWordmark } from './BrandWordmark';
-import { SignalingProvider } from '../session/SignalingProvider';
+import { SignalingProvider, useSignaling } from '../session/SignalingProvider';
 import { IncomingInviteBanner } from '../session/IncomingInviteBanner';
+import type { MessagingUnreadSummary } from '../messaging/types';
 
 const NAV_ICONS: Record<PrimaryNavId, ReactNode> = {
   home: <Home className="w-4 h-4 shrink-0" aria-hidden="true" />,
   discover: <Compass className="w-4 h-4 shrink-0" aria-hidden="true" />,
   connections: <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  messages: <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />,
   booth: <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />,
   gallery: <Images className="w-4 h-4 shrink-0" aria-hidden="true" />,
   profile: <User className="w-4 h-4 shrink-0" aria-hidden="true" />,
   settings: <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />,
 };
 
-export function AppShell({ children }: { children: ReactNode }) {
+function AppShellLayout({ children }: { children: ReactNode }) {
   const { route, navigate } = useRouter();
   const { isDarkroom, toggleTheme } = useTheme();
   const { firebaseUser, accountBundle, apiFetch, logout } = useAuth();
+  const { subscribe } = useSignaling();
   const { pushToast } = useToast();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const [unreadSummary, setUnreadSummary] = useState<MessagingUnreadSummary>({
+    totalUnreadMessages: 0,
+    unreadConversations: 0,
+    pendingIncomingRequests: 0,
+  });
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -87,6 +96,43 @@ export function AppShell({ children }: { children: ReactNode }) {
       accountBundle.account.accountStatus === 'active'
   );
 
+  const refreshUnreadSummary = useCallback(async () => {
+    if (!canPrefetchMemberData) return;
+    try {
+      const data = await apiFetch<MessagingUnreadSummary>('/api/messages/summary');
+      setUnreadSummary(data);
+    } catch {
+      // Non-fatal; unread badge will refresh on next event or navigation
+    }
+  }, [apiFetch, canPrefetchMemberData]);
+
+  useEffect(() => {
+    if (!canPrefetchMemberData) {
+      setUnreadSummary({
+        totalUnreadMessages: 0,
+        unreadConversations: 0,
+        pendingIncomingRequests: 0,
+      });
+      return;
+    }
+    void refreshUnreadSummary();
+  }, [canPrefetchMemberData, refreshUnreadSummary]);
+
+  useEffect(() => {
+    if (!canPrefetchMemberData) return;
+    return subscribe((event) => {
+      if (event.type === 'conversation:unread_updated') {
+        setUnreadSummary(event.summary);
+      } else if (event.type === 'message_request:updated') {
+        void refreshUnreadSummary();
+      }
+    });
+  }, [canPrefetchMemberData, subscribe, refreshUnreadSummary]);
+
+  const totalMessageBadge =
+    unreadSummary.totalUnreadMessages + unreadSummary.pendingIncomingRequests;
+  const badgeLabel = totalMessageBadge > 99 ? '99+' : String(totalMessageBadge);
+
   const prefetchDestination = useCallback(
     (path: string) => {
       if (path.startsWith('/moderation')) {
@@ -100,6 +146,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       if (path.startsWith('/studio/')) {
         void import('../../pages/StudioPage').catch(() => {});
         return;
+      }
+      if (path === '/messages' || path.startsWith('/messages/')) {
+        void import('../../pages/MessagesPage').catch(() => {});
       }
 
       const uid = firebaseUser?.uid;
@@ -115,6 +164,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       } else if (path === '/connections') {
         warm('/api/connections?');
         warm('/api/connection-requests');
+      } else if (path === '/messages') {
+        warm('/api/messages/conversations');
+        warm('/api/messages/requests');
       } else if (path === '/gallery') {
         warm('/api/photos?filter=all&limit=18');
         warm('/api/photo-shares');
@@ -127,8 +179,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     [apiFetch, canPrefetchMemberData, firebaseUser?.uid]
   );
 
+  const isMessagesRoute = route.screen === 'messages' && canPrefetchMemberData;
+
   return (
-    <SignalingProvider>
     <div className="min-h-screen bg-canvas text-ink flex flex-col lg:flex-row">
       <a
         href="#main-content"
@@ -149,6 +202,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <nav aria-label="Primary navigation" className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
           {PRIMARY_NAV_ITEMS.map((item) => {
             const isActive = route.activeNav === item.id;
+            const showBadge = item.id === 'messages' && totalMessageBadge > 0;
             return (
               <Link
                 key={item.id}
@@ -167,7 +221,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className={isActive ? 'text-shutter' : 'text-muted'}>
                   {NAV_ICONS[item.id]}
                 </span>
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1">{item.label}</span>
+                {showBadge ? (
+                  <span
+                    aria-label={`${totalMessageBadge} unread messages or requests`}
+                    className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums"
+                  >
+                    {badgeLabel}
+                  </span>
+                ) : null}
               </Link>
             );
           })}
@@ -316,6 +378,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
               {PRIMARY_NAV_ITEMS.map((item) => {
                 const isActive = route.activeNav === item.id;
+                const showBadge = item.id === 'messages' && totalMessageBadge > 0;
                 return (
                   <Link
                     key={item.id}
@@ -331,7 +394,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <span className={isActive ? 'text-shutter' : 'text-muted'}>
                       {NAV_ICONS[item.id]}
                     </span>
-                    <span>{item.label}</span>
+                    <span className="flex-1">{item.label}</span>
+                    {showBadge ? (
+                      <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums">
+                        {badgeLabel}
+                      </span>
+                    ) : null}
                   </Link>
                 );
               })}
@@ -384,8 +452,21 @@ export function AppShell({ children }: { children: ReactNode }) {
       ) : null}
 
       {/* Main Content Area */}
-      <main id="main-content" className="flex-1 min-w-0 pb-20 lg:pb-12">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10">
+      <main
+        id="main-content"
+        className={
+          isMessagesRoute
+            ? 'flex-1 min-w-0 pb-14 lg:pb-0'
+            : 'flex-1 min-w-0 pb-20 lg:pb-12'
+        }
+      >
+        <div
+          className={
+            isMessagesRoute
+              ? 'max-w-7xl mx-auto px-0 sm:px-4 lg:px-6 py-0 sm:py-4 lg:py-5'
+              : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
+          }
+        >
           <IncomingInviteBanner />
           {children}
         </div>
@@ -398,6 +479,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         {mobilePrimaryItems.map((item) => {
           const isActive = route.activeNav === item.id;
+          const showBadge = item.id === 'messages' && totalMessageBadge > 0;
           return (
             <Link
               key={item.id}
@@ -406,11 +488,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               onFocus={() => prefetchDestination(item.path)}
               aria-current={isActive ? 'page' : undefined}
               className={[
-                'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors duration-150',
+                'relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors duration-150',
                 isActive ? 'text-shutter' : 'text-muted hover:text-ink',
               ].join(' ')}
             >
-              {NAV_ICONS[item.id]}
+              <span className="relative inline-flex">
+                {NAV_ICONS[item.id]}
+                {showBadge ? (
+                  <span
+                    aria-label={`${totalMessageBadge} unread`}
+                    className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-shutter text-shutter-ink text-[10px] font-mono font-semibold flex items-center justify-center tabular-nums"
+                  >
+                    {badgeLabel}
+                  </span>
+                ) : null}
+              </span>
               <span className="truncate max-w-[68px]">
                 {item.id === 'gallery' ? 'Gallery' : item.label}
               </span>
@@ -428,6 +520,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         </button>
       </nav>
     </div>
+  );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <SignalingProvider>
+      <AppShellLayout>{children}</AppShellLayout>
     </SignalingProvider>
   );
 }

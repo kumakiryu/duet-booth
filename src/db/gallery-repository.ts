@@ -3,18 +3,28 @@ import { db } from './index.ts';
 import {
   blocks,
   connections,
+  conversations,
+  messageAttachments,
+  messages,
   photoAssets,
   photoCleanupJobs,
   photoConsents,
   photoShares,
   photos,
   privacyPreferences,
+  profileCustomizations,
+  profileFeaturedItems,
   profiles,
   sessions,
   users,
 } from './schema.ts';
 import { DomainError } from './repository.ts';
 import { canonicalConnectionPair } from '../lib/discovery.ts';
+import {
+  canViewerSeeFeaturedAudience,
+  isPhotoEligibleForProfileFeaturing,
+  type FeaturedAudience,
+} from '../lib/profile-customization.ts';
 import {
   DEFAULT_MAX_UPLOAD_BYTES,
   MAX_SOURCE_FRAMES_PER_PHOTO,
@@ -1092,7 +1102,7 @@ export async function authorizeAssetAccess(
   assetId: string
 ): Promise<{
   asset: typeof photoAssets.$inferSelect;
-  photo: typeof photos.$inferSelect;
+  photo: typeof photos.$inferSelect | null;
   role: 'owner' | 'shared_recipient';
 }> {
   if (!UUID_RE.test(assetId)) {
@@ -1102,27 +1112,6 @@ export async function authorizeAssetAccess(
   const [asset] = await db.select().from(photoAssets).where(eq(photoAssets.id, assetId)).limit(1);
   if (!asset || asset.status !== 'uploaded') {
     throw new DomainError(404, 'ASSET_NOT_FOUND', 'Media asset not found.');
-  }
-
-  // Locate the photo referencing this asset (primary, thumbnail, or source capture)
-  const [photo] = await db
-    .select()
-    .from(photos)
-    .where(
-      or(
-        eq(photos.primaryAssetId, assetId),
-        eq(photos.thumbnailAssetId, assetId),
-        sql`${assetId}::uuid = ANY(${photos.sourceAssetIds})`
-      )
-    )
-    .limit(1);
-
-  if (!photo) {
-    // Only owner can read an unlinked asset if any exists
-    if (asset.ownerUserId !== viewerUserId) {
-      throw new DomainError(403, 'MEDIA_ACCESS_DENIED', 'You do not have permission to access this asset.');
-    }
-    throw new DomainError(404, 'PHOTO_NOT_FOUND', 'Associated photo record no longer exists.');
   }
 
   // Re-verify viewer account standing on every media read / signed URL fetch
@@ -1149,6 +1138,89 @@ export async function authorizeAssetAccess(
       'ACCOUNT_RESTRICTED',
       'Your account is not permitted to access private media.'
     );
+  }
+
+  // Phase 12: Private Profile Banner asset authorization (zero public URLs; live visibility & block check)
+  if (asset.mediaCategory === 'profile_banner') {
+    const [customRow] = await db
+      .select({
+        userId: profileCustomizations.userId,
+        bannerType: profileCustomizations.bannerType,
+        bannerAssetId: profileCustomizations.bannerAssetId,
+      })
+      .from(profileCustomizations)
+      .where(eq(profileCustomizations.bannerAssetId, asset.id))
+      .limit(1);
+
+    if (!customRow || customRow.bannerType !== 'custom' || customRow.userId !== asset.ownerUserId) {
+      throw new DomainError(404, 'ASSET_NOT_FOUND', 'Banner asset is no longer active.');
+    }
+
+    if (asset.ownerUserId === viewerUserId) {
+      return { asset, photo: null, role: 'owner' };
+    }
+
+    const blocked = await isBlockedBetween(viewerUserId, asset.ownerUserId);
+    if (blocked) {
+      throw new DomainError(403, 'MEDIA_ACCESS_DENIED', 'Access denied.');
+    }
+
+    const [ownerRow] = await db
+      .select({
+        accountStatus: users.accountStatus,
+        ageVerified18Plus: users.ageVerified18Plus,
+        onboardingCompleted: users.onboardingCompleted,
+        profileVisibility: privacyPreferences.profileVisibility,
+      })
+      .from(users)
+      .innerJoin(privacyPreferences, eq(users.id, privacyPreferences.userId))
+      .where(eq(users.id, asset.ownerUserId))
+      .limit(1);
+
+    if (
+      !ownerRow ||
+      !ownerRow.ageVerified18Plus ||
+      !ownerRow.onboardingCompleted ||
+      ownerRow.accountStatus !== 'active' ||
+      ownerRow.profileVisibility === 'hidden'
+    ) {
+      throw new DomainError(403, 'MEDIA_ACCESS_DENIED', 'Access denied.');
+    }
+
+    if (ownerRow.profileVisibility === 'connections_only') {
+      const pair = canonicalConnectionPair(viewerUserId, asset.ownerUserId);
+      const [connRow] = await db
+        .select({ id: connections.id })
+        .from(connections)
+        .where(and(eq(connections.userAId, pair.userAId), eq(connections.userBId, pair.userBId)))
+        .limit(1);
+      if (!connRow) {
+        throw new DomainError(403, 'MEDIA_ACCESS_DENIED', 'Access denied.');
+      }
+    }
+
+    return { asset, photo: null, role: 'shared_recipient' };
+  }
+
+  // Locate the photo referencing this asset (primary, thumbnail, or source capture)
+  const [photo] = await db
+    .select()
+    .from(photos)
+    .where(
+      or(
+        eq(photos.primaryAssetId, assetId),
+        eq(photos.thumbnailAssetId, assetId),
+        sql`${assetId}::uuid = ANY(${photos.sourceAssetIds})`
+      )
+    )
+    .limit(1);
+
+  if (!photo) {
+    // Only owner can read an unlinked asset if any exists
+    if (asset.ownerUserId !== viewerUserId) {
+      throw new DomainError(403, 'MEDIA_ACCESS_DENIED', 'You do not have permission to access this asset.');
+    }
+    throw new DomainError(404, 'PHOTO_NOT_FOUND', 'Associated photo record no longer exists.');
   }
 
   // Enforce media moderation restrictions BEFORE streaming or issuing signed URLs
@@ -1192,6 +1264,112 @@ export async function authorizeAssetAccess(
       .orderBy(desc(photoShares.createdAt))
       .limit(1);
     viewerShareStatus = shareRows[0] ? (shareRows[0].status as PhotoShareStatus) : null;
+
+    // Phase 11: Authorize active non-blocked conversation participants who received this photo as a chat attachment
+    if (!blocked && viewerShareStatus !== 'active' && photo.deletionStatus === 'active') {
+      const attachmentRows = await db
+        .select({
+          attachmentId: messageAttachments.id,
+          deletedForEveryoneAt: messages.deletedForEveryoneAt,
+          hiddenForUserIds: messages.hiddenForUserIds,
+        })
+        .from(messageAttachments)
+        .innerJoin(messages, eq(messageAttachments.messageId, messages.id))
+        .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+        .where(
+          and(
+            eq(messageAttachments.photoId, photo.id),
+            eq(messageAttachments.status, 'active'),
+            eq(conversations.status, 'active'),
+            or(eq(conversations.userAId, viewerUserId), eq(conversations.userBId, viewerUserId))
+          )
+        )
+        .limit(10);
+
+      const hasVisibleAttachment = attachmentRows.some(
+        (row) =>
+          row.deletedForEveryoneAt === null &&
+          !row.hiddenForUserIds.includes(viewerUserId)
+      );
+      if (hasVisibleAttachment) {
+        viewerShareStatus = 'active';
+      }
+    }
+
+    // Phase 12: Live re-authorization for explicitly featured profile photos & albums (never raw source frames)
+    if (!blocked && viewerShareStatus !== 'active' && photo.deletionStatus === 'active') {
+      const eligibleForFeaturing = isPhotoEligibleForProfileFeaturing({
+        deletionStatus: photo.deletionStatus,
+        moderationStatus: photo.moderationStatus,
+        captureMode: photo.captureMode,
+        coParticipantUserId: photo.coParticipantUserId,
+        ownerUserId: photo.ownerUserId,
+        viewerUserId,
+        hasExplicitViewerShare: false,
+      });
+
+      if (eligibleForFeaturing) {
+        const featuredMatches = await db
+          .select({
+            itemType: profileFeaturedItems.itemType,
+            photoId: profileFeaturedItems.photoId,
+            albumName: profileFeaturedItems.albumName,
+            audience: profileFeaturedItems.audience,
+          })
+          .from(profileFeaturedItems)
+          .where(eq(profileFeaturedItems.userId, photo.ownerUserId));
+
+        const photoAlbumLower = (photo.collectionName ?? '').trim().toLowerCase();
+        const matchingFeatured = featuredMatches.filter(
+          (item) =>
+            (item.itemType === 'photo' && item.photoId === photo.id) ||
+            (item.itemType === 'album' &&
+              item.albumName &&
+              item.albumName.trim().toLowerCase() === photoAlbumLower)
+        );
+
+        if (matchingFeatured.length > 0) {
+          const [ownerPrivacyRow] = await db
+            .select({
+              accountStatus: users.accountStatus,
+              profileVisibility: privacyPreferences.profileVisibility,
+            })
+            .from(users)
+            .innerJoin(privacyPreferences, eq(users.id, privacyPreferences.userId))
+            .where(eq(users.id, photo.ownerUserId))
+            .limit(1);
+
+          if (
+            ownerPrivacyRow &&
+            ownerPrivacyRow.accountStatus === 'active' &&
+            ownerPrivacyRow.profileVisibility !== 'hidden'
+          ) {
+            const pair = canonicalConnectionPair(viewerUserId, photo.ownerUserId);
+            const [connRow] = await db
+              .select({ id: connections.id })
+              .from(connections)
+              .where(and(eq(connections.userAId, pair.userAId), eq(connections.userBId, pair.userBId)))
+              .limit(1);
+            const isConnection = Boolean(connRow);
+
+            const viewerAuthorized = matchingFeatured.some((item) =>
+              canViewerSeeFeaturedAudience({
+                audience: item.audience as FeaturedAudience,
+                isSelf: false,
+                isConnection,
+                profileVisibility: ownerPrivacyRow.profileVisibility as
+                  | 'eligible_discovery'
+                  | 'connections_only'
+                  | 'hidden',
+              })
+            );
+            if (viewerAuthorized) {
+              viewerShareStatus = 'active';
+            }
+          }
+        }
+      }
+    }
   }
 
   const decision = evaluatePhotoReadAccess({
@@ -1218,12 +1396,15 @@ export async function readAuthorizedAssetBinary(
     const authz = await authorizeAssetAccess(viewerUserId, assetId);
     try {
       const obj = await storage.getPrivateObject(authz.asset.storageKey);
+      const fileSlug = authz.photo
+        ? authz.photo.id.slice(0, 8)
+        : `banner-${authz.asset.id.slice(0, 8)}`;
       return {
         buffer: obj.buffer,
         mimeType: authz.asset.mimeType,
         byteSize: obj.byteSize,
         etag: obj.etag ?? `"${authz.asset.checksumSha256.slice(0, 32)}"`,
-        filename: `duetbooth-${authz.photo.id.slice(0, 8)}.${authz.asset.mimeType === 'image/png' ? 'png' : authz.asset.mimeType === 'image/jpeg' ? 'jpg' : 'webp'}`,
+        filename: `duetbooth-${fileSlug}.${authz.asset.mimeType === 'image/png' ? 'png' : authz.asset.mimeType === 'image/jpeg' ? 'jpg' : 'webp'}`,
       };
     } catch (err) {
       if (err instanceof StorageObjectNotFoundError) {
@@ -2005,6 +2186,22 @@ export async function deleteOwnedPhoto(
         )
         .returning({ id: photoShares.id });
 
+      // Phase 11: Mark any active chat attachments referencing this photo as deleted immediately
+      await tx
+        .update(messageAttachments)
+        .set({ status: 'deleted', updatedAt: now })
+        .where(
+          and(
+            eq(messageAttachments.photoId, photo.id),
+            eq(messageAttachments.status, 'active')
+          )
+        );
+
+      // Phase 12: Immediately remove any featured profile entries referencing this deleted photo
+      await tx
+        .delete(profileFeaturedItems)
+        .where(eq(profileFeaturedItems.photoId, photo.id));
+
       const candidateAssetIds = Array.from(
         new Set([
           photo.primaryAssetId,
@@ -2162,6 +2359,35 @@ export async function revokeAllSharesBetweenUsers(
         )
       )
       .returning({ id: photoShares.id });
+
+    // Phase 11: Revoke any active chat attachments inside a conversation between these users
+    const pair = canonicalConnectionPair(actorUserId, otherUserId);
+    const [conv] = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(eq(conversations.userAId, pair.userAId), eq(conversations.userBId, pair.userBId))
+      )
+      .limit(1);
+    if (conv) {
+      const msgRows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.conversationId, conv.id));
+      const msgIds = msgRows.map((m) => m.id);
+      if (msgIds.length > 0) {
+        await db
+          .update(messageAttachments)
+          .set({ status: 'revoked', updatedAt: now })
+          .where(
+            and(
+              inArray(messageAttachments.messageId, msgIds),
+              eq(messageAttachments.status, 'active')
+            )
+          );
+      }
+    }
+
     return updated.length;
   } catch (error) {
     console.error('Failed to revoke photo shares on block:', error);
@@ -2205,6 +2431,16 @@ export async function purgeUserMediaForAccountDeletion(
       )
     )
     .returning({ id: photoShares.id });
+
+  await db
+    .update(messageAttachments)
+    .set({ status: 'deleted', updatedAt: now })
+    .where(
+      and(
+        eq(messageAttachments.ownerUserId, userId),
+        eq(messageAttachments.status, 'active')
+      )
+    );
 
   const ownedAssets = await db
     .select()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Ban,
@@ -10,8 +10,11 @@ import {
   Grid3X3,
   Heart,
   Lock,
+  MessageCircle,
+  Palette,
   Pencil,
   Plus,
+  Send,
   Settings,
   Sparkles,
   User,
@@ -25,7 +28,10 @@ import { Surface } from '../components/ui/Surface';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
+import { Alert } from '../components/ui/Alert';
+import { Textarea } from '../components/ui/Input';
 import { useToast } from '../components/ui/Toast';
+import { MAX_MESSAGE_REQUEST_LENGTH } from '../lib/messaging';
 import { useRouter } from '../router/RouterProvider';
 import {
   BOOTH_MODE_LABELS,
@@ -70,6 +76,16 @@ import {
   type EditProfileInitialTab,
 } from '../components/profile/EditProfileModal';
 import { AddHighlightModal } from '../components/profile/AddHighlightModal';
+import { ProfileCanvas } from '../components/profile/ProfileCanvas';
+import {
+  DEFAULT_BANNER_CROP,
+  DEFAULT_INTRO_ACCENT_ID,
+  DEFAULT_INTRO_STYLE_ID,
+  DEFAULT_LAYOUT_ID,
+  DEFAULT_THEME_ID,
+  createDefaultProfileWidgets,
+  type ResolvedProfileCustomization,
+} from '../lib/profile-customization';
 
 export interface ProfilePageProps {
   targetUsername?: string;
@@ -93,6 +109,10 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
     uid,
     '/api/connections'
   );
+  const initialOwnCustomization = getCachedQuery<{ customization: ResolvedProfileCustomization }>(
+    uid,
+    '/api/me/profile-customization'
+  );
   const initialOtherProfile = !isOwnProfile && normalizedTarget
     ? getCachedQuery<DetailedProfileData>(uid, `/api/profiles/${encodeURIComponent(normalizedTarget)}`)
     : null;
@@ -110,6 +130,9 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
   const [ownPhotosLoading, setOwnPhotosLoading] = useState(() => isOwnProfile && !initialOwnPhotos);
   const [ownConnectionsCount, setOwnConnectionsCount] = useState<number>(
     () => initialOwnConns?.totalCount ?? initialOwnConns?.connections?.length ?? 0
+  );
+  const [ownCustomization, setOwnCustomization] = useState<ResolvedProfileCustomization | null>(
+    () => initialOwnCustomization?.customization ?? null
   );
 
   // Other user profile data
@@ -135,17 +158,21 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
   const [blockOpen, setBlockOpen] = useState(false);
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
   const [socialBusy, setSocialBusy] = useState<string | null>(null);
+  const [messageRequestOpen, setMessageRequestOpen] = useState(false);
+  const [messageRequestText, setMessageRequestText] = useState('');
+  const [messageRequestError, setMessageRequestError] = useState('');
 
   const openEditModal = (tab: EditProfileInitialTab = 'details') => {
     setEditModalTab(tab);
     setEditModalOpen(true);
   };
 
-  // Load own profile photos + connections count in parallel with SWR cache
+  // Load own profile photos + connections count + customization in parallel with SWR cache
   const loadOwnProfileData = useCallback(
     async (force = false) => {
       const photosKey = '/api/photos?limit=36';
       const connsKey = '/api/connections';
+      const customKey = '/api/me/profile-customization';
 
       const cachedPhotos = force
         ? null
@@ -156,6 +183,9 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
             uid,
             connsKey
           );
+      const cachedCustom = force
+        ? null
+        : getCachedQuery<{ customization: ResolvedProfileCustomization }>(uid, customKey);
 
       if (cachedPhotos) {
         setOwnedPhotos(cachedPhotos.items ?? []);
@@ -166,9 +196,12 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
       if (cachedConns) {
         setOwnConnectionsCount(cachedConns.totalCount ?? cachedConns.connections?.length ?? 0);
       }
+      if (cachedCustom?.customization) {
+        setOwnCustomization(cachedCustom.customization);
+      }
 
       try {
-        const [photosRes, connsRes] = await Promise.all([
+        const [photosRes, connsRes, customRes] = await Promise.all([
           fetchCachedQuery<{ items: OwnedPhotoListItem[] }>(
             uid,
             photosKey,
@@ -187,9 +220,18 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
             connections: cachedConns?.connections ?? ([] as EstablishedConnectionData[]),
             totalCount: cachedConns?.totalCount ?? 0,
           })),
+          fetchCachedQuery<{ customization: ResolvedProfileCustomization }>(
+            uid,
+            customKey,
+            () => apiFetch<{ customization: ResolvedProfileCustomization }>(customKey),
+            { force }
+          ).catch(() => (cachedCustom ? cachedCustom : null)),
         ]);
         setOwnedPhotos(photosRes.items ?? []);
         setOwnConnectionsCount(connsRes.totalCount ?? connsRes.connections?.length ?? 0);
+        if (customRes?.customization) {
+          setOwnCustomization(customRes.customization);
+        }
       } finally {
         setOwnPhotosLoading(false);
       }
@@ -548,6 +590,200 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
   const displayedGridPhotos = isOwnProfile ? ownGridPhotos : sharedGridPhotos;
   const gridLoading = isOwnProfile ? ownPhotosLoading : sharedPhotosLoading;
 
+  const fallbackCustomization: ResolvedProfileCustomization = {
+    themeId: DEFAULT_THEME_ID,
+    layoutId: DEFAULT_LAYOUT_ID,
+    introStyle: DEFAULT_INTRO_STYLE_ID,
+    introAccent: DEFAULT_INTRO_ACCENT_ID,
+    bannerType: 'none',
+    bannerPresetId: null,
+    bannerAssetId: null,
+    bannerCrop: { ...DEFAULT_BANNER_CROP },
+    showBadges: true,
+    widgets: createDefaultProfileWidgets().filter((w) => w.enabled),
+    featuredPhotos: [],
+    featuredAlbums: [],
+    favoriteMemories: [],
+    decorations: [],
+    badges: [],
+    stats: {
+      stripsCount: ownedPhotos.length,
+      albumsCount: 0,
+      connectionsCount: isOwnProfile ? ownConnectionsCount : (otherProfile?.connectionsCount ?? 0),
+      interestsCount: activeProfile.interests.length,
+    },
+    updatedAt: null,
+  };
+
+  const activeCustomization: ResolvedProfileCustomization = isOwnProfile
+    ? ownCustomization
+      ? {
+          ...ownCustomization,
+          widgets: ownCustomization.widgets.filter((w) => w.enabled),
+        }
+      : fallbackCustomization
+    : otherProfile?.customization ?? fallbackCustomization;
+
+  const headerActionsNode = isOwnProfile ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="primary"
+        icon={<Palette className="w-3.5 h-3.5" />}
+        onClick={() => navigate('/settings/profile/customize')}
+      >
+        Customize
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        icon={<Pencil className="w-3.5 h-3.5" />}
+        onClick={() => openEditModal('details')}
+      >
+        Edit Profile
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<Copy className="w-3.5 h-3.5" />}
+        onClick={() => void handleCopyProfileLink(activeProfile.username)}
+      >
+        Share Link
+      </Button>
+      <button
+        type="button"
+        aria-label="Privacy settings"
+        onClick={() => navigate('/settings/privacy')}
+        className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-hairline bg-surface text-muted hover:text-ink hover:border-hairline-strong transition-colors cursor-pointer"
+      >
+        <Settings className="w-4 h-4" aria-hidden="true" />
+      </button>
+    </div>
+  ) : otherProfile ? (
+    <div className="flex flex-wrap items-center gap-2">
+      {otherProfile.relationship === 'none' ? (
+        <Button
+          size="sm"
+          variant="primary"
+          icon={<UserPlus className="w-3.5 h-3.5" />}
+          onClick={() => setConnectOpen(true)}
+        >
+          Connect
+        </Button>
+      ) : null}
+
+      {otherProfile.relationship === 'pending_outgoing' ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={socialBusy === 'cancel'}
+          icon={<Clock className="w-3.5 h-3.5" />}
+          onClick={() => void handleRequestAction('cancel')}
+        >
+          Cancel Request
+        </Button>
+      ) : null}
+
+      {otherProfile.relationship === 'pending_incoming' ? (
+        <>
+          <Button
+            size="sm"
+            variant="primary"
+            loading={socialBusy === 'accept'}
+            icon={<Check className="w-3.5 h-3.5" />}
+            onClick={() => void handleRequestAction('accept')}
+          >
+            Accept Request
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={socialBusy === 'decline'}
+            icon={<X className="w-3.5 h-3.5" />}
+            onClick={() => void handleRequestAction('decline')}
+          >
+            Decline
+          </Button>
+        </>
+      ) : null}
+
+      {otherProfile.relationship === 'connected' ? (
+        <>
+          <Button
+            size="sm"
+            variant="primary"
+            loading={socialBusy === 'message'}
+            icon={<MessageCircle className="w-3.5 h-3.5" />}
+            onClick={async () => {
+              setSocialBusy('message');
+              try {
+                const res = await apiFetch<{ conversation: { id: string } }>(
+                  '/api/messages/conversations',
+                  {
+                    method: 'POST',
+                    body: JSON.stringify({ targetUserId: otherProfile.userId }),
+                  }
+                );
+                navigate(`/messages/${res.conversation.id}`);
+              } catch (err) {
+                pushToast({
+                  tone: 'error',
+                  title: 'Could not open conversation',
+                  description: err instanceof Error ? err.message : 'Please try again.',
+                });
+              } finally {
+                setSocialBusy(null);
+              }
+            }}
+          >
+            Message
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<Video className="w-3.5 h-3.5" />}
+            onClick={() => setInviteOpen(true)}
+          >
+            Start Session
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<UserCheck className="w-3.5 h-3.5" />}
+            onClick={() => setRemoveConfirmOpen(true)}
+          >
+            Connected
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<MessageCircle className="w-3.5 h-3.5" />}
+            onClick={() => {
+              setMessageRequestText('');
+              setMessageRequestError('');
+              setMessageRequestOpen(true);
+            }}
+          >
+            Message
+          </Button>
+          {otherProfile.canInviteToSession ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Video className="w-3.5 h-3.5" />}
+              onClick={() => setInviteOpen(true)}
+            >
+              Invite to Booth
+            </Button>
+          ) : null}
+        </>
+      )}
+    </div>
+  ) : null;
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-8">
       {/* Slim Top Navigation Bar when viewing another person's profile */}
@@ -589,274 +825,25 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         </div>
       ) : null}
 
-      {/* Instagram-Style Profile Header */}
-      <section
-        aria-label={`${activeProfile.displayName} profile overview`}
-        className="flex flex-col sm:flex-row items-start sm:items-center gap-6 sm:gap-10 pt-1"
-      >
-        {/* Circular Profile Avatar */}
-        <div className="shrink-0">
-          {isOwnProfile ? (
-            <button
-              type="button"
-              onClick={() => openEditModal('details')}
-              aria-label="Edit profile photo and details"
-              className="group relative w-24 h-24 sm:w-36 sm:h-36 rounded-full p-1 ring-2 ring-hairline-strong hover:ring-shutter transition-colors cursor-pointer block"
-            >
-              {activeProfile.avatarUrl && activeProfile.avatarUrl.startsWith('https://') ? (
-                <img
-                  src={activeProfile.avatarUrl}
-                  alt={activeProfile.displayName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full rounded-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full rounded-full bg-subtle flex items-center justify-center font-display text-2xl sm:text-4xl font-semibold text-ink">
-                  {initials}
-                </div>
-              )}
-              <span
-                aria-hidden="true"
-                className="absolute bottom-1 right-1 w-8 h-8 rounded-full bg-surface border border-hairline-strong shadow-sm flex items-center justify-center text-ink group-hover:bg-shutter group-hover:text-shutter-ink group-hover:border-shutter transition-colors"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </span>
-            </button>
-          ) : (
-            <div className="w-24 h-24 sm:w-36 sm:h-36 rounded-full p-1 ring-2 ring-hairline-strong">
-              {activeProfile.avatarUrl && activeProfile.avatarUrl.startsWith('https://') ? (
-                <img
-                  src={activeProfile.avatarUrl}
-                  alt={activeProfile.displayName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full rounded-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full rounded-full bg-subtle flex items-center justify-center font-display text-2xl sm:text-4xl font-semibold text-ink">
-                  {initials}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Handle, Actions, Stats & Bio */}
-        <div className="flex-1 min-w-0 space-y-4 w-full">
-          {/* Row 1: Handle + Primary Actions */}
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-ink truncate">
-              @{activeProfile.username}
-            </h1>
-
-            {isOwnProfile ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<Pencil className="w-3.5 h-3.5" />}
-                  onClick={() => openEditModal('details')}
-                >
-                  Edit Profile
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Copy className="w-3.5 h-3.5" />}
-                  onClick={() => void handleCopyProfileLink(activeProfile.username)}
-                >
-                  Share Link
-                </Button>
-                <button
-                  type="button"
-                  aria-label="Privacy settings"
-                  onClick={() => navigate('/settings/privacy')}
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-hairline bg-surface text-muted hover:text-ink hover:border-hairline-strong transition-colors cursor-pointer"
-                >
-                  <Settings className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            ) : otherProfile ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {otherProfile.relationship === 'none' ? (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    icon={<UserPlus className="w-3.5 h-3.5" />}
-                    onClick={() => setConnectOpen(true)}
-                  >
-                    Connect
-                  </Button>
-                ) : null}
-
-                {otherProfile.relationship === 'pending_outgoing' ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    loading={socialBusy === 'cancel'}
-                    icon={<Clock className="w-3.5 h-3.5" />}
-                    onClick={() => void handleRequestAction('cancel')}
-                  >
-                    Cancel Request
-                  </Button>
-                ) : null}
-
-                {otherProfile.relationship === 'pending_incoming' ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      loading={socialBusy === 'accept'}
-                      icon={<Check className="w-3.5 h-3.5" />}
-                      onClick={() => void handleRequestAction('accept')}
-                    >
-                      Accept Request
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={socialBusy === 'decline'}
-                      icon={<X className="w-3.5 h-3.5" />}
-                      onClick={() => void handleRequestAction('decline')}
-                    >
-                      Decline
-                    </Button>
-                  </>
-                ) : null}
-
-                {otherProfile.relationship === 'connected' ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      icon={<Video className="w-3.5 h-3.5" />}
-                      onClick={() => setInviteOpen(true)}
-                    >
-                      Start Session
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={<UserCheck className="w-3.5 h-3.5" />}
-                      onClick={() => setRemoveConfirmOpen(true)}
-                    >
-                      Connected
-                    </Button>
-                  </>
-                ) : otherProfile.canInviteToSession ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<Video className="w-3.5 h-3.5" />}
-                    onClick={() => setInviteOpen(true)}
-                  >
-                    Invite to Booth
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          {/* Row 2: Instagram-Style 3-Stat Bar */}
-          <div className="flex flex-wrap items-center gap-6 sm:gap-8 text-sm">
-            {isOwnProfile ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setOwnTab('strips')}
-                  className="inline-flex items-baseline gap-1.5 text-ink hover:opacity-80 cursor-pointer"
-                >
-                  <span className="font-mono font-semibold tabular-nums">
-                    {formatProfileStatCount(ownedPhotos.length)}
-                  </span>
-                  <span className="text-muted">strips</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/connections')}
-                  className="inline-flex items-baseline gap-1.5 text-ink hover:opacity-80 cursor-pointer"
-                >
-                  <span className="font-mono font-semibold tabular-nums">
-                    {formatProfileStatCount(ownConnectionsCount)}
-                  </span>
-                  <span className="text-muted">connections</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEditModal('interests')}
-                  className="inline-flex items-baseline gap-1.5 text-ink hover:opacity-80 cursor-pointer"
-                >
-                  <span className="font-mono font-semibold tabular-nums">
-                    {formatProfileStatCount(activeProfile.interests.length)}
-                  </span>
-                  <span className="text-muted">interests</span>
-                </button>
-              </>
-            ) : otherProfile ? (
-              <>
-                <div className="inline-flex items-baseline gap-1.5 text-ink">
-                  <span className="font-mono font-semibold tabular-nums">
-                    {formatProfileStatCount(otherProfile.connectionsCount ?? 0)}
-                  </span>
-                  <span className="text-muted">connections</span>
-                </div>
-                <div className="inline-flex items-baseline gap-1.5 text-ink">
-                  <span className="font-mono font-semibold tabular-nums">
-                    {formatProfileStatCount(otherProfile.profile.interests.length)}
-                  </span>
-                  <span className="text-muted">interests</span>
-                </div>
-                <div className="inline-flex items-baseline gap-1.5 text-ink">
-                  <span className="font-mono font-semibold tabular-nums text-shutter">
-                    {otherProfile.compatibility.score}%
-                  </span>
-                  <span className="text-muted">match</span>
-                </div>
-              </>
-            ) : null}
-          </div>
-
-          {/* Row 3: Display Name, Quiet Metadata & Bio */}
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <p className="font-display text-base font-semibold text-ink">
-                {activeProfile.displayName}
-              </p>
-              <span className="text-xs text-muted">
-                {intentLabel}
-                {availabilityLabel ? ` · ${availabilityLabel}` : ''}
-                {isOwnProfile && accountBundle?.privacy.profileVisibility
-                  ? ` · ${accountBundle.privacy.profileVisibility.replace(/_/g, ' ')}`
-                  : ''}
-              </span>
-            </div>
-
-            <p className="text-sm text-ink-secondary leading-relaxed max-w-xl whitespace-pre-line">
-              {activeProfile.bio ||
-                (isOwnProfile
-                  ? 'Add a short bio so people know what kind of photobooth sessions you enjoy.'
-                  : 'No bio added yet.')}
-            </p>
-
-            {!isOwnProfile && otherProfile && otherProfile.sharedInterests.length > 0 ? (
-              <p className="text-xs text-muted pt-0.5 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-shutter shrink-0" aria-hidden="true" />
-                <span>
-                  Shared sparks:{' '}
-                  <strong className="font-medium text-ink">
-                    {otherProfile.sharedInterests
-                      .slice(0, 4)
-                      .map((i) => i.label)
-                      .join(', ')}
-                  </strong>
-                  {otherProfile.sharedInterests.length > 4
-                    ? ` +${otherProfile.sharedInterests.length - 4}`
-                    : ''}
-                </span>
-              </p>
-            ) : null}
-          </div>
-        </div>
-      </section>
+      {/* Unified Phase 12 ProfileCanvas (Exact Same Renderer Used in Customization Studio Live Preview) */}
+      <ProfileCanvas
+        profile={activeProfile}
+        customization={activeCustomization}
+        isOwnProfile={isOwnProfile}
+        sharedInterests={!isOwnProfile && otherProfile ? otherProfile.sharedInterests : []}
+        compatibilityScore={
+          !isOwnProfile && otherProfile ? otherProfile.compatibility.score : null
+        }
+        profileVisibilityLabel={
+          isOwnProfile && accountBundle?.privacy.profileVisibility
+            ? accountBundle.privacy.profileVisibility.replace(/_/g, ' ')
+            : null
+        }
+        headerActions={headerActionsNode}
+        onAvatarClick={isOwnProfile ? () => openEditModal('details') : undefined}
+        onOpenPhoto={(photoId) => setActivePhotoId(photoId)}
+        onOpenAlbum={isOwnProfile ? () => navigate('/gallery') : undefined}
+      />
 
       {/* Instagram-Style Photo Highlights Strip (Real Photos Only — Zero Clutter) */}
       {isOwnProfile || sharedGridPhotos.length > 0 ? (
@@ -1281,6 +1268,95 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
               Removing a connection does not block either account. You can reconnect later if you
               both choose to.
             </p>
+          </Modal>
+
+          <Modal
+            open={messageRequestOpen}
+            onClose={() => {
+              if (socialBusy !== 'message-request') setMessageRequestOpen(false);
+            }}
+            title={`Message ${otherProfile.profile.displayName}`}
+            description={`You are not yet mutual connections with @${otherProfile.profile.username}. Send a message request to start chatting.`}
+          >
+            <form
+              onSubmit={async (e: FormEvent) => {
+                e.preventDefault();
+                const trimmed = messageRequestText.trim();
+                if (!trimmed) {
+                  setMessageRequestError('Write a brief introductory message.');
+                  return;
+                }
+                setMessageRequestError('');
+                setSocialBusy('message-request');
+                try {
+                  const res = await apiFetch<{
+                    outcome: 'request_sent' | 'direct_conversation' | 'request_accepted';
+                    conversationId?: string;
+                  }>('/api/messages/requests', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      targetUserId: otherProfile.userId,
+                      message: trimmed,
+                    }),
+                  });
+                  setMessageRequestOpen(false);
+                  if (res.conversationId) {
+                    pushToast({
+                      tone: 'success',
+                      title: 'Conversation opened',
+                    });
+                    navigate(`/messages/${res.conversationId}`);
+                  } else {
+                    pushToast({
+                      tone: 'success',
+                      title: `Message request sent to @${otherProfile.profile.username}`,
+                      description: 'They can accept or decline it in their Messages inbox.',
+                    });
+                  }
+                } catch (err) {
+                  setMessageRequestError(
+                    err instanceof Error ? err.message : 'Unable to send message request.'
+                  );
+                } finally {
+                  setSocialBusy(null);
+                }
+              }}
+              className="space-y-4"
+            >
+              <Textarea
+                label="Introductory message"
+                placeholder={`Say hi to ${otherProfile.profile.displayName}...`}
+                maxLength={MAX_MESSAGE_REQUEST_LENGTH}
+                value={messageRequestText}
+                onChange={(e) => setMessageRequestText(e.target.value)}
+                disabled={socialBusy === 'message-request'}
+                helperText={`${messageRequestText.trim().length} / ${MAX_MESSAGE_REQUEST_LENGTH} characters · Respects their messaging privacy settings.`}
+              />
+
+              {messageRequestError ? (
+                <Alert tone="danger" title="Could not send message request">
+                  {messageRequestError}
+                </Alert>
+              ) : null}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  variant="ghost"
+                  disabled={socialBusy === 'message-request'}
+                  onClick={() => setMessageRequestOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  loading={socialBusy === 'message-request'}
+                  icon={<Send className="w-4 h-4" />}
+                >
+                  Send Request
+                </Button>
+              </div>
+            </form>
           </Modal>
         </>
       ) : null}

@@ -22,6 +22,7 @@ export const VALID_REPORT_TARGET_TYPES = [
   'connection',
   'session',
   'shared_media',
+  'message',
   'privacy_violation',
   'other',
 ] as const;
@@ -33,6 +34,7 @@ export const REPORT_TARGET_TYPE_LABELS: Record<ReportTargetType, string> = {
   connection: 'Connection',
   session: 'Live Session',
   shared_media: 'Shared Media',
+  message: 'Direct Message',
   privacy_violation: 'Privacy Violation',
   other: 'Other',
 };
@@ -121,6 +123,8 @@ export interface ValidatedSafetyReportInput {
   sessionId: string | null;
   photoId: string | null;
   shareId: string | null;
+  conversationId?: string | null;
+  messageId?: string | null;
 }
 
 export function validateSafetyReportInput(raw: unknown): {
@@ -201,6 +205,14 @@ export function validateSafetyReportInput(raw: unknown): {
   if (!shareCheck.ok) {
     return { valid: false, code: 'INVALID_REPORT', error: shareCheck.error };
   }
+  const conversationCheck = parseOptionalUuid('conversationId', input.conversationId);
+  if (!conversationCheck.ok) {
+    return { valid: false, code: 'INVALID_REPORT', error: conversationCheck.error };
+  }
+  const messageCheck = parseOptionalUuid('messageId', input.messageId);
+  if (!messageCheck.ok) {
+    return { valid: false, code: 'INVALID_REPORT', error: messageCheck.error };
+  }
 
   return {
     valid: true,
@@ -212,6 +224,8 @@ export function validateSafetyReportInput(raw: unknown): {
       sessionId: sessionCheck.id,
       photoId: photoCheck.id,
       shareId: shareCheck.id,
+      conversationId: conversationCheck.id,
+      messageId: messageCheck.id,
     },
   };
 }

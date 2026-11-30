@@ -294,16 +294,27 @@ export function ReportUserModal({
   sessionId = null,
   photoId = null,
   shareId = null,
+  conversationId = null,
+  messageId = null,
   onClose,
   onSubmitted,
 }: {
   open: boolean;
   targetUsername: string | null;
   targetDisplayName: string;
-  targetType?: 'profile' | 'connection' | 'session' | 'shared_media' | 'privacy_violation' | 'other';
+  targetType?:
+    | 'profile'
+    | 'connection'
+    | 'session'
+    | 'shared_media'
+    | 'message'
+    | 'privacy_violation'
+    | 'other';
   sessionId?: string | null;
   photoId?: string | null;
   shareId?: string | null;
+  conversationId?: string | null;
+  messageId?: string | null;
   onClose: () => void;
   onSubmitted: (blocked: boolean) => void;
 }) {
@@ -343,6 +354,8 @@ export function ReportUserModal({
           sessionId: sessionId || undefined,
           photoId: photoId || undefined,
           shareId: shareId || undefined,
+          conversationId: conversationId || undefined,
+          messageId: messageId || undefined,
         }),
       });
       pushToast({
@@ -371,11 +384,13 @@ export function ReportUserModal({
       description={`Submit a confidential safety report regarding @${targetUsername ?? ''}.`}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {sessionId || photoId || shareId ? (
+        {sessionId || photoId || shareId || conversationId || messageId ? (
           <Alert tone="info" title="Evidence reference attached">
             {sessionId
               ? 'This report automatically includes a server-verified reference to your active session.'
-              : 'This report automatically includes a server-verified reference to this shared photo so moderators can review and revoke access if needed.'}
+              : conversationId || messageId
+                ? 'This report automatically includes a server-verified reference to this conversation so moderators can review the reported message.'
+                : 'This report automatically includes a server-verified reference to this shared photo so moderators can review and revoke access if needed.'}
           </Alert>
         ) : null}
 

@@ -3,6 +3,7 @@ import {
   Ban,
   Check,
   Flag,
+  MessageCircle,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -110,6 +111,7 @@ export function ConnectionsPage() {
   const [loading, setLoading] = useState(() => !initialConns);
   const [error, setError] = useState('');
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
+  const [messageBusyUserId, setMessageBusyUserId] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
 
   const [removeTarget, setRemoveTarget] = useState<EstablishedConnectionData | null>(null);
@@ -243,6 +245,25 @@ export function ConnectionsPage() {
       });
     } finally {
       setFavoriteBusyId(null);
+    }
+  };
+
+  const handleOpenMessage = async (conn: EstablishedConnectionData) => {
+    setMessageBusyUserId(conn.otherUserId);
+    try {
+      const res = await apiFetch<{ conversation: { id: string } }>('/api/messages/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId: conn.otherUserId }),
+      });
+      navigate(`/messages/${res.conversation.id}`);
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Could not open conversation',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setMessageBusyUserId(null);
     }
   };
 
@@ -573,6 +594,15 @@ export function ConnectionsPage() {
                     <Button
                       size="sm"
                       variant="primary"
+                      icon={<MessageCircle className="w-3.5 h-3.5" />}
+                      loading={messageBusyUserId === conn.otherUserId}
+                      onClick={() => void handleOpenMessage(conn)}
+                    >
+                      Message
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
                       icon={<Video className="w-3.5 h-3.5" />}
                       onClick={() =>
                         setInviteSessionTarget({
@@ -585,7 +615,7 @@ export function ConnectionsPage() {
                     </Button>
                     <Button
                       size="sm"
-                      variant="secondary"
+                      variant="ghost"
                       aria-label={`View profile of ${conn.profile.displayName}`}
                       onMouseEnter={() => prefetchProfile(conn.profile.username)}
                       onFocus={() => prefetchProfile(conn.profile.username)}

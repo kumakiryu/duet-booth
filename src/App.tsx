@@ -35,6 +35,12 @@ const StudioPage = lazy(() =>
 const ModerationPage = lazy(() =>
   import('./pages/ModerationPage').then((m) => ({ default: m.ModerationPage }))
 );
+const MessagesPage = lazy(() =>
+  import('./pages/MessagesPage').then((m) => ({ default: m.MessagesPage }))
+);
+const ProfileCustomizePage = lazy(() =>
+  import('./pages/ProfileCustomizePage').then((m) => ({ default: m.ProfileCustomizePage }))
+);
 
 const PUBLIC_SCREENS = new Set<ScreenId>([
   'landing',
@@ -53,6 +59,7 @@ const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
   'connections',
   'connection-requests',
   'connection-session',
+  'messages',
   'photobooth',
   'camera-setup',
   'photobooth-live',
@@ -60,6 +67,7 @@ const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
   'photo-gallery',
   'profile',
   'user-profile',
+  'profile-customize',
   'moderation',
 ]);
 
@@ -69,6 +77,7 @@ const SOCIAL_RESTRICTED_SCREENS = new Set<ScreenId>([
   'connections',
   'connection-requests',
   'connection-session',
+  'messages',
   'photobooth',
   'camera-setup',
   'photobooth-live',
@@ -281,6 +290,8 @@ function ActiveScreen() {
       return <ConnectionRequestsPage />;
     case 'connection-session':
       return <ConnectionSessionPage sessionId={route.params.id ?? 'preview'} />;
+    case 'messages':
+      return <MessagesPage initialConversationId={route.params.conversationId} />;
     case 'photobooth':
       return <PhotoboothHubPage />;
     case 'camera-setup':
@@ -295,6 +306,8 @@ function ActiveScreen() {
       return <ProfilePage />;
     case 'user-profile':
       return <ProfilePage targetUsername={route.params.username} />;
+    case 'profile-customize':
+      return <ProfileCustomizePage />;
     case 'settings':
       return <SettingsPage />;
     case 'privacy-center':

@@ -5,6 +5,12 @@ import type {
   SessionInvitationStatus,
   SessionStatus,
 } from '../../lib/session';
+import type {
+  ConversationThemeId,
+  MessageReactionSummary,
+  MessageType,
+} from '../../lib/messaging';
+import type { MessageItem, MessagingUnreadSummary } from '../messaging/types';
 
 export function isTerminalSessionStatus(status: SessionStatus): boolean {
   return status === 'ended' || status === 'failed' || status === 'expired';
@@ -144,7 +150,85 @@ export type ServerWsEvent =
       text: string;
       createdAt: string;
     }
-  | { type: 'error'; code: string; error: string; sessionId?: string };
+  | {
+      type: 'message:created';
+      conversationId: string;
+      message: MessageItem;
+    }
+  | {
+      type: 'message:acknowledged';
+      conversationId: string;
+      idempotencyKey: string | null;
+      deduplicated: boolean;
+      message: MessageItem;
+    }
+  | {
+      type: 'message:updated';
+      conversationId: string;
+      message: MessageItem;
+    }
+  | {
+      type: 'message:deleted';
+      conversationId: string;
+      messageId: string;
+      scope: 'me' | 'everyone';
+      deletedForEveryoneAt: string | null;
+    }
+  | {
+      type: 'message:reaction_updated';
+      conversationId: string;
+      messageId: string;
+      reactions: MessageReactionSummary[];
+    }
+  | {
+      type: 'message:read';
+      conversationId: string;
+      readerUserId: string;
+      lastReadMessageId: string | null;
+      lastReadAt: string;
+    }
+  | {
+      type: 'message:typing';
+      conversationId: string;
+      fromUserId: string;
+      serverTime: number;
+    }
+  | {
+      type: 'message:typing_stopped';
+      conversationId: string;
+      fromUserId: string;
+      serverTime: number;
+    }
+  | {
+      type: 'conversation:updated';
+      conversationId: string;
+      lastMessageId?: string;
+      lastMessageAt?: string;
+      lastMessagePreview?: string;
+      lastMessageType?: MessageType;
+      unreadCount?: number;
+      isMuted?: boolean;
+      theme?: ConversationThemeId;
+      isBlocked?: boolean;
+    }
+  | {
+      type: 'conversation:unread_updated';
+      summary: MessagingUnreadSummary;
+    }
+  | {
+      type: 'message_request:updated';
+      event: 'created' | 'accepted' | 'declined' | 'canceled';
+      requestId?: string;
+      conversationId?: string | null;
+    }
+  | {
+      type: 'error';
+      code: string;
+      error: string;
+      sessionId?: string;
+      conversationId?: string;
+      idempotencyKey?: string | null;
+    };
 
 export interface SessionChatMessage {
   messageId: string;

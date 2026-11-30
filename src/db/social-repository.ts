@@ -31,6 +31,8 @@ import {
   type RelationshipState,
   type ReportCategory,
 } from '../lib/discovery.ts';
+import type { ResolvedProfileCustomization } from '../lib/profile-customization.ts';
+import { getResolvedProfileCustomizationForViewer } from './profile-customization-repository.ts';
 
 export interface DiscoveryCardItem {
   userId: string;
@@ -46,6 +48,7 @@ export interface DiscoveryCardItem {
 export interface DetailedProfileView extends DiscoveryCardItem {
   isSelf: boolean;
   connectionsCount: number;
+  customization: ResolvedProfileCustomization;
 }
 
 export interface ConnectionRequestView {
@@ -624,10 +627,20 @@ export async function getDetailedPublicProfile(
         (target.allowSessionInvitesFrom === 'compatible_matches' &&
           compatibility.sharedInterestIds.length > 0));
 
+    const customization = await getResolvedProfileCustomizationForViewer(target.userId, viewerId, {
+      isSelf,
+      isConnection: Boolean(connectionId),
+      profileVisibility: target.profileVisibility as
+        | 'eligible_discovery'
+        | 'connections_only'
+        | 'hidden',
+    });
+
     return {
       userId: target.userId,
       isSelf,
       connectionsCount: connCountRow?.count ?? 0,
+      customization,
       profile,
       compatibility,
       sharedInterests,

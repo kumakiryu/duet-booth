@@ -260,7 +260,18 @@ export type ClientWsMessage =
   | { type: 'session:leave'; sessionId: string; reason?: string }
   | { type: 'random_match:join' }
   | { type: 'random_match:leave' }
-  | { type: 'session:chat'; sessionId: string; text: string; clientMessageId?: string };
+  | { type: 'session:chat'; sessionId: string; text: string; clientMessageId?: string }
+  | {
+      type: 'message:send';
+      conversationId: string;
+      text?: string;
+      photoId?: string;
+      replyToMessageId?: string;
+      idempotencyKey?: string;
+    }
+  | { type: 'message:typing'; conversationId: string }
+  | { type: 'message:typing_stopped'; conversationId: string }
+  | { type: 'message:read'; conversationId: string; upToMessageId?: string };
 
 export type ParsedWsResult =
   | { ok: true; message: ClientWsMessage }
@@ -519,6 +530,139 @@ export function parseClientWsMessage(rawText: string): ParsedWsResult {
           sessionId: obj.sessionId,
           text: cleanedText,
           clientMessageId,
+        },
+      };
+    }
+
+    case 'message:send': {
+      if (typeof obj.conversationId !== 'string' || !UUID_RE.test(obj.conversationId)) {
+        return {
+          ok: false,
+          code: 'INVALID_CONVERSATION_ID',
+          error: 'Valid conversationId UUID is required.',
+        };
+      }
+      const hasPhoto = typeof obj.photoId === 'string' && obj.photoId.trim().length > 0;
+      if (obj.photoId !== undefined && obj.photoId !== null && obj.photoId !== '') {
+        if (typeof obj.photoId !== 'string' || !UUID_RE.test(obj.photoId.trim())) {
+          return { ok: false, code: 'INVALID_PHOTO_ID', error: 'Valid photoId UUID is required.' };
+        }
+      }
+      let cleanedText: string | undefined;
+      if (obj.text !== undefined && obj.text !== null) {
+        if (typeof obj.text !== 'string') {
+          return { ok: false, code: 'INVALID_MESSAGE_TEXT', error: 'Message text must be a string.' };
+        }
+        cleanedText = obj.text.replace(/\0/g, '').replace(/\r\n?/g, '\n').trim();
+        if (cleanedText.length > 2000) {
+          return {
+            ok: false,
+            code: 'INVALID_MESSAGE_TEXT',
+            error: 'Message cannot exceed 2,000 characters.',
+          };
+        }
+      }
+      if (!hasPhoto && (!cleanedText || cleanedText.length === 0)) {
+        return {
+          ok: false,
+          code: 'EMPTY_MESSAGE',
+          error: 'Message text or a photo attachment is required.',
+        };
+      }
+      let replyToMessageId: string | undefined;
+      if (
+        obj.replyToMessageId !== undefined &&
+        obj.replyToMessageId !== null &&
+        obj.replyToMessageId !== ''
+      ) {
+        if (typeof obj.replyToMessageId !== 'string' || !UUID_RE.test(obj.replyToMessageId.trim())) {
+          return {
+            ok: false,
+            code: 'INVALID_REPLY_ID',
+            error: 'Valid replyToMessageId UUID is required.',
+          };
+        }
+        replyToMessageId = obj.replyToMessageId.trim();
+      }
+      let idempotencyKey: string | undefined;
+      if (
+        obj.idempotencyKey !== undefined &&
+        obj.idempotencyKey !== null &&
+        obj.idempotencyKey !== ''
+      ) {
+        if (
+          typeof obj.idempotencyKey !== 'string' ||
+          obj.idempotencyKey.trim().length > 64 ||
+          !/^[a-zA-Z0-9._:-]+$/.test(obj.idempotencyKey.trim())
+        ) {
+          return {
+            ok: false,
+            code: 'INVALID_IDEMPOTENCY_KEY',
+            error: 'Invalid idempotencyKey format.',
+          };
+        }
+        idempotencyKey = obj.idempotencyKey.trim();
+      }
+      return {
+        ok: true,
+        message: {
+          type: 'message:send',
+          conversationId: obj.conversationId,
+          text: cleanedText,
+          photoId: hasPhoto ? (obj.photoId as string).trim() : undefined,
+          replyToMessageId,
+          idempotencyKey,
+        },
+      };
+    }
+
+    case 'message:typing':
+    case 'message:typing_stopped': {
+      if (typeof obj.conversationId !== 'string' || !UUID_RE.test(obj.conversationId)) {
+        return {
+          ok: false,
+          code: 'INVALID_CONVERSATION_ID',
+          error: 'Valid conversationId UUID is required.',
+        };
+      }
+      return {
+        ok: true,
+        message: {
+          type,
+          conversationId: obj.conversationId,
+        },
+      };
+    }
+
+    case 'message:read': {
+      if (typeof obj.conversationId !== 'string' || !UUID_RE.test(obj.conversationId)) {
+        return {
+          ok: false,
+          code: 'INVALID_CONVERSATION_ID',
+          error: 'Valid conversationId UUID is required.',
+        };
+      }
+      let upToMessageId: string | undefined;
+      if (
+        obj.upToMessageId !== undefined &&
+        obj.upToMessageId !== null &&
+        obj.upToMessageId !== ''
+      ) {
+        if (typeof obj.upToMessageId !== 'string' || !UUID_RE.test(obj.upToMessageId.trim())) {
+          return {
+            ok: false,
+            code: 'INVALID_MESSAGE_ID',
+            error: 'Valid upToMessageId UUID is required.',
+          };
+        }
+        upToMessageId = obj.upToMessageId.trim();
+      }
+      return {
+        ok: true,
+        message: {
+          type: 'message:read',
+          conversationId: obj.conversationId,
+          upToMessageId,
         },
       };
     }
