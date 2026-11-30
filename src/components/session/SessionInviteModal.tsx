@@ -67,10 +67,10 @@ export function SessionInviteModal({
     <Modal
       open={open}
       onClose={handleClose}
-      title={`Invite ${targetDisplayName} to a Real-Time Session`}
+      title={`Invite ${targetDisplayName} to the Photobooth`}
       description={
         targetUsername
-          ? `Start a private 1-on-1 real-time WebRTC session with @${targetUsername}.`
+          ? `Start a private 1-on-1 live photobooth session with @${targetUsername}.`
           : undefined
       }
       footer={

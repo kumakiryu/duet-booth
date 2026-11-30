@@ -48,6 +48,109 @@ export function computeCoverCropRect(
   return { sx: 0, sy, sw: sourceWidth, sh };
 }
 
+export type DualSplitOrientation = 'auto' | 'side_by_side' | 'stacked';
+
+function aspectRetentionScore(sourceAspect: number, targetAspect: number): number {
+  if (sourceAspect <= 0 || targetAspect <= 0) return 0;
+  return Math.min(sourceAspect / targetAspect, targetAspect / sourceAspect);
+}
+
+/**
+ * Picks the dual-participant slot split orientation ('side_by_side' or 'stacked').
+ * In 'auto' mode, compares how much of both participants' camera frames is preserved
+ * without cropping so landscape webcams in square/portrait slots are not sliced into
+ * narrow vertical slits, while portrait mobile cameras keep side-by-side naturally.
+ */
+export function resolveDualSlotSplit(
+  slotWidth: number,
+  slotHeight: number,
+  localAspect: number,
+  remoteAspect: number,
+  preference: DualSplitOrientation = 'auto'
+): 'side_by_side' | 'stacked' {
+  if (preference === 'side_by_side' || preference === 'stacked') {
+    return preference;
+  }
+  if (slotWidth <= 0 || slotHeight <= 0) {
+    return 'side_by_side';
+  }
+  const safeLocal = localAspect > 0 ? localAspect : 16 / 9;
+  const safeRemote = remoteAspect > 0 ? remoteAspect : safeLocal;
+
+  const sideTargetAspect = (slotWidth / 2) / slotHeight;
+  const stackedTargetAspect = slotWidth / (slotHeight / 2);
+
+  const sideScore =
+    (aspectRetentionScore(safeLocal, sideTargetAspect) +
+      aspectRetentionScore(safeRemote, sideTargetAspect)) /
+    2;
+  const stackedScore =
+    (aspectRetentionScore(safeLocal, stackedTargetAspect) +
+      aspectRetentionScore(safeRemote, stackedTargetAspect)) /
+    2;
+
+  // Prefer side-by-side on close ties; switch to stacked when it preserves noticeably more frame
+  return stackedScore > sideScore + 0.08 ? 'stacked' : 'side_by_side';
+}
+
+export interface PreviewCropGuide {
+  readonly leftPct: number;
+  readonly topPct: number;
+  readonly widthPct: number;
+  readonly heightPct: number;
+  readonly targetAspect: number;
+  readonly resolvedSplit: 'side_by_side' | 'stacked' | 'single';
+}
+
+/**
+ * Computes the exact center crop window inside the live camera preview tile so
+ * participants see the true safe framing area before the shutter fires.
+ */
+export function computePreviewCropGuide(params: {
+  previewAspect: number;
+  slotWidth: number;
+  slotHeight: number;
+  mode: 'dual' | 'solo';
+  dualSplit?: DualSplitOrientation;
+  peerAspect?: number;
+}): PreviewCropGuide {
+  const previewAspect = params.previewAspect > 0 ? params.previewAspect : 16 / 9;
+  const slotW = params.slotWidth > 0 ? params.slotWidth : 4;
+  const slotH = params.slotHeight > 0 ? params.slotHeight : 3;
+
+  let resolvedSplit: 'side_by_side' | 'stacked' | 'single' = 'single';
+  let targetAspect = slotW / slotH;
+
+  if (params.mode === 'dual') {
+    resolvedSplit = resolveDualSlotSplit(
+      slotW,
+      slotH,
+      previewAspect,
+      params.peerAspect && params.peerAspect > 0 ? params.peerAspect : previewAspect,
+      params.dualSplit ?? 'auto'
+    );
+    targetAspect =
+      resolvedSplit === 'stacked' ? slotW / (slotH / 2) : (slotW / 2) / slotH;
+  }
+
+  let widthPct = 100;
+  let heightPct = 100;
+  if (previewAspect > targetAspect) {
+    widthPct = Math.max(12, Math.min(100, (targetAspect / previewAspect) * 100));
+  } else if (targetAspect > previewAspect) {
+    heightPct = Math.max(12, Math.min(100, (previewAspect / targetAspect) * 100));
+  }
+
+  return {
+    leftPct: (100 - widthPct) / 2,
+    topPct: (100 - heightPct) / 2,
+    widthPct,
+    heightPct,
+    targetAspect,
+    resolvedSplit,
+  };
+}
+
 export interface SlotCompositionPlan {
   readonly slotIndex: number;
   readonly label: string;
@@ -167,6 +270,7 @@ export class PhotoCompositionService {
     layoutId: PhotoboothLayoutId;
     shots: readonly ShotSlotState[];
     darkroomStyle?: boolean;
+    dualSplit?: DualSplitOrientation;
   }): Promise<CompositionResult> {
     const planSummary = buildCompositionPlan(params.layoutId, params.shots);
     const { layout, plans, populatedSlotCount, missingSlotIndices, includesRemoteFrames } =
@@ -213,18 +317,39 @@ export class PhotoCompositionService {
         ctx.fillRect(dx, dy, dw, dh);
 
         if (slotPlan.status === 'dual' && shot?.localFrame && shot.remotePreviewFrame) {
-          // Compose both participants cleanly side-by-side inside the shot slot with a crisp 4px seam
+          // Compose both participants cleanly inside the shot slot with a crisp 4px seam
           const seam = 4;
-          const halfW = Math.floor((dw - seam) / 2);
           try {
             const [localImg, remoteImg] = await Promise.all([
               loadImageFromUrl(shot.localFrame.objectUrl),
               loadImageFromUrl(shot.remotePreviewFrame.objectUrl),
             ]);
-            drawCoverImage(ctx, localImg, dx, dy, halfW, dh);
-            drawCoverImage(ctx, remoteImg, dx + halfW + seam, dy, dw - halfW - seam, dh);
-            ctx.fillStyle = bgColor;
-            ctx.fillRect(dx + halfW, dy, seam, dh);
+            const localAspect =
+              (localImg.naturalWidth || localImg.width || 16) /
+              Math.max(1, localImg.naturalHeight || localImg.height || 9);
+            const remoteAspect =
+              (remoteImg.naturalWidth || remoteImg.width || 16) /
+              Math.max(1, remoteImg.naturalHeight || remoteImg.height || 9);
+            const splitDir = resolveDualSlotSplit(
+              dw,
+              dh,
+              localAspect,
+              remoteAspect,
+              params.dualSplit ?? 'auto'
+            );
+            if (splitDir === 'stacked') {
+              const halfH = Math.floor((dh - seam) / 2);
+              drawCoverImage(ctx, localImg, dx, dy, dw, halfH);
+              drawCoverImage(ctx, remoteImg, dx, dy + halfH + seam, dw, dh - halfH - seam);
+              ctx.fillStyle = bgColor;
+              ctx.fillRect(dx, dy + halfH, dw, seam);
+            } else {
+              const halfW = Math.floor((dw - seam) / 2);
+              drawCoverImage(ctx, localImg, dx, dy, halfW, dh);
+              drawCoverImage(ctx, remoteImg, dx + halfW + seam, dy, dw - halfW - seam, dh);
+              ctx.fillStyle = bgColor;
+              ctx.fillRect(dx + halfW, dy, seam, dh);
+            }
           } catch {
             this.drawMissingSlot(ctx, dx, dy, dw, dh, slotPlan.slotIndex, 'Frame decode failed', inkColor);
           }

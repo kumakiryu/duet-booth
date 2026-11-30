@@ -10,6 +10,7 @@ import {
   Clock,
   Flag,
   FlipHorizontal2,
+  Maximize2,
   Mic,
   MicOff,
   Moon,
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Shuffle,
   Sun,
   Users,
   Video,
@@ -49,10 +51,13 @@ import { useSignaling } from '../components/session/SignalingProvider';
 import {
   isTerminalSessionStatus,
   type IceConfigData,
+  type SessionChatMessage,
   type SessionDetailData,
   type SessionsOverviewData,
   type WebRtcDiagnostics,
 } from '../components/session/types';
+import { SessionChatPanel } from '../components/session/SessionChatPanel';
+import { validateSessionChatMessage } from '../lib/random-match';
 import {
   LocalMediaController,
   type MediaPermissionSnapshot,
@@ -71,10 +76,14 @@ import {
   PhotoCaptureService,
   PhotoResourceRegistry,
 } from '../lib/photobooth/photo-capture';
-import { PhotoCompositionService } from '../lib/photobooth/composition';
+import {
+  PhotoCompositionService,
+  type DualSplitOrientation,
+} from '../lib/photobooth/composition';
 import { SyncCaptureCoordinator } from '../lib/photobooth/sync-coordinator';
 import type { CaptureSequenceSnapshot } from '../lib/photobooth/types';
 import { PhotoboothCapturePanel } from '../components/photobooth/PhotoboothCapturePanel';
+import { CameraFramingGuide } from '../components/photobooth/CameraFramingGuide';
 import {
   buildStudioPayloadFromCapture,
   saveStudioHandoffSession,
@@ -94,50 +103,48 @@ function useSessionSubNav(): readonly SubNavLink[] {
 function formatSessionStatusLabel(status: SessionStatus): string {
   switch (status) {
     case 'invitation_pending':
-      return 'Invitation Pending';
+      return 'Invite Pending';
     case 'invitation_accepted':
-      return 'Accepted · Preparing';
+      return 'Getting Ready';
     case 'ready':
-      return 'Ready for Consent';
+      return 'Getting Ready';
     case 'connecting':
-      return 'Connecting P2P';
+      return 'Connecting...';
     case 'connected':
       return 'Connected';
     case 'reconnecting':
-      return 'Reconnecting';
+      return 'Reconnecting...';
     case 'ended':
-      return 'Ended';
+      return 'Session Ended';
     case 'failed':
-      return 'Connection Failed';
+      return 'Connection Lost';
     case 'expired':
-      return 'Expired';
+      return 'Invite Expired';
   }
 }
 
 function formatEndReason(reason: string | null): string {
   switch (reason) {
     case 'participant_left':
-      return 'A participant left the session.';
+      return 'Someone left the session.';
     case 'invitation_declined':
-      return 'The session invitation was declined.';
+      return 'The invite was declined.';
     case 'invitation_canceled':
-      return 'The session invitation was canceled by the sender.';
+      return 'The invite was canceled.';
     case 'invitation_expired':
-      return 'The 60-second invitation window expired without a response.';
+      return 'The invite expired before anyone joined.';
     case 'session_timeout':
-      return 'The session reached its maximum duration and closed automatically.';
+      return 'This session reached its time limit and closed.';
     case 'reconnect_timeout':
-      return 'Peer did not reconnect within the 15-second reconnection window.';
+      return 'Connection was lost and could not reconnect in time.';
     case 'blocked':
-      return 'Session terminated immediately due to a safety block.';
+      return 'Session ended right away.';
     case 'account_deleted':
-      return 'Session ended because a participant account was removed.';
+      return 'Session ended because an account is no longer active.';
     case 'connection_failed':
-      return 'Peer-to-peer WebRTC transport could not be established.';
+      return 'Could not establish a video connection.';
     default:
-      return reason
-        ? `Session closed (${reason.replace(/_/g, ' ')}).`
-        : 'Session closed cleanly.';
+      return 'Session closed cleanly.';
   }
 }
 
@@ -147,22 +154,19 @@ function formatMediaPermissionLabel(
   enabled: boolean
 ): { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' } {
   if (state === 'requesting') {
-    return { label: `Requesting ${kind.toLowerCase()}...`, tone: 'warning' };
+    return { label: `Turning on...`, tone: 'warning' };
   }
   if (state === 'denied') {
-    return { label: 'Permission Denied', tone: 'danger' };
+    return { label: 'Blocked', tone: 'danger' };
   }
   if (state === 'unavailable') {
-    return { label: 'Device Unavailable', tone: 'danger' };
+    return { label: 'Not found', tone: 'danger' };
   }
   if (enabled) {
-    return { label: kind === 'Camera' ? 'Granted · Live' : 'Granted · Active', tone: 'success' };
-  }
-  if (state === 'granted') {
-    return { label: kind === 'Camera' ? 'Granted · Off' : 'Granted · Muted', tone: 'neutral' };
+    return { label: kind === 'Camera' ? 'On' : 'On', tone: 'success' };
   }
   return {
-    label: kind === 'Camera' ? 'Off · Default Disabled' : 'Muted · Default Disabled',
+    label: kind === 'Camera' ? 'Off' : 'Muted',
     tone: 'neutral',
   };
 }
@@ -173,31 +177,28 @@ function formatTransportStatus(
   diag: WebRtcDiagnostics
 ): { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' } {
   if (isTerminalSessionStatus(sessionStatus)) {
-    return { label: 'Closed · Tracks Released', tone: 'neutral' };
+    return { label: 'Ended', tone: 'neutral' };
   }
   if (!bothConsented) {
-    return { label: 'Blocked · Awaiting Mutual Consent', tone: 'neutral' };
+    return { label: 'Waiting to join', tone: 'neutral' };
   }
   if (diag.peerConnectionState === 'connected') {
-    return {
-      label: diag.usingRelay ? 'Connected · TURN Relay (DTLS)' : 'Connected · Direct P2P (DTLS)',
-      tone: 'success',
-    };
+    return { label: 'Live', tone: 'success' };
   }
   if (diag.peerConnectionState === 'failed' || diag.iceConnectionState === 'failed') {
-    return { label: 'ICE Failed · Retry Available', tone: 'danger' };
+    return { label: 'Connection failed', tone: 'danger' };
   }
   if (
     sessionStatus === 'reconnecting' ||
     diag.peerConnectionState === 'disconnected' ||
     diag.iceConnectionState === 'disconnected'
   ) {
-    return { label: 'Reconnecting ICE...', tone: 'warning' };
+    return { label: 'Reconnecting...', tone: 'warning' };
   }
   if (diag.peerConnectionState === 'connecting' || diag.peerConnectionState === 'new') {
-    return { label: 'Negotiating SDP / ICE...', tone: 'warning' };
+    return { label: 'Connecting...', tone: 'warning' };
   }
-  return { label: 'Idle · Ready to Negotiate', tone: 'neutral' };
+  return { label: 'Ready', tone: 'neutral' };
 }
 
 function toneTextClass(tone: 'neutral' | 'success' | 'warning' | 'danger'): string {
@@ -324,56 +325,38 @@ function SessionHubView() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       <PageHeader
-        kicker="Phase 4 · Real-Time WebRTC Transport"
-        title="Session Lobby"
-        description="Invite accepted mutual connections into a private 1-on-1 real-time WebRTC session with explicit camera & microphone consent."
+        title="Live Sessions"
+        description="Invite a connection into a private 1-on-1 room, or tap Random Match to talk live right away."
         subNav={subNav}
         action={
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<RefreshCw className="w-4 h-4" />}
-            onClick={() => void loadHub()}
-          >
-            Refresh
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Shuffle className="w-4 h-4" />}
+              onClick={() => navigate('/match')}
+            >
+              Random Match
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw className="w-4 h-4" />}
+              onClick={() => void loadHub()}
+            >
+              Refresh
+            </Button>
+          </div>
         }
       />
 
-      {/* Live Signaling Connection Summary */}
-      <Surface padding="md" className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-ink">
-            {wsStatus === 'connected' ? (
-              <Wifi className="w-5 h-5 text-success" aria-hidden="true" />
-            ) : (
-              <WifiOff className="w-5 h-5 text-warning" aria-hidden="true" />
-            )}
-          </div>
-          <div>
-            <p className="text-xs font-mono text-muted uppercase tracking-wide">
-              WebSocket Signaling Channel
-            </p>
-            <p className="text-sm font-medium text-ink capitalize">
-              {wsStatus === 'connected'
-                ? `Authenticated & Ready${wsRttMs !== null ? ` · ${wsRttMs} ms RTT` : ''}`
-                : wsStatus.replace(/_/g, ' ')}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-4 text-xs text-muted">
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-success" aria-hidden="true" />
-            Camera &amp; Mic off by default
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Clock className="w-4 h-4 text-shutter" aria-hidden="true" />
-            60s invite TTL
-          </span>
-        </div>
-      </Surface>
+      {wsStatus !== 'connected' ? (
+        <Alert tone="warning" title="Connecting to live updates...">
+          Live invite notifications are currently reconnecting.
+        </Alert>
+      ) : null}
 
       {error ? (
         <Alert tone="danger" title="Could not load sessions">
@@ -570,17 +553,20 @@ function SessionHubView() {
             {connections.length === 0 ? (
               <EmptyState
                 icon={<Users className="w-5 h-5" aria-hidden="true" />}
-                kicker="Mutual Connections Required"
-                title="Connect with someone before starting a session"
-                description="DuetBooth sessions are strictly 1-on-1 between mutually accepted adult connections. Discover members with shared interests to build your Connections list."
+                title="Connect with someone or try Random Match"
+                description="Invite any mutual connection to a live photobooth room, or tap Random Match to meet and talk with someone online right away."
                 action={
-                  <Button variant="primary" onClick={() => navigate('/discover')}>
-                    Explore Discover
+                  <Button
+                    variant="primary"
+                    icon={<Shuffle className="w-4 h-4" />}
+                    onClick={() => navigate('/match')}
+                  >
+                    Random Match
                   </Button>
                 }
                 secondaryAction={
-                  <Button variant="secondary" onClick={() => navigate('/connections')}>
-                    Manage Connections
+                  <Button variant="secondary" onClick={() => navigate('/discover')}>
+                    Explore Discover
                   </Button>
                 }
               />
@@ -671,7 +657,7 @@ function SessionHubView() {
 
 function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const { apiFetch, accountBundle, firebaseUser } = useAuth();
-  const { navigate } = useRouter();
+  const { route, navigate } = useRouter();
   const { pushToast } = useToast();
   const { isDarkroom, toggleTheme } = useTheme();
   const {
@@ -691,6 +677,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [peerReconnectingNotice, setPeerReconnectingNotice] = useState<string | null>(null);
   const [mirrorLocalPreview, setMirrorLocalPreview] = useState(true);
+  const [showFramingGuide, setShowFramingGuide] = useState(true);
+  const [dualSplit, setDualSplit] = useState<DualSplitOrientation>('auto');
   const [shutterFlash, setShutterFlash] = useState(false);
 
   // Local media permission controller + Phase 5 CameraDeviceManager (single permission & track system)
@@ -739,7 +727,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const [diagnostics, setDiagnostics] = useState<WebRtcDiagnostics>(() =>
     createInitialDiagnostics(null)
   );
-  const [showDiagnostics, setShowDiagnostics] = useState(true);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
 
@@ -754,9 +742,10 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const captureCoordinatorSessionIdRef = useRef<string | null>(null);
   const [captureSnap, setCaptureSnap] = useState<CaptureSequenceSnapshot | null>(null);
 
-  // Safety modals
+  // Safety modals & real-time room chat messages
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<SessionChatMessage[]>([]);
 
   const sessionRef = useRef<SessionDetailData | null>(null);
   sessionRef.current = session;
@@ -804,6 +793,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   }, [apiFetch, sessionId, cleanupHardwareAndTransport]);
 
   useEffect(() => {
+    setChatMessages([]);
     void loadSession();
   }, [loadSession]);
 
@@ -1040,6 +1030,28 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         } else {
           pendingSignalsRef.current.push({ type: 'webrtc:ice_restart' });
         }
+      } else if (event.type === 'session:chat' && event.sessionId === sessionId) {
+        setChatMessages((prev) => {
+          if (
+            prev.some(
+              (m) =>
+                m.messageId === event.messageId ||
+                (event.clientMessageId && m.clientMessageId === event.clientMessageId)
+            )
+          ) {
+            return prev;
+          }
+          return [
+            ...prev,
+            {
+              messageId: event.messageId,
+              clientMessageId: event.clientMessageId,
+              fromUserId: event.fromUserId,
+              text: event.text,
+              createdAt: event.createdAt,
+            },
+          ];
+        });
       } else if (event.type === 'error' && (!event.sessionId || event.sessionId === sessionId)) {
         pushToast({
           tone: 'error',
@@ -1202,9 +1214,9 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         if (!cancelled) {
           pushToast({
             tone: 'error',
-            title: 'WebRTC setup failed',
+            title: 'Connection setup failed',
             description:
-              err instanceof Error ? err.message : 'Unable to fetch ICE transport configuration.',
+              err instanceof Error ? err.message : 'Unable to start the live connection right now.',
           });
         }
       }
@@ -1342,10 +1354,10 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
       });
       pushToast({
         tone: 'success',
-        title: 'Session consent granted',
+        title: 'Joined photobooth',
         description: session.peer.mediaConsentGranted
-          ? 'Both participants consented — initiating WebRTC connection.'
-          : `Waiting for ${session.peer.profile.displayName} to grant consent.`,
+          ? 'Both ready — connecting your live room now.'
+          : `Waiting for ${session.peer.profile.displayName} to join.`,
       });
     } catch (err) {
       pushToast({
@@ -1428,6 +1440,64 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     }
   };
 
+  const handleSendChatMessage = useCallback(
+    (rawText: string) => {
+      if (!session || isTerminalSessionStatus(session.status)) return;
+      const checked = validateSessionChatMessage(rawText);
+      if (!checked.valid) {
+        pushToast({
+          tone: 'error',
+          title: 'Message not sent',
+          description: checked.error ?? 'Enter a valid message.',
+        });
+        return;
+      }
+
+      const clientMessageId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const sent = sendSignal({
+        type: 'session:chat',
+        sessionId: session.sessionId,
+        text: checked.value,
+        clientMessageId,
+      });
+
+      if (!sent) {
+        pushToast({
+          tone: 'error',
+          title: 'Chat reconnecting',
+          description: 'Wait a moment for live chat to reconnect and try again.',
+        });
+      }
+    },
+    [session, sendSignal, pushToast]
+  );
+
+  const handleNextMatch = async () => {
+    if (!session) {
+      navigate('/match?autostart=1');
+      return;
+    }
+    setActionBusy('next');
+    cleanupHardwareAndTransport();
+    if (!isTerminalSessionStatus(session.status)) {
+      sendSignal({ type: 'session:leave', sessionId: session.sessionId });
+      try {
+        await apiFetch(`/api/sessions/${encodeURIComponent(session.sessionId)}/terminate`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: 'participant_left' }),
+        });
+      } catch {
+        // Proceed straight to next match even if peer already ended the session
+      }
+    }
+    setActionBusy(null);
+    navigate('/match?autostart=1');
+  };
+
   if (loading) {
     return (
       <div className="space-y-6" aria-busy="true">
@@ -1491,37 +1561,43 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
           : 'neutral';
 
   const isTerminal = isTerminalSessionStatus(session.status);
+  const isRandomMatch =
+    route.searchParams.get('randomMatch') === '1' || session.invitationNote === 'Random Match';
   const inviteSecondsLeft = computeSecondsLeft(session.invitationExpiresAt, nowMs);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker={`Real-Time Session · With @${session.peer.profile.username}`}
-        title={`Session with ${session.peer.profile.displayName}`}
-        description="Private 1-on-1 WebRTC transport with explicit hardware consent, live connection diagnostics, and instant safety controls."
-        subNav={subNav}
+        title={`With ${session.peer.profile.displayName}`}
+        description={
+          isRandomMatch
+            ? `Random Match · @${session.peer.profile.username}`
+            : `@${session.peer.profile.username}`
+        }
         action={
           !isTerminal ? (
             <div className="flex flex-wrap items-center gap-2">
+              {isRandomMatch ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={actionBusy === 'next'}
+                  icon={<Shuffle className="w-4 h-4" />}
+                  onClick={() => void handleNextMatch()}
+                >
+                  Next Match
+                </Button>
+              ) : null}
               <Button
                 variant="secondary"
                 size="sm"
                 icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                 onClick={toggleTheme}
               >
-                {isDarkroom ? 'Studio Light' : 'Darkroom'}
+                {isDarkroom ? 'Light' : 'Darkroom'}
               </Button>
               <Button
-                variant="destructive"
-                size="sm"
-                loading={actionBusy === 'leave'}
-                icon={<PhoneOff className="w-4 h-4" />}
-                onClick={() => void handleLeaveSession()}
-              >
-                Leave Session
-              </Button>
-              <Button
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 icon={<Flag className="w-4 h-4" />}
                 onClick={() => setReportModalOpen(true)}
@@ -1536,93 +1612,75 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               >
                 Block
               </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                loading={actionBusy === 'leave'}
+                icon={<PhoneOff className="w-4 h-4" />}
+                onClick={() => void handleLeaveSession()}
+              >
+                Leave
+              </Button>
             </div>
           ) : (
-            <Button variant="secondary" size="sm" onClick={() => navigate('/session/preview')}>
-              Session Lobby
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Shuffle className="w-4 h-4" />}
+                onClick={() => navigate('/match?autostart=1')}
+              >
+                Next Match
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => navigate('/session/preview')}>
+                Session Lobby
+              </Button>
+            </div>
           )
         }
       />
 
-      {/* Distinct 4-Dimension Status Strip (NEVER conflating session, camera, mic, and media transport) */}
+      {/* Single Calm Inline Status Bar (replaces 4 telemetry boxes) */}
       <div
         role="region"
-        aria-label="Session, permission, and transport status"
-        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
+        aria-label="Session status"
+        className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-surface border border-hairline text-xs"
       >
-        <Surface padding="sm" className="space-y-1">
-          <div className="flex items-center justify-between text-xs font-mono text-muted">
-            <span>SESSION CONNECTION</span>
-            <Radio className="w-3.5 h-3.5" aria-hidden="true" />
-          </div>
-          <p className={`text-sm font-semibold ${toneTextClass(sessionTone)}`}>
-            {formatSessionStatusLabel(session.status)}
-          </p>
-          <p className="text-xs text-muted">
-            Signaling: {wsStatus}
-            {wsRttMs !== null ? ` (${wsRttMs}ms)` : ''}
-          </p>
-        </Surface>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Radio className={`w-3.5 h-3.5 ${toneTextClass(sessionTone)}`} aria-hidden="true" />
+            <span className={toneTextClass(sessionTone)}>
+              {session.bothConsented ? transportStatus.label : formatSessionStatusLabel(session.status)}
+            </span>
+          </span>
+          <span className="text-muted">
+            Camera:{' '}
+            <strong className={toneTextClass(cameraStatus.tone)}>{cameraStatus.label}</strong>
+          </span>
+          <span className="text-muted">
+            Mic: <strong className={toneTextClass(micStatus.tone)}>{micStatus.label}</strong>
+          </span>
+        </div>
 
-        <Surface padding="sm" className="space-y-1">
-          <div className="flex items-center justify-between text-xs font-mono text-muted">
-            <span>CAMERA PERMISSION</span>
-            {mediaSnap.cameraEnabled ? (
-              <Camera className="w-3.5 h-3.5 text-success" aria-hidden="true" />
-            ) : (
-              <CameraOff className="w-3.5 h-3.5" aria-hidden="true" />
-            )}
-          </div>
-          <p className={`text-sm font-semibold ${toneTextClass(cameraStatus.tone)}`}>
-            {cameraStatus.label}
-          </p>
-          <p className="text-xs text-muted">
-            Active video tracks: {mediaSnap.activeVideoTrackCount}
-          </p>
-        </Surface>
-
-        <Surface padding="sm" className="space-y-1">
-          <div className="flex items-center justify-between text-xs font-mono text-muted">
-            <span>MICROPHONE PERMISSION</span>
-            {mediaSnap.micEnabled ? (
-              <Mic className="w-3.5 h-3.5 text-success" aria-hidden="true" />
-            ) : (
-              <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
-            )}
-          </div>
-          <p className={`text-sm font-semibold ${toneTextClass(micStatus.tone)}`}>
-            {micStatus.label}
-          </p>
-          <p className="text-xs text-muted">
-            Active audio tracks: {mediaSnap.activeAudioTrackCount}
-          </p>
-        </Surface>
-
-        <Surface padding="sm" className="space-y-1">
-          <div className="flex items-center justify-between text-xs font-mono text-muted">
-            <span>MEDIA TRANSPORT</span>
+        {!isTerminal && session.bothConsented ? (
+          <button
+            type="button"
+            onClick={() => setShowDiagnostics((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-ink transition-colors cursor-pointer"
+          >
             <Activity className="w-3.5 h-3.5" aria-hidden="true" />
-          </div>
-          <p className={`text-sm font-semibold ${toneTextClass(transportStatus.tone)}`}>
-            {transportStatus.label}
-          </p>
-          <p className="text-xs text-muted">
-            ICE: {diagnostics.iceConnectionState} · DC: {diagnostics.dataChannelState}
-          </p>
-        </Surface>
+            <span>{showDiagnostics ? 'Hide details' : 'Connection details'}</span>
+          </button>
+        ) : null}
       </div>
 
       {/* Signaling Reconnect Notice */}
       {!isTerminal && wsStatus !== 'connected' ? (
-        <Alert tone="warning" title="WebSocket signaling reconnecting">
+        <Alert tone="warning" title="Reconnecting...">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>
-              Real-time signaling status is currently <strong>{wsStatus}</strong>. Reconnecting
-              automatically...
-            </span>
+            <span>Lost connection briefly. Trying to reconnect automatically.</span>
             <Button size="sm" variant="secondary" onClick={reconnectWs}>
-              Reconnect Now
+              Retry Now
             </Button>
           </div>
         </Alert>
@@ -1630,11 +1688,11 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
 
       {/* Peer Reconnecting Banner */}
       {!isTerminal && (session.status === 'reconnecting' || peerReconnectingNotice) ? (
-        <Alert tone="warning" title="Reconnecting session">
+        <Alert tone="warning" title="Partner reconnecting...">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>
               {peerReconnectingNotice ||
-                'Temporary network interruption detected. Attempting ICE recovery within the 15-second reconnection window.'}
+                'Temporary connection drop detected. Waiting for your partner to reconnect.'}
             </span>
             {webrtcRef.current ? (
               <Button
@@ -1643,7 +1701,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                 icon={<RefreshCw className="w-3.5 h-3.5" />}
                 onClick={() => webrtcRef.current?.triggerIceRestart()}
               >
-                Restart ICE
+                Reconnect Video
               </Button>
             ) : null}
           </div>
@@ -1652,17 +1710,17 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
 
       {/* STATE 1: INVITATION PENDING */}
       {session.status === 'invitation_pending' ? (
-        <Surface padding="lg" className="max-w-2xl space-y-5">
+        <Surface padding="lg" className="max-w-xl space-y-5">
           <div className="flex items-center gap-3.5">
             <ProfileAvatar
               displayName={session.peer.profile.displayName}
               avatarUrl={session.peer.profile.avatarUrl}
             />
             <div>
-              <p className="text-xs font-mono text-shutter uppercase tracking-wide">
+              <p className="text-xs font-medium text-shutter">
                 {session.myRole === 'initiator'
-                  ? 'Waiting for Acceptance'
-                  : 'Incoming Session Invitation'}
+                  ? 'Waiting for a response'
+                  : 'Incoming session invite'}
               </p>
               <h2 className="font-display text-xl font-semibold text-ink">
                 {session.peer.profile.displayName}{' '}
@@ -1679,20 +1737,14 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
             </div>
           ) : null}
 
-          <div className="flex items-center gap-2 text-sm text-ink-secondary">
+          <div className="flex items-center gap-2 text-sm text-muted">
             <Clock className="w-4 h-4 text-shutter shrink-0" aria-hidden="true" />
             <span>
               {inviteSecondsLeft > 0
-                ? `Invitation expires in ${inviteSecondsLeft} seconds.`
-                : 'Invitation TTL elapsed — verifying status with server...'}
+                ? `Expires in ${inviteSecondsLeft}s · Cameras stay off until you both join.`
+                : 'Invite expired — checking status...'}
             </span>
           </div>
-
-          <Alert tone="info" title="No camera or microphone activation yet">
-            Hardware devices remain strictly off during invitations. After acceptance, both
-            participants enter the Session Preparation screen to review permissions before
-            peer-to-peer WebRTC connects.
-          </Alert>
 
           <div className="flex flex-wrap items-center gap-3">
             {session.myRole === 'invitee' ? (
@@ -1704,7 +1756,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   icon={<Check className="w-4 h-4" />}
                   onClick={() => void handleAcceptInvite()}
                 >
-                  Accept &amp; Enter Preparation
+                  Accept Invite
                 </Button>
                 <Button
                   variant="secondary"
@@ -1712,7 +1764,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   icon={<X className="w-4 h-4" />}
                   onClick={() => void handleDeclineOrCancel('reject')}
                 >
-                  Decline Invitation
+                  Decline
                 </Button>
               </>
             ) : (
@@ -1723,14 +1775,14 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   icon={<X className="w-4 h-4" />}
                   onClick={() => void handleDeclineOrCancel('cancel')}
                 >
-                  Cancel Invitation
+                  Cancel Invite
                 </Button>
                 <Button
                   variant="ghost"
                   icon={<RefreshCw className="w-4 h-4" />}
                   onClick={() => void loadSession()}
                 >
-                  Check Status
+                  Refresh
                 </Button>
               </>
             )}
@@ -1738,249 +1790,164 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         </Surface>
       ) : null}
 
-      {/* STATE 2: PREPARATION & EXPLICIT CONSENT (invitation_accepted / ready before both consented) */}
+      {/* STATE 2: GET READY (invitation_accepted / ready before both consented) */}
       {(session.status === 'invitation_accepted' ||
         (session.status === 'ready' && !session.bothConsented)) ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 space-y-5">
-            <Surface padding="md" className="space-y-4">
-              <div className="space-y-1">
-                <p className="text-xs font-mono text-shutter uppercase tracking-wide">
-                  Step 1 · Explicit Device Permissions
-                </p>
-                <h2 className="font-display text-lg font-semibold text-ink">
-                  Camera &amp; Microphone Preparation
-                </h2>
-                <p className="text-sm text-muted">
-                  Both devices start disabled by default. Choose whether to enable your camera or
-                  microphone independently — you can also connect with both off and enable them
-                  later.
-                </p>
-              </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <Surface padding="md" className="lg:col-span-7 space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-display text-lg font-semibold text-ink">
+                Check your camera &amp; mic
+              </h2>
+              <p className="text-sm text-muted">
+                Both start off. Turn them on now or join first and enable them anytime.
+              </p>
+            </div>
 
-              {/* Local Preview Stage */}
-              <div className="relative aspect-video rounded-xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center">
-                <video
-                  ref={localVideoRef}
-                  muted
-                  playsInline
-                  autoPlay
-                  className={
-                    mediaSnap.cameraEnabled
-                      ? 'w-full h-full object-cover'
-                      : 'hidden'
-                  }
-                />
-                {!mediaSnap.cameraEnabled ? (
-                  <div className="text-center px-6 space-y-2">
-                    <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-surface border border-hairline text-muted mx-auto">
-                      <CameraOff className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <p className="text-sm font-medium text-ink">Your camera is currently off</p>
-                    <p className="text-xs text-muted max-w-sm">
-                      No webcam feed is active or transmitted until you explicitly click Enable
-                      Camera.
-                    </p>
+            {/* Local Preview Stage */}
+            <div className="relative aspect-video rounded-xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center">
+              <video
+                ref={localVideoRef}
+                muted
+                playsInline
+                autoPlay
+                className={
+                  mediaSnap.cameraEnabled
+                    ? `w-full h-full object-cover ${mirrorLocalPreview ? '-scale-x-100' : ''}`
+                    : 'hidden'
+                }
+              />
+              {!mediaSnap.cameraEnabled ? (
+                <div className="text-center px-6 space-y-2">
+                  <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-surface border border-hairline text-muted mx-auto">
+                    <CameraOff className="w-5 h-5" aria-hidden="true" />
                   </div>
-                ) : (
-                  <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-black/70 text-white text-xs font-mono">
-                    Local preview · Live ({preferredResolution})
-                  </div>
-                )}
-              </div>
-
-              {/* Separate Camera & Mic Permission Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="rounded-xl bg-subtle border border-hairline p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-ink">Camera</span>
-                    <span className={`text-xs font-mono ${toneTextClass(cameraStatus.tone)}`}>
-                      {cameraStatus.label}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted">
-                    Browser prompts for camera access only when you press this button.
-                  </p>
-                  {mediaSnap.cameraError ? (
-                    <Alert tone="danger" title="Camera access issue">
-                      {mediaSnap.cameraError}
-                    </Alert>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant={mediaSnap.cameraEnabled ? 'secondary' : 'primary'}
-                    loading={actionBusy === 'camera'}
-                    icon={
-                      mediaSnap.cameraEnabled ? (
-                        <CameraOff className="w-4 h-4" />
-                      ) : (
-                        <Camera className="w-4 h-4" />
-                      )
-                    }
-                    onClick={() => void handleToggleCamera()}
-                  >
-                    {mediaSnap.cameraEnabled
-                      ? 'Turn Off Camera'
-                      : mediaSnap.cameraError
-                        ? 'Retry Camera'
-                        : 'Enable Camera'}
-                  </Button>
+                  <p className="text-sm font-medium text-ink">Camera is off</p>
                 </div>
-
-                <div className="rounded-xl bg-subtle border border-hairline p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-ink">Microphone</span>
-                    <span className={`text-xs font-mono ${toneTextClass(micStatus.tone)}`}>
-                      {micStatus.label}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted">
-                    Microphone stays muted by default and requires its own explicit permission.
-                  </p>
-                  {mediaSnap.micError ? (
-                    <Alert tone="danger" title="Microphone access issue">
-                      {mediaSnap.micError}
-                    </Alert>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant={mediaSnap.micEnabled ? 'secondary' : 'primary'}
-                    loading={actionBusy === 'mic'}
-                    icon={
-                      mediaSnap.micEnabled ? (
-                        <MicOff className="w-4 h-4" />
-                      ) : (
-                        <Mic className="w-4 h-4" />
-                      )
-                    }
-                    onClick={() => void handleToggleMic()}
-                  >
-                    {mediaSnap.micEnabled
-                      ? 'Mute Microphone'
-                      : mediaSnap.micError
-                        ? 'Retry Microphone'
-                        : 'Enable Microphone'}
-                  </Button>
-                </div>
-              </div>
-            </Surface>
-          </div>
-
-          <div className="lg:col-span-5 space-y-5">
-            <Surface padding="md" className="space-y-4">
-              <div className="space-y-1">
-                <p className="text-xs font-mono text-shutter uppercase tracking-wide">
-                  Step 2 · Mutual Session Consent
-                </p>
-                <h2 className="font-display text-lg font-semibold text-ink">
-                  Participant Status
-                </h2>
-                <p className="text-sm text-muted">
-                  Peer-to-peer WebRTC signaling is blocked on the server until both participants
-                  explicitly confirm consent below.
-                </p>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="rounded-xl bg-subtle border border-hairline p-3.5 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium text-ink">
-                      You (@{session.me.profile.username})
-                    </p>
-                    <p className="text-xs text-muted">
-                      Room: {session.me.joinStatus} · Camera: {mediaSnap.cameraEnabled ? 'On' : 'Off'} · Mic:{' '}
-                      {mediaSnap.micEnabled ? 'On' : 'Off'}
-                    </p>
-                  </div>
-                  <span
-                    className={`text-xs font-mono font-medium ${
-                      session.me.mediaConsentGranted ? 'text-success' : 'text-warning'
-                    }`}
-                  >
-                    {session.me.mediaConsentGranted ? 'Consented' : 'Pending'}
-                  </span>
-                </div>
-
-                <div className="rounded-xl bg-subtle border border-hairline p-3.5 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium text-ink">
-                      {session.peer.profile.displayName} (@{session.peer.profile.username})
-                    </p>
-                    <p className="text-xs text-muted">
-                      Room: {session.peer.joinStatus} · Camera:{' '}
-                      {session.peer.cameraEnabled ? 'On' : 'Off'} · Mic:{' '}
-                      {session.peer.micEnabled ? 'On' : 'Off'}
-                    </p>
-                  </div>
-                  <span
-                    className={`text-xs font-mono font-medium ${
-                      session.peer.mediaConsentGranted ? 'text-success' : 'text-warning'
-                    }`}
-                  >
-                    {session.peer.mediaConsentGranted ? 'Consented' : 'Waiting'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-subtle border border-hairline p-3.5 space-y-2 text-xs text-ink-secondary">
-                <div className="flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>
-                    Encrypted peer-to-peer DTLS-SRTP transport. No silent recording or background
-                    capture.
-                  </span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-danger shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>
-                    Leaving or blocking terminates the session immediately and releases all local
-                    camera &amp; microphone tracks.
-                  </span>
-                </div>
-              </div>
-
-              {session.me.mediaConsentGranted ? (
-                <Alert tone="success" title="Your consent is confirmed">
-                  Waiting for {session.peer.profile.displayName} to grant session consent before
-                  WebRTC negotiation starts.
-                </Alert>
               ) : (
-                <Button
-                  variant="primary"
-                  className="w-full"
-                  loading={actionBusy === 'consent'}
-                  icon={<CheckCircle2 className="w-4 h-4" />}
-                  onClick={() => void handleGrantConsentAndConnect()}
-                >
-                  Grant Session Consent &amp; Connect
-                </Button>
+                <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-black/70 text-white text-xs">
+                  Preview
+                </div>
               )}
-            </Surface>
-          </div>
+            </div>
+
+            {mediaSnap.cameraError ? (
+              <Alert tone="danger" title="Camera issue">
+                {mediaSnap.cameraError}
+              </Alert>
+            ) : null}
+            {mediaSnap.micError ? (
+              <Alert tone="danger" title="Microphone issue">
+                {mediaSnap.micError}
+              </Alert>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                variant={mediaSnap.cameraEnabled ? 'secondary' : 'primary'}
+                loading={actionBusy === 'camera'}
+                icon={
+                  mediaSnap.cameraEnabled ? (
+                    <CameraOff className="w-4 h-4" />
+                  ) : (
+                    <Camera className="w-4 h-4" />
+                  )
+                }
+                onClick={() => void handleToggleCamera()}
+              >
+                {mediaSnap.cameraEnabled ? 'Turn Off Camera' : 'Turn On Camera'}
+              </Button>
+              <Button
+                variant={mediaSnap.micEnabled ? 'secondary' : 'ghost'}
+                loading={actionBusy === 'mic'}
+                icon={
+                  mediaSnap.micEnabled ? (
+                    <MicOff className="w-4 h-4" />
+                  ) : (
+                    <Mic className="w-4 h-4" />
+                  )
+                }
+                onClick={() => void handleToggleMic()}
+              >
+                {mediaSnap.micEnabled ? 'Mute Mic' : 'Turn On Mic'}
+              </Button>
+            </div>
+          </Surface>
+
+          <Surface padding="md" className="lg:col-span-5 space-y-5">
+            <div className="space-y-1">
+              <h2 className="font-display text-lg font-semibold text-ink">Ready to join?</h2>
+              <p className="text-sm text-muted">
+                The booth opens as soon as both of you click Join.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="rounded-xl bg-subtle border border-hairline px-3.5 py-3 flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-ink">You</span>
+                <span
+                  className={`text-xs font-medium ${
+                    session.me.mediaConsentGranted ? 'text-success' : 'text-muted'
+                  }`}
+                >
+                  {session.me.mediaConsentGranted ? 'Ready' : 'Not joined yet'}
+                </span>
+              </div>
+
+              <div className="rounded-xl bg-subtle border border-hairline px-3.5 py-3 flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-ink truncate">
+                  {session.peer.profile.displayName}
+                </span>
+                <span
+                  className={`text-xs font-medium shrink-0 ${
+                    session.peer.mediaConsentGranted ? 'text-success' : 'text-muted'
+                  }`}
+                >
+                  {session.peer.mediaConsentGranted ? 'Ready' : 'Waiting...'}
+                </span>
+              </div>
+            </div>
+
+            {session.me.mediaConsentGranted ? (
+              <Alert tone="success" title="You're ready">
+                Waiting for {session.peer.profile.displayName} to join.
+              </Alert>
+            ) : (
+              <Button
+                variant="primary"
+                className="w-full"
+                loading={actionBusy === 'consent'}
+                icon={<CheckCircle2 className="w-4 h-4" />}
+                onClick={() => void handleGrantConsentAndConnect()}
+              >
+                Join Photobooth
+              </Button>
+            )}
+
+            <p className="text-xs text-muted flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
+              <span>Private encrypted call. Never recorded. Leave anytime to cut camera &amp; mic instantly.</span>
+            </p>
+          </Surface>
         </div>
       ) : null}
 
-      {/* STATE 3: CONNECTING / CONNECTED / RECONNECTING (LIVE WEBRTC TRANSPORT STAGE) */}
+      {/* STATE 3: LIVE BOOTH STAGE */}
       {(session.status === 'connecting' ||
         session.status === 'connected' ||
         session.status === 'reconnecting' ||
         (session.status === 'ready' && session.bothConsented)) ? (
-        <div className="space-y-6">
-          {/* Dual Participant Stage */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="space-y-5">
+          {/* Dual Participant Stage (Dominant Visual Anchor) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Local Participant Tile */}
-            <Surface padding="sm" className="space-y-3">
+            <Surface padding="sm" className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 px-1">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-ink truncate">
-                    You (@{session.me.profile.username})
-                  </p>
-                  <p className="text-xs text-muted">
-                    Camera: {mediaSnap.cameraEnabled ? 'Live' : 'Off'} · Mic:{' '}
-                    {mediaSnap.micEnabled ? 'Active' : 'Muted'}
-                  </p>
-                </div>
-                <span className="text-xs font-mono text-muted">LOCAL</span>
+                <p className="text-sm font-semibold text-ink truncate">You</p>
+                <span className="text-xs text-muted">
+                  {mediaSnap.cameraEnabled ? 'Camera on' : 'Camera off'} ·{' '}
+                  {mediaSnap.micEnabled ? 'Mic on' : 'Muted'}
+                </span>
               </div>
 
               <div className="relative aspect-video rounded-xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center">
@@ -1995,6 +1962,14 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                       : 'hidden'
                   }
                 />
+                {mediaSnap.cameraEnabled && showFramingGuide && captureSnap ? (
+                  <CameraFramingGuide
+                    layoutId={captureSnap.layoutId}
+                    mode="dual"
+                    dualSplit={dualSplit}
+                    slotIndex={captureSnap.activeShotIndex ?? 0}
+                  />
+                ) : null}
                 {shutterFlash ? (
                   <div
                     aria-hidden="true"
@@ -2019,35 +1994,30 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   </div>
                 ) : null}
                 {!mediaSnap.cameraEnabled ? (
-                  <div className="text-center px-6 space-y-2.5">
+                  <div className="text-center px-6 space-y-2">
                     <div className="flex justify-center">
                       <ProfileAvatar
                         displayName={session.me.profile.displayName}
                         avatarUrl={session.me.profile.avatarUrl}
                       />
                     </div>
-                    <p className="text-sm font-medium text-ink">Your camera is off</p>
-                    <p className="text-xs text-muted">
-                      Click Enable Camera below whenever you want to share video or take photos.
-                    </p>
+                    <p className="text-sm font-medium text-ink">Camera is off</p>
+                    <p className="text-xs text-muted">Turn on your camera below to start posing.</p>
                   </div>
                 ) : null}
               </div>
             </Surface>
 
             {/* Remote Peer Tile */}
-            <Surface padding="sm" className="space-y-3">
+            <Surface padding="sm" className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 px-1">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-ink truncate">
-                    {session.peer.profile.displayName} (@{session.peer.profile.username})
-                  </p>
-                  <p className="text-xs text-muted">
-                    Camera: {remoteVideoTrackCount > 0 ? 'Live' : 'Off'} · Audio:{' '}
-                    {remoteAudioTrackCount > 0 ? 'Active' : 'Muted'}
-                  </p>
-                </div>
-                <span className="text-xs font-mono text-muted">PEER</span>
+                <p className="text-sm font-semibold text-ink truncate">
+                  {session.peer.profile.displayName}
+                </p>
+                <span className="text-xs text-muted">
+                  {remoteVideoTrackCount > 0 ? 'Camera on' : 'Camera off'} ·{' '}
+                  {remoteAudioTrackCount > 0 ? 'Audio on' : 'Muted'}
+                </span>
               </div>
 
               <div className="relative aspect-video rounded-xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center">
@@ -2059,7 +2029,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                 />
                 <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
                 {remoteVideoTrackCount === 0 ? (
-                  <div className="text-center px-6 space-y-2.5">
+                  <div className="text-center px-6 space-y-2">
                     <div className="flex justify-center">
                       <ProfileAvatar
                         displayName={session.peer.profile.displayName}
@@ -2069,12 +2039,12 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                     <p className="text-sm font-medium text-ink">
                       {diagnostics.peerConnectionState === 'connected'
                         ? `${session.peer.profile.displayName}'s camera is off`
-                        : 'Establishing peer-to-peer WebRTC link...'}
+                        : `Connecting to ${session.peer.profile.displayName}...`}
                     </p>
                     <p className="text-xs text-muted">
                       {diagnostics.peerConnectionState === 'connected'
-                        ? 'Encrypted peer connection is active. Video appears only if your peer enables their camera.'
-                        : 'Exchanging SDP and ICE candidates over authenticated WebSocket signaling.'}
+                        ? 'Video will appear as soon as they turn on their camera.'
+                        : 'Setting up your private connection.'}
                     </p>
                   </div>
                 ) : null}
@@ -2090,7 +2060,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                         void remoteAudioRef.current?.play().catch(() => {});
                       }}
                     >
-                      Enable Remote Audio Playback
+                      Enable Audio
                     </Button>
                   </div>
                 ) : null}
@@ -2098,26 +2068,26 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
             </Surface>
           </div>
 
-          {/* Media Device Denial & Hot-Plug Alerts */}
+          {/* Media Device Alerts */}
           {cameraSnap.deviceChangeNotice ? (
-            <Alert tone="warning" title="Camera device change detected">
+            <Alert tone="warning" title="Camera changed">
               {cameraSnap.deviceChangeNotice}
             </Alert>
           ) : null}
           {mediaSnap.cameraError ? (
-            <Alert tone="danger" title="Camera permission error">
+            <Alert tone="danger" title="Camera issue">
               {mediaSnap.cameraError}
             </Alert>
           ) : null}
           {mediaSnap.micError ? (
-            <Alert tone="danger" title="Microphone permission error">
+            <Alert tone="danger" title="Microphone issue">
               {mediaSnap.micError}
             </Alert>
           ) : null}
 
-          {/* Live Media, Camera Switcher & Safety Controls Bar */}
-          <Surface padding="md" className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+          {/* Clean, Focused Media Control Bar */}
+          <Surface padding="sm" className="flex flex-wrap items-center justify-center sm:justify-between gap-2.5">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <Button
                 size="sm"
                 variant={mediaSnap.cameraEnabled ? 'primary' : 'secondary'}
@@ -2131,10 +2101,26 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                 }
                 onClick={() => void handleToggleCamera()}
               >
-                {mediaSnap.cameraEnabled ? 'Camera On' : 'Enable Camera'}
+                {mediaSnap.cameraEnabled ? 'Camera On' : 'Turn On Camera'}
               </Button>
 
-              {cameraSnap.devices.length > 0 ? (
+              <Button
+                size="sm"
+                variant={mediaSnap.micEnabled ? 'primary' : 'secondary'}
+                loading={actionBusy === 'mic'}
+                icon={
+                  mediaSnap.micEnabled ? (
+                    <Mic className="w-4 h-4" />
+                  ) : (
+                    <MicOff className="w-4 h-4" />
+                  )
+                }
+                onClick={() => void handleToggleMic()}
+              >
+                {mediaSnap.micEnabled ? 'Mic On' : 'Mic Off'}
+              </Button>
+
+              {cameraSnap.devices.length > 1 ? (
                 <select
                   aria-label="Select camera device"
                   value={cameraSnap.selectedDeviceId ?? ''}
@@ -2156,41 +2142,16 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                 icon={<FlipHorizontal2 className="w-4 h-4" />}
                 onClick={() => setMirrorLocalPreview((v) => !v)}
               >
-                {mirrorLocalPreview ? 'Mirrored' : 'Unmirrored'}
+                {mirrorLocalPreview ? 'Mirrored' : 'Normal'}
               </Button>
 
               <Button
                 size="sm"
-                variant={mediaSnap.micEnabled ? 'primary' : 'secondary'}
-                loading={actionBusy === 'mic'}
-                icon={
-                  mediaSnap.micEnabled ? (
-                    <Mic className="w-4 h-4" />
-                  ) : (
-                    <MicOff className="w-4 h-4" />
-                  )
-                }
-                onClick={() => void handleToggleMic()}
+                variant={showFramingGuide ? 'secondary' : 'ghost'}
+                icon={<Maximize2 className="w-4 h-4" />}
+                onClick={() => setShowFramingGuide((v) => !v)}
               >
-                {mediaSnap.micEnabled ? 'Mic On' : 'Enable Mic'}
-              </Button>
-
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<RefreshCw className="w-4 h-4" />}
-                onClick={() => webrtcRef.current?.triggerIceRestart()}
-              >
-                Restart ICE
-              </Button>
-
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Activity className="w-4 h-4" />}
-                onClick={() => setShowDiagnostics((v) => !v)}
-              >
-                {showDiagnostics ? 'Hide Diagnostics' : 'Show Diagnostics'}
+                {showFramingGuide ? 'Frame Guide' : 'No Guide'}
               </Button>
             </div>
 
@@ -2201,11 +2162,24 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               icon={<PhoneOff className="w-4 h-4" />}
               onClick={() => void handleLeaveSession()}
             >
-              Leave Session
+              Leave
             </Button>
           </Surface>
 
-          {/* Phase 5: Synchronized Digital Photobooth Capture Engine */}
+          {/* Instant Live Chat & 1-Tap Voice Talk */}
+          <SessionChatPanel
+            myUserId={session.me.userId}
+            peerDisplayName={session.peer.profile.displayName}
+            messages={chatMessages}
+            onSendMessage={handleSendChatMessage}
+            micEnabled={mediaSnap.micEnabled}
+            micBusy={actionBusy === 'mic'}
+            onToggleMic={() => void handleToggleMic()}
+            isRandomMatch={isRandomMatch}
+            connected={wsStatus === 'connected'}
+          />
+
+          {/* Synchronized Photobooth Controls */}
           {captureCoordinatorRef.current && captureSnap && photoCompositionRef.current ? (
             <PhotoboothCapturePanel
               mode="dual"
@@ -2219,6 +2193,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               localCameraEnabled={mediaSnap.cameraEnabled}
               remoteCameraLive={remoteVideoTrackCount > 0}
               isDarkroom={isDarkroom}
+              dualSplit={dualSplit}
+              onDualSplitChange={setDualSplit}
               onEnableCameraClick={() => void handleToggleCamera()}
               onOpenInStudio={() => {
                 const payload = buildStudioPayloadFromCapture({
@@ -2239,86 +2215,82 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
             />
           ) : null}
 
-          {/* Real-Time Connection Quality Diagnostics Panel */}
+          {/* Optional Collapsible Connection Details (Hidden by default) */}
           {showDiagnostics ? (
             <Surface padding="md" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-sm font-semibold text-ink">
+                  Connection details
+                </h2>
                 <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-shutter" aria-hidden="true" />
-                  <h2 className="font-display text-base font-semibold text-ink">
-                    Live Connection Diagnostics
-                  </h2>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<RefreshCw className="w-3.5 h-3.5" />}
+                    onClick={() => webrtcRef.current?.triggerIceRestart()}
+                  >
+                    Reconnect Video
+                  </Button>
+                  {captureCoordinatorRef.current ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={diagnostics.dataChannelState !== 'open'}
+                      onClick={() => captureCoordinatorRef.current?.startClockSync()}
+                    >
+                      Re-Sync Timer
+                    </Button>
+                  ) : null}
                 </div>
-                <span className="text-xs font-mono text-muted">
-                  Real RTCPeerConnection.getStats() telemetry
-                </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
                 <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="font-mono text-muted">Peer State</p>
+                  <p className="text-muted">Connection</p>
                   <p className="font-semibold text-ink mt-0.5 capitalize">
                     {diagnostics.peerConnectionState}
                   </p>
                 </div>
                 <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="font-mono text-muted">ICE State</p>
+                  <p className="text-muted">Link</p>
                   <p className="font-semibold text-ink mt-0.5 capitalize">
                     {diagnostics.iceConnectionState}
                   </p>
                 </div>
                 <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="font-mono text-muted">Candidate Path</p>
+                  <p className="text-muted">Latency</p>
                   <p className="font-semibold text-ink mt-0.5">
-                    {diagnostics.localCandidateType && diagnostics.remoteCandidateType
-                      ? `${diagnostics.localCandidateType} ↔ ${diagnostics.remoteCandidateType}`
-                      : 'Negotiating'}
+                    {diagnostics.currentRttMs !== null ? `${diagnostics.currentRttMs} ms` : '—'}
                   </p>
                 </div>
                 <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="font-mono text-muted">Transport / RTT</p>
-                  <p className="font-semibold text-ink mt-0.5">
-                    {diagnostics.transportProtocol
-                      ? diagnostics.transportProtocol.toUpperCase()
-                      : '—'}{' '}
-                    · {diagnostics.currentRttMs !== null ? `${diagnostics.currentRttMs} ms` : '—'}
+                  <p className="text-muted">Signaling</p>
+                  <p className="font-semibold text-ink mt-0.5 capitalize">
+                    {wsStatus}
+                    {wsRttMs !== null ? ` (${wsRttMs}ms)` : ''}
                   </p>
                 </div>
                 <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="font-mono text-muted">Packets Lost</p>
-                  <p className="font-semibold text-ink mt-0.5">
-                    {diagnostics.packetsLost !== null ? diagnostics.packetsLost : '0 / —'}
+                  <p className="text-muted">Sync Channel</p>
+                  <p className="font-semibold text-ink mt-0.5 capitalize">
+                    {diagnostics.dataChannelState}
                   </p>
                 </div>
                 <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="font-mono text-muted">TURN Relay</p>
+                  <p className="text-muted">Route</p>
                   <p className="font-semibold text-ink mt-0.5">
-                    {diagnostics.turnConfigured
-                      ? diagnostics.usingRelay
-                        ? 'Active (Relay)'
-                        : `Configured (${diagnostics.turnCredentialMode})`
-                      : 'STUN Only'}
+                    {diagnostics.usingRelay ? 'Relay' : 'Direct'}
                   </p>
                 </div>
               </div>
-
-              {!diagnostics.turnConfigured ? (
-                <p className="text-xs text-muted">
-                  TURN relay credentials are not configured in server environment variables; direct
-                  STUN peer-to-peer transport is active. Configure server-side{' '}
-                  <code className="font-mono">TURN_URLS</code> and{' '}
-                  <code className="font-mono">TURN_SHARED_SECRET</code> for strict symmetric NAT
-                  traversal.
-                </p>
-              ) : null}
             </Surface>
           ) : null}
         </div>
       ) : null}
 
-      {/* STATE 4: TERMINAL STATES (ENDED / FAILED / EXPIRED) */}
+      {/* STATE 4: SESSION ENDED */}
       {isTerminal ? (
-        <Surface padding="lg" className="max-w-2xl space-y-5">
+        <Surface padding="lg" className="max-w-xl space-y-5">
           <div className="flex items-start gap-3.5">
             <div
               className={`inline-flex items-center justify-center w-11 h-11 rounded-xl shrink-0 ${
@@ -2334,37 +2306,30 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               )}
             </div>
             <div className="space-y-1">
-              <p className="text-xs font-mono text-muted uppercase tracking-wide">
-                Terminal Session State · Cannot Be Rejoined
-              </p>
               <h2 className="font-display text-xl font-semibold text-ink">
                 {formatSessionStatusLabel(session.status)}
               </h2>
-              <p className="text-sm text-ink-secondary">{formatEndReason(session.endReason)}</p>
+              <p className="text-sm text-muted">{formatEndReason(session.endReason)}</p>
             </div>
           </div>
 
-          <Alert tone="info" title="Hardware & transport cleanup verified">
-            All local camera and microphone tracks have been stopped and the WebRTC peer connection
-            is closed. Closed sessions cannot be rejoined — send a new invitation from Connections
-            to start fresh.
-          </Alert>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono text-muted">
-            <div className="rounded-lg bg-subtle border border-hairline p-3">
-              Created: {formatShortTimestamp(session.createdAt)}
-            </div>
-            <div className="rounded-lg bg-subtle border border-hairline p-3">
-              Closed: {formatShortTimestamp(session.endedAt ?? session.updatedAt)}
-            </div>
-          </div>
+          <p className="text-xs text-muted">
+            Your camera and microphone are off. Start a new invite anytime from Connections.
+          </p>
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="primary" onClick={() => navigate('/session/preview')}>
-              Return to Session Lobby
+            <Button
+              variant="primary"
+              icon={<Shuffle className="w-4 h-4" />}
+              onClick={() => navigate('/match?autostart=1')}
+            >
+              Find Next Match
             </Button>
-            <Button variant="secondary" onClick={() => navigate('/connections')}>
-              Back to Connections
+            <Button variant="secondary" onClick={() => navigate('/session/preview')}>
+              Back to Sessions
+            </Button>
+            <Button variant="ghost" onClick={() => navigate('/connections')}>
+              Connections
             </Button>
           </div>
         </Surface>

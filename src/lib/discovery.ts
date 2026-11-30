@@ -23,7 +23,7 @@ export type ReportCategory = (typeof VALID_REPORT_CATEGORIES)[number];
 export const REPORT_CATEGORY_LABELS: Record<ReportCategory, string> = {
   harassment: 'Harassment or unwanted behavior',
   inappropriate_content: 'Inappropriate profile or session content',
-  underage_concern: 'Underage concern (18+ violation)',
+  underage_concern: 'Underage concern',
   impersonation: 'Impersonation or fake identity',
   spam: 'Spam or commercial solicitation',
   non_consensual_sharing: 'Non-consensual photo sharing',

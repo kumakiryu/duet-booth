@@ -19,9 +19,9 @@ export function PageHeader({ kicker, title, description, action, subNav }: PageH
   const hasSubNav = Boolean(subNav && subNav.length > 0);
 
   return (
-    <div className={['space-y-5 border-b border-hairline', hasSubNav ? 'pb-0' : 'pb-6'].join(' ')}>
+    <div className={['space-y-4 border-b border-hairline', hasSubNav ? 'pb-0' : 'pb-5'].join(' ')}>
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
+        <div className="space-y-1 min-w-0">
           {kicker ? (
             <p className="text-xs font-medium text-muted">{kicker}</p>
           ) : null}
@@ -29,7 +29,7 @@ export function PageHeader({ kicker, title, description, action, subNav }: PageH
             {title}
           </h1>
           {description ? (
-            <p className="text-sm sm:text-base text-muted max-w-2xl leading-relaxed">
+            <p className="text-sm text-muted max-w-xl leading-relaxed">
               {description}
             </p>
           ) : null}
@@ -38,14 +38,14 @@ export function PageHeader({ kicker, title, description, action, subNav }: PageH
       </div>
 
       {hasSubNav && subNav ? (
-        <nav aria-label="Section navigation" className="flex items-center gap-4 sm:gap-6 overflow-x-auto pt-1">
+        <nav aria-label="Section navigation" className="flex items-center gap-5 sm:gap-6 overflow-x-auto pt-1">
           {subNav.map((item) => (
             <Link
               key={item.to}
               to={item.to}
               aria-current={item.active ? 'page' : undefined}
               className={[
-                'pb-3 -mb-px text-[13px] sm:text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors duration-150',
+                'pb-3 -mb-px text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors duration-150',
                 item.active
                   ? 'border-shutter text-ink'
                   : 'border-transparent text-muted hover:text-ink',

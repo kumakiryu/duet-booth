@@ -43,3 +43,7 @@ services:
         value: "900"
       - key: ADMIN_BOOTSTRAP_EMAILS
         sync: false
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_SHARED_SECRET
+        sync: false

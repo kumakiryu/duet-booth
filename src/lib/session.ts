@@ -257,7 +257,10 @@ export type ClientWsMessage =
       sessionId: string;
       state: 'connecting' | 'connected' | 'disconnected' | 'failed';
     }
-  | { type: 'session:leave'; sessionId: string; reason?: string };
+  | { type: 'session:leave'; sessionId: string; reason?: string }
+  | { type: 'random_match:join' }
+  | { type: 'random_match:leave' }
+  | { type: 'session:chat'; sessionId: string; text: string; clientMessageId?: string };
 
 export type ParsedWsResult =
   | { ok: true; message: ClientWsMessage }
@@ -481,6 +484,42 @@ export function parseClientWsMessage(rawText: string): ParsedWsResult {
       return {
         ok: true,
         message: { type: 'session:leave', sessionId: obj.sessionId, reason },
+      };
+    }
+
+    case 'random_match:join':
+      return { ok: true, message: { type: 'random_match:join' } };
+
+    case 'random_match:leave':
+      return { ok: true, message: { type: 'random_match:leave' } };
+
+    case 'session:chat': {
+      if (typeof obj.sessionId !== 'string' || !UUID_RE.test(obj.sessionId)) {
+        return { ok: false, code: 'INVALID_SESSION_ID', error: 'Valid sessionId UUID is required.' };
+      }
+      if (typeof obj.text !== 'string') {
+        return { ok: false, code: 'INVALID_CHAT_TEXT', error: 'Chat message text is required.' };
+      }
+      const cleanedText = obj.text.replace(/\0/g, '').replace(/\r\n?/g, '\n').trim();
+      if (cleanedText.length === 0 || cleanedText.length > 500) {
+        return {
+          ok: false,
+          code: 'INVALID_CHAT_TEXT',
+          error: 'Chat message must be between 1 and 500 characters.',
+        };
+      }
+      const clientMessageId =
+        typeof obj.clientMessageId === 'string' && obj.clientMessageId.trim().length > 0
+          ? obj.clientMessageId.trim().slice(0, 64)
+          : undefined;
+      return {
+        ok: true,
+        message: {
+          type: 'session:chat',
+          sessionId: obj.sessionId,
+          text: cleanedText,
+          clientMessageId,
+        },
       };
     }
 

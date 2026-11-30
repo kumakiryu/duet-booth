@@ -42,5 +42,23 @@ export const createPool = () => {
 
 const pool = createPool();
 
+export async function pingDatabase(): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query('SELECT 1');
+    return true;
+  } finally {
+    client.release();
+  }
+}
+
+export async function closeDatabasePool(): Promise<void> {
+  if (global._postgresPool) {
+    const activePool = global._postgresPool;
+    global._postgresPool = undefined;
+    await activePool.end();
+  }
+}
+
 export const db = drizzle(pool, { schema });
 export { pool };

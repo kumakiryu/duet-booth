@@ -120,13 +120,13 @@ export function requireAdultOnboarded(req: AuthRequest, res: Response, next: Nex
   }
   if (user.ageVerificationStatus === 'underage_blocked') {
     return res.status(403).json({
-      error: 'DuetBooth is strictly 18+. Underage accounts cannot access this feature.',
+      error: 'This account does not meet the eligibility requirement for this feature.',
       code: 'UNDERAGE_BLOCKED',
     });
   }
   if (!user.ageVerified18Plus || !user.onboardingCompleted) {
     return res.status(403).json({
-      error: 'Complete 18+ age verification and onboarding to access this feature.',
+      error: 'Complete your profile setup to access this feature.',
       code: 'ONBOARDING_REQUIRED',
     });
   }

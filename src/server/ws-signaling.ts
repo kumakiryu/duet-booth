@@ -1,9 +1,12 @@
+import crypto from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { upsertUserFromAuth, DomainError } from '../db/repository.ts';
 import {
+  createInstantRandomMatchSession,
   expireStaleSessionsAndInvitations,
+  getRandomMatchParticipantContext,
   getSessionDetailForUser,
   joinSessionAsParticipant,
   recordSessionTransportTransition,
@@ -21,6 +24,7 @@ import {
   parseClientWsMessage,
   type ClientWsMessage,
 } from '../lib/session.ts';
+import { RandomMatchQueue, validateSessionChatMessage } from '../lib/random-match.ts';
 import type { TokenVerifier } from './middleware/auth.ts';
 
 interface AuthenticatedClient {
@@ -62,6 +66,8 @@ export class SignalingGateway {
   private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // Per-user signaling message rate limiter (60 messages per 10 seconds burst window)
   private readonly messageRateLimiter = new SlidingWindowRateLimiter(60, 10_000);
+  // Real-time Random Match queue (authenticated, block-aware, interest-prioritized)
+  private readonly randomMatchQueue = new RandomMatchQueue();
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private expirationTimer: ReturnType<typeof setInterval> | null = null;
@@ -206,6 +212,7 @@ export class SignalingGateway {
    * was restricted, suspended, disabled, or deleted.
    */
   public disconnectRestrictedUser(userId: string, reason = 'account_restricted') {
+    this.randomMatchQueue.leave(userId);
     const client = this.clientsByUserId.get(userId);
     if (!client) return;
 
@@ -353,7 +360,7 @@ export class SignalingGateway {
         this.sendJson(socket, {
           type: 'error',
           code: 'AGE_RESTRICTION',
-          error: 'DuetBooth real-time sessions require verified 18+ eligibility.',
+          error: 'Real-time sessions require an eligible verified account.',
         });
         socket.close(4003, 'AGE_RESTRICTION');
         return false;
@@ -615,6 +622,59 @@ export class SignalingGateway {
           );
           return;
         }
+
+        case 'random_match:join': {
+          await this.handleRandomMatchJoin(client);
+          return;
+        }
+
+        case 'random_match:leave': {
+          this.randomMatchQueue.leave(client.userId);
+          this.sendJson(client.socket, { type: 'random_match:left' });
+          return;
+        }
+
+        case 'session:chat': {
+          const validated = validateSessionChatMessage(message.text);
+          if (!validated.valid) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: 'INVALID_CHAT_TEXT',
+              error: validated.error ?? 'Invalid message.',
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          const authz = await verifySignalingAuthorization(client.userId, message.sessionId);
+          if (!authz.allowed) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: authz.code,
+              error: authz.error,
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          const chatPayload = {
+            type: 'session:chat',
+            sessionId: message.sessionId,
+            messageId: crypto.randomUUID(),
+            clientMessageId: message.clientMessageId,
+            fromUserId: client.userId,
+            text: validated.value,
+            createdAt: new Date().toISOString(),
+          };
+
+          // Deliver to sender (authoritative echo) and peer
+          this.sendJson(client.socket, chatPayload);
+          const peerClient = this.clientsByUserId.get(authz.peerUserId);
+          if (peerClient) {
+            this.sendJson(peerClient.socket, chatPayload);
+          }
+          return;
+        }
       }
     } catch (error) {
       if (error instanceof DomainError) {
@@ -634,10 +694,117 @@ export class SignalingGateway {
     }
   }
 
+  private async handleRandomMatchJoin(client: AuthenticatedClient) {
+    const ctx = await getRandomMatchParticipantContext(client.userId);
+    if (ctx.activeSessionId) {
+      this.randomMatchQueue.leave(client.userId);
+      this.sendJson(client.socket, {
+        type: 'error',
+        code: 'ALREADY_IN_SESSION',
+        error: 'You already have an active session. Leave it before starting a new Random Match.',
+        sessionId: ctx.activeSessionId,
+      });
+      return;
+    }
+
+    const result = this.randomMatchQueue.enqueue({
+      userId: client.userId,
+      blockedUserIds: ctx.blockedUserIds,
+      interestIds: ctx.interestIds,
+    });
+
+    if (!result.matched) {
+      this.sendJson(client.socket, {
+        type: 'random_match:queued',
+        waitingCount: result.waitingCount,
+      });
+      return;
+    }
+
+    const initiatorClient = this.clientsByUserId.get(result.initiatorUserId);
+    const inviteeClient = this.clientsByUserId.get(result.inviteeUserId);
+
+    // If the waiting peer disconnected right before pairing, re-queue the current user cleanly
+    if (!initiatorClient || initiatorClient.socket.readyState !== WebSocket.OPEN) {
+      const retry = this.randomMatchQueue.enqueue({
+        userId: client.userId,
+        blockedUserIds: ctx.blockedUserIds,
+        interestIds: ctx.interestIds,
+      });
+      if (!retry.matched) {
+        this.sendJson(client.socket, {
+          type: 'random_match:queued',
+          waitingCount: retry.waitingCount,
+        });
+      }
+      return;
+    }
+
+    if (!inviteeClient || inviteeClient.socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    try {
+      const matched = await createInstantRandomMatchSession(
+        result.initiatorUserId,
+        result.inviteeUserId
+      );
+
+      let room = this.rooms.get(matched.sessionId);
+      if (!room) {
+        room = new Set<string>();
+        this.rooms.set(matched.sessionId, room);
+      }
+      room.add(result.initiatorUserId);
+      room.add(result.inviteeUserId);
+      initiatorClient.sessionIds.add(matched.sessionId);
+      inviteeClient.sessionIds.add(matched.sessionId);
+
+      this.sendJson(initiatorClient.socket, {
+        type: 'random_match:matched',
+        sessionId: matched.sessionId,
+        peerProfile: matched.initiatorSession.peer.profile,
+        role: 'initiator',
+      });
+      this.sendJson(initiatorClient.socket, {
+        type: 'session:state',
+        session: matched.initiatorSession,
+      });
+
+      this.sendJson(inviteeClient.socket, {
+        type: 'random_match:matched',
+        sessionId: matched.sessionId,
+        peerProfile: matched.inviteeSession.peer.profile,
+        role: 'invitee',
+      });
+      this.sendJson(inviteeClient.socket, {
+        type: 'session:state',
+        session: matched.inviteeSession,
+      });
+    } catch (error) {
+      // Notify current caller and leave queue clean
+      if (error instanceof DomainError) {
+        this.sendJson(client.socket, {
+          type: 'error',
+          code: error.code,
+          error: error.message,
+        });
+      } else {
+        console.error('Random match session creation failed:', error);
+        this.sendJson(client.socket, {
+          type: 'error',
+          code: 'RANDOM_MATCH_FAILED',
+          error: 'Could not start your match right now. Please tap Random Match again.',
+        });
+      }
+    }
+  }
+
   private handleSocketClose(socket: WebSocket) {
     const client = this.clientBySocket.get(socket);
     if (!client) return;
 
+    this.randomMatchQueue.leave(client.userId);
     this.clientBySocket.delete(socket);
     if (this.clientsByUserId.get(client.userId)?.socket === socket) {
       this.clientsByUserId.delete(client.userId);
@@ -816,5 +983,6 @@ export class SignalingGateway {
     this.clientsByUserId.clear();
     this.clientBySocket.clear();
     this.rooms.clear();
+    this.randomMatchQueue.clear();
   }
 }

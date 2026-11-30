@@ -16,6 +16,7 @@ export type ScreenId =
   | 'onboarding'
   | 'home'
   | 'discover'
+  | 'random-match'
   | 'connections'
   | 'connection-requests'
   | 'connection-session'
@@ -63,6 +64,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'onboarding', pattern: '/onboarding', title: 'Complete Setup — DuetBooth', shell: 'auth', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'home', pattern: '/home', title: 'Home — DuetBooth', shell: 'app', navId: 'home', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'discover', pattern: '/discover', title: 'Discover — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 3' },
+  { id: 'random-match', pattern: '/match', title: 'Random Match — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 4' },
   { id: 'connections', pattern: '/connections', title: 'Connections — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 3' },
   { id: 'connection-requests', pattern: '/connections/requests', title: 'Connection Requests — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 3' },
   { id: 'connection-session', pattern: '/session/:id', title: 'Connection Session — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 4' },

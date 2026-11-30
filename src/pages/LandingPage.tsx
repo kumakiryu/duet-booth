@@ -4,13 +4,8 @@ import { LandingHeader } from '../components/layout/LandingHeader';
 import { BrandWordmark } from '../components/layout/BrandWordmark';
 import { Button } from '../components/ui/Button';
 import { Surface } from '../components/ui/Surface';
-import { StudioImage } from '../components/ui/StudioImage';
 import { Link, useRouter } from '../router/RouterProvider';
 import { useTheme } from '../theme/ThemeProvider';
-
-const HERO_IMAGE = '/src/assets/images/hero_duet_photobooth_1795710908783.jpg';
-const STRIPS_IMAGE = '/src/assets/images/showcase_photostrip_prints_1795710909246.jpg';
-const DARKROOM_IMAGE = '/src/assets/images/showcase_darkroom_studio_1795710925965.jpg';
 
 interface LayoutShowcaseItem {
   id: string;
@@ -18,8 +13,10 @@ interface LayoutShowcaseItem {
   aspect: string;
   shots: string;
   summary: string;
+  frameShellClass: string;
   gridClass: string;
   slotCount: number;
+  footerLabel: string;
 }
 
 const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
@@ -29,8 +26,10 @@ const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
     aspect: '1:3 vertical',
     shots: '4 synchronized frames',
     summary: 'Classic arcade photobooth strip with archival border and film date-stamp footer.',
-    gridClass: 'grid-cols-1 grid-rows-4 max-w-[140px] mx-auto aspect-[1/2.5]',
+    frameShellClass: 'w-[172px] sm:w-[192px] p-3 pb-5',
+    gridClass: 'grid-cols-1 grid-rows-4 gap-2 aspect-[1/2.25]',
     slotCount: 4,
+    footerLabel: 'DUETBOOTH · 4-FRAME STRIP',
   },
   {
     id: 'two-panel',
@@ -38,8 +37,10 @@ const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
     aspect: '4:3 horizontal',
     shots: '2 side-by-side portraits',
     summary: 'Balanced dual-portrait composition designed for effortless two-person framing.',
-    gridClass: 'grid-cols-2 grid-rows-1 max-w-[300px] mx-auto aspect-[4/3]',
+    frameShellClass: 'w-full max-w-[360px] p-4 pb-6',
+    gridClass: 'grid-cols-2 grid-rows-1 gap-3 aspect-[4/3]',
     slotCount: 2,
+    footerLabel: 'DUETBOOTH · CLASSIC DUET',
   },
   {
     id: 'polaroid',
@@ -47,42 +48,62 @@ const LAYOUT_CATALOG: readonly LayoutShowcaseItem[] = [
     aspect: '4:5 instant print',
     shots: '1 hero frame + caption margin',
     summary: 'Signature wide bottom paper margin reserved for captions, stickers, and timestamps.',
-    gridClass: 'grid-cols-1 grid-rows-1 max-w-[210px] mx-auto aspect-[4/5] pb-10',
+    frameShellClass: 'w-[250px] sm:w-[276px] p-4 pb-14',
+    gridClass: 'grid-cols-1 grid-rows-1 aspect-square',
     slotCount: 1,
+    footerLabel: 'DUETBOOTH · INSTANT PRINT',
   },
   {
     id: 'collage',
     name: 'Editorial Collage',
     aspect: '4:5 mosaic',
     shots: '4 expressive frames',
-    summary: 'Asymmetric studio print grid built for multi-pose sessions and creative frames.',
-    gridClass: 'grid-cols-2 grid-rows-2 max-w-[230px] mx-auto aspect-[4/5]',
+    summary: 'Balanced studio contact grid built for multi-pose sessions and creative frames.',
+    frameShellClass: 'w-[270px] sm:w-[300px] p-4 pb-6',
+    gridClass: 'grid-cols-2 grid-rows-2 gap-2.5 aspect-[4/4.3]',
     slotCount: 4,
+    footerLabel: 'DUETBOOTH · 2×2 CONTACT GRID',
   },
 ];
 
 const JOURNEY_PILLARS = [
   {
     index: '01.',
-    title: 'Shared-Interest Discovery',
-    copy: 'Find compatible 18+ people through transparent hobby overlap instead of anonymous random feeds.',
+    title: 'Meet Through Shared Interests',
+    copy: 'Find compatible people through shared hobbies or jump into an instant Random Match.',
   },
   {
     index: '02.',
-    title: 'Mutual Consent Sessions',
-    copy: 'Every booth session requires explicit acceptance and manual camera permission before streaming.',
+    title: 'Always Consent First',
+    copy: 'Both people accept before joining, and cameras stay off until you choose to turn them on.',
   },
   {
     index: '03.',
-    title: 'Synchronized Dual Capture',
-    copy: 'Server-coordinated countdowns align both cameras into clean strips, splits, and Polaroid prints.',
+    title: 'Synced Photo Strips',
+    copy: 'Count down together and capture clean photostrips, split frames, and Polaroid prints.',
   },
   {
     index: '04.',
-    title: 'Private-by-Default Gallery',
-    copy: 'Dual captures save only when both people approve, stored privately outside public feeds.',
+    title: 'Private by Default',
+    copy: 'Your photos stay private in your personal gallery, with mutual approval before sharing.',
   },
 ] as const;
+
+function ViewfinderCorners() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-3 w-[calc(100%-1.5rem)] h-[calc(100%-1.5rem)] text-hairline-strong"
+    >
+      <path d="M0 10 V0 H10" fill="none" stroke="currentColor" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+      <path d="M90 0 H100 V10" fill="none" stroke="currentColor" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+      <path d="M0 90 V100 H10" fill="none" stroke="currentColor" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+      <path d="M90 100 H100 V90" fill="none" stroke="currentColor" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
 
 export function LandingPage() {
   const { navigate } = useRouter();
@@ -102,7 +123,7 @@ export function LandingPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted">
-                <span>18+ social photobooth</span>
+                <span>Live social photobooth</span>
                 <span aria-hidden="true">·</span>
                 <span>Mutual consent first</span>
                 <span aria-hidden="true">·</span>
@@ -117,9 +138,8 @@ export function LandingPage() {
               </h1>
 
               <p className="text-base sm:text-lg text-ink-secondary max-w-xl leading-relaxed">
-                DuetBooth pairs interest-based social discovery with a synchronized digital
-                photobooth and creative editing studio—built around explicit consent and
-                private-by-default photography.
+                Meet people who share your interests, step into a live digital photobooth together,
+                and customize your favorite strips—all privately and on your terms.
               </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -137,14 +157,110 @@ export function LandingPage() {
               </div>
             </div>
 
+            {/* Crafted Interactive Studio Viewfinder Preview (No AI Images) */}
             <div className="lg:col-span-6">
-              <div className="h-full min-h-[300px] sm:min-h-[380px] rounded-2xl overflow-hidden border border-hairline bg-subtle">
-                <StudioImage
-                  src={HERO_IMAGE}
-                  alt="Two smiling friends posing side-by-side in a minimalist natural-light photobooth studio"
-                  fallbackLabel="DuetBooth Studio Capture"
-                  className="w-full h-full object-cover"
-                />
+              <div
+                aria-label="DuetBooth live dual viewfinder studio preview"
+                className="h-full min-h-[340px] sm:min-h-[400px] rounded-2xl border border-hairline bg-surface p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[var(--shadow-card)]"
+              >
+                <div className="flex items-center justify-between gap-3 text-xs text-muted border-b border-hairline pb-3.5">
+                  <span className="font-medium text-ink">Dual Booth Viewfinder</span>
+                  <span className="font-mono tabular-nums">3s Sync · 2×2 &amp; Strip</span>
+                </div>
+
+                {/* Dual Camera Bay + Output Print Preview */}
+                <div className="grid grid-cols-12 gap-3 sm:gap-4 flex-1 items-stretch">
+                  <div className="col-span-9 grid grid-cols-2 gap-3">
+                    {/* Frame A */}
+                    <div className="relative rounded-xl border border-hairline bg-subtle p-4 flex flex-col justify-between min-h-[190px]">
+                      <ViewfinderCorners />
+                      <div className="flex items-center justify-between text-[11px] font-mono text-muted tabular-nums">
+                        <span>CAM A</span>
+                        <span>4:5</span>
+                      </div>
+                      <div className="my-auto flex flex-col items-center justify-center py-4">
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 64 64"
+                          className="w-12 h-12 text-muted/60"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                        >
+                          <circle cx="32" cy="24" r="10" />
+                          <path d="M16 52c1.5-8.5 7.5-13 16-13s14.5 4.5 16 13" strokeLinecap="round" />
+                        </svg>
+                      </div>
+                      <p className="text-[11px] text-muted text-center">You · Centered</p>
+                    </div>
+
+                    {/* Frame B */}
+                    <div className="relative rounded-xl border border-hairline bg-subtle p-4 flex flex-col justify-between min-h-[190px]">
+                      <ViewfinderCorners />
+                      <div className="flex items-center justify-between text-[11px] font-mono text-muted tabular-nums">
+                        <span>CAM B</span>
+                        <span>4:5</span>
+                      </div>
+                      <div className="my-auto flex flex-col items-center justify-center py-4">
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 64 64"
+                          className="w-12 h-12 text-muted/60"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                        >
+                          <circle cx="32" cy="24" r="10" />
+                          <path d="M16 52c1.5-8.5 7.5-13 16-13s14.5 4.5 16 13" strokeLinecap="round" />
+                        </svg>
+                      </div>
+                      <p className="text-[11px] text-muted text-center">Partner · Synced</p>
+                    </div>
+                  </div>
+
+                  {/* Mini 4-Frame Strip Output */}
+                  <div className="col-span-3 rounded-xl border border-hairline-strong bg-canvas p-2.5 flex flex-col justify-between">
+                    <div className="grid grid-rows-4 gap-1.5 flex-1">
+                      {[1, 2, 3, 4].map((frame) => (
+                        <div
+                          key={frame}
+                          className="rounded-[4px] border border-hairline bg-subtle grid grid-cols-2 gap-px p-0.5"
+                        >
+                          <div className="bg-surface/80 rounded-[2px]" />
+                          <div className="bg-surface/60 rounded-[2px]" />
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-center font-mono text-[9px] tracking-wider text-muted tabular-nums">
+                      04 FRAMES
+                    </p>
+                  </div>
+                </div>
+
+                {/* Bottom Studio Strip Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-hairline">
+                  <div className="flex items-center gap-2 text-xs text-muted">
+                    <span>Camera starts off</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Private print output</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/match')}
+                      className="min-h-9 px-3 py-1.5 rounded-lg text-xs font-medium bg-subtle text-ink hover:bg-surface-hover border border-hairline transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Try Random Match
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/booth/setup')}
+                      className="min-h-9 px-3 py-1.5 rounded-lg text-xs font-medium bg-shutter text-shutter-ink hover:bg-shutter-hover transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Solo Booth
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -168,13 +284,40 @@ export function LandingPage() {
         <section id="layouts" className="border-t border-hairline bg-surface">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-              <div className="lg:col-span-6 rounded-2xl overflow-hidden border border-hairline bg-subtle aspect-[4/3]">
-                <StudioImage
-                  src={STRIPS_IMAGE}
-                  alt="Four-frame analog photobooth strips and instant prints arranged on warm archival studio paper"
-                  fallbackLabel="Photostrip & Polaroid Layouts"
-                  className="w-full h-full object-cover"
-                />
+              {/* Interactive Archival Print Sheet Stage (updates live with selectedLayout) */}
+              <div className="lg:col-span-6 rounded-2xl border border-hairline bg-subtle p-8 sm:p-10 min-h-[380px] sm:min-h-[440px] flex flex-col items-center justify-center">
+                <div
+                  aria-label={`${selectedLayout.name} live print preview`}
+                  className={[
+                    'rounded-xl bg-surface border border-hairline-strong shadow-[var(--shadow-card)] transition-all duration-200',
+                    selectedLayout.frameShellClass,
+                  ].join(' ')}
+                >
+                  <div className={['grid', selectedLayout.gridClass].join(' ')}>
+                    {Array.from({ length: selectedLayout.slotCount }).map((_, idx) => (
+                      <div
+                        key={idx}
+                        className="relative rounded-md bg-subtle border border-hairline flex flex-col items-center justify-center gap-1 overflow-hidden"
+                      >
+                        <div className="grid grid-cols-2 w-full h-full">
+                          <div className="border-r border-hairline/70 flex items-center justify-center">
+                            <span className="font-mono text-[10px] text-muted tabular-nums">
+                              0{idx + 1}A
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-center bg-canvas/50">
+                            <span className="font-mono text-[10px] text-muted tabular-nums">
+                              0{idx + 1}B
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-center font-mono text-[10px] tracking-[0.14em] text-muted">
+                    {selectedLayout.footerLabel}
+                  </p>
+                </div>
               </div>
 
               <div className="lg:col-span-6 space-y-6">
@@ -219,35 +362,26 @@ export function LandingPage() {
                   })}
                 </div>
 
-                <Surface tone="subtle" padding="md" className="grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
-                  <div className="sm:col-span-5">
-                    <div
-                      aria-label={`${selectedLayout.name} frame schematic`}
-                      className={[
-                        'grid gap-2 p-3 rounded-xl bg-surface border border-hairline-strong',
-                        selectedLayout.gridClass,
-                      ].join(' ')}
-                    >
-                      {Array.from({ length: selectedLayout.slotCount }).map((_, idx) => (
-                        <div
-                          key={idx}
-                          className="rounded-md bg-subtle border border-hairline flex items-center justify-center font-mono text-[11px] text-muted tabular-nums"
-                        >
-                          0{idx + 1}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="sm:col-span-7 space-y-2">
+                <Surface tone="subtle" padding="md" className="space-y-2.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h3 className="font-display text-lg font-semibold text-ink">
                       {selectedLayout.name}
                     </h3>
-                    <p className="text-xs font-mono text-muted">
+                    <p className="text-xs font-mono text-muted tabular-nums">
                       {selectedLayout.aspect} · {selectedLayout.shots}
                     </p>
-                    <p className="text-sm text-ink-secondary leading-relaxed">
-                      {selectedLayout.summary}
-                    </p>
+                  </div>
+                  <p className="text-sm text-ink-secondary leading-relaxed">
+                    {selectedLayout.summary}
+                  </p>
+                  <div className="pt-2">
+                    <Link
+                      to="/booth/setup"
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-ink hover:text-shutter transition-colors"
+                    >
+                      <span>Open this layout in Solo Booth</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
                   </div>
                 </Surface>
               </div>
@@ -305,30 +439,109 @@ export function LandingPage() {
               </div>
             </div>
 
-            <div className="rounded-2xl overflow-hidden border border-hairline bg-subtle aspect-[16/9] max-h-[480px]">
-              <StudioImage
-                src={DARKROOM_IMAGE}
-                alt="Minimalist darkroom photography desk with matte portrait prints and silver camera lens in soft evening lighting"
-                fallbackLabel="Darkroom Capture Environment"
-                className="w-full h-full object-cover"
-              />
+            {/* Interactive Side-by-Side Environment Previews (No AI Images) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                aria-pressed={!isDarkroom}
+                className={[
+                  'text-left rounded-2xl border p-6 sm:p-8 transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-6',
+                  'bg-[#F8F7F4] text-[#141416]',
+                  !isDarkroom
+                    ? 'border-[#141416] ring-1 ring-[#141416]/20'
+                    : 'border-[#E5E2DC] hover:border-[#D6D2C9]',
+                ].join(' ')}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold">
+                    <Sun className="w-4 h-4 text-[#B45309]" aria-hidden="true" />
+                    <span>Warm Studio Light</span>
+                  </div>
+                  <span className="font-mono text-xs text-[#6B6660]">
+                    {!isDarkroom ? 'Active theme' : 'Click to preview'}
+                  </span>
+                </div>
+
+                <div className="rounded-xl border border-[#E5E2DC] bg-[#FFFFFF] p-4 space-y-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="aspect-[4/3] rounded-lg bg-[#F1EFEA] border border-[#E5E2DC] flex items-center justify-center font-mono text-[11px] text-[#6B6660]">
+                      FRAME 01
+                    </div>
+                    <div className="aspect-[4/3] rounded-lg bg-[#F1EFEA] border border-[#E5E2DC] flex items-center justify-center font-mono text-[11px] text-[#6B6660]">
+                      FRAME 02
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-[#6B6660]">
+                    <span>Daylight print review</span>
+                    <span className="font-mono text-[#E11D48] font-medium">Capture</span>
+                  </div>
+                </div>
+
+                <p className="text-sm text-[#44403C] leading-relaxed">
+                  Archival paper tones and crisp contrast for browsing matches, organizing strips,
+                  and editing prints in natural light.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                aria-pressed={isDarkroom}
+                className={[
+                  'text-left rounded-2xl border p-6 sm:p-8 transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-6',
+                  'bg-[#0E0F12] text-[#F4F4F5]',
+                  isDarkroom
+                    ? 'border-[#F4F4F5] ring-1 ring-[#F4F4F5]/20'
+                    : 'border-[#272A33] hover:border-[#373B47]',
+                ].join(' ')}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold">
+                    <Moon className="w-4 h-4 text-[#FBBF24]" aria-hidden="true" />
+                    <span>Darkroom Capture Mode</span>
+                  </div>
+                  <span className="font-mono text-xs text-[#9B9DA6]">
+                    {isDarkroom ? 'Active theme' : 'Click to preview'}
+                  </span>
+                </div>
+
+                <div className="rounded-xl border border-[#272A33] bg-[#16181D] p-4 space-y-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="aspect-[4/3] rounded-lg bg-[#1E2027] border border-[#272A33] flex items-center justify-center font-mono text-[11px] text-[#9B9DA6]">
+                      FRAME 01
+                    </div>
+                    <div className="aspect-[4/3] rounded-lg bg-[#1E2027] border border-[#272A33] flex items-center justify-center font-mono text-[11px] text-[#9B9DA6]">
+                      FRAME 02
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-[#9B9DA6]">
+                    <span>Low-glare night booth</span>
+                    <span className="font-mono text-[#F43F5E] font-medium">Capture</span>
+                  </div>
+                </div>
+
+                <p className="text-sm text-[#D4D4D8] leading-relaxed">
+                  Deep matte surfaces reduce screen bounce on your face during evening sessions so
+                  skin tones and colors stay true.
+                </p>
+              </button>
             </div>
           </div>
         </section>
 
-        {/* Safety & Privacy Architecture */}
+        {/* Safety & Privacy */}
         <section id="safety" className="border-t border-hairline bg-surface">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24 space-y-10">
             <div className="max-w-2xl space-y-2.5">
               <p className="text-xs font-medium text-muted">
-                Privacy &amp; Safety by Architecture
+                Privacy &amp; Safety
               </p>
               <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-ink">
                 Built for trust before the shutter clicks.
               </h2>
               <p className="text-sm sm:text-base text-ink-secondary leading-relaxed">
-                Every technical layer enforces consent, privacy, and adult-only access—never bolted
-                on as an afterthought.
+                Consent, privacy, and respectful spaces are built into every step.
               </p>
             </div>
 
@@ -338,11 +551,11 @@ export function LandingPage() {
                   <ShieldCheck className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <h3 className="font-display text-lg font-semibold text-ink">
-                  18+ Verified Accounts &amp; Mutual Acceptance
+                  Verified Accounts &amp; Instant Matching
                 </h3>
                 <p className="text-sm text-muted leading-relaxed">
-                  No anonymous stranger roulette. Mandatory 18+ age verification runs at onboarding,
-                  and every photobooth session requires explicit acceptance from both participants.
+                  Connect through shared interests or tap Random Match to talk live right away—with
+                  instant leave and block anytime.
                 </p>
               </Surface>
 
@@ -351,12 +564,11 @@ export function LandingPage() {
                   <Camera className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <h3 className="font-display text-lg font-semibold text-ink">
-                  Explicit Camera &amp; Mic Control
+                  You Control Your Camera &amp; Mic
                 </h3>
                 <p className="text-sm text-muted leading-relaxed">
-                  Hardware permissions are requested only when you click enable. Microphones start
-                  muted, live streams are never recorded, and Leave or Report &amp; Block cuts all
-                  media tracks immediately.
+                  Cameras and mics always start off. Live video is never recorded, and leaving or
+                  blocking turns everything off right away.
                 </p>
               </Surface>
 
@@ -365,11 +577,11 @@ export function LandingPage() {
                   <Lock className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <h3 className="font-display text-lg font-semibold text-ink">
-                  Private Object Storage &amp; Dual-Save Consent
+                  Private Gallery &amp; Shared Approval
                 </h3>
                 <p className="text-sm text-muted leading-relaxed">
-                  Photos live in private storage behind verified access checks—never on public
-                  feeds. Saving or sharing a two-person capture requires consent from both people.
+                  Your saved strips stay private—never posted to a public feed. Sharing a
+                  two-person photo requires both people to say yes.
                 </p>
               </Surface>
 
@@ -378,12 +590,11 @@ export function LandingPage() {
                   <Sliders className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <h3 className="font-display text-lg font-semibold text-ink">
-                  Zero Biometrics &amp; Transparent Matching
+                  Honest, Interest-Based Matching
                 </h3>
                 <p className="text-sm text-muted leading-relaxed">
-                  Compatibility is calculated strictly from interests and booth modes you choose—no
-                  facial recognition, no biometric identity matching, and full account deletion
-                  control.
+                  Suggestions come strictly from the hobbies and booth styles you pick—no facial
+                  recognition, and you can delete your account anytime.
                 </p>
               </Surface>
             </div>
@@ -391,10 +602,10 @@ export function LandingPage() {
             <div className="pt-6 flex flex-wrap items-center justify-between gap-4 border-t border-hairline">
               <div className="flex items-center gap-3 text-sm text-ink-secondary">
                 <Users className="w-4 h-4 text-muted shrink-0" aria-hidden="true" />
-                <span>Create your verified 18+ account or sign in to enter the DuetBooth studio.</span>
+                <span>Create your account or sign in to enter the DuetBooth studio.</span>
               </div>
               <Button variant="primary" size="md" onClick={() => navigate('/register')}>
-                Get Started (18+)
+                Get Started
               </Button>
             </div>
           </div>
@@ -405,20 +616,20 @@ export function LandingPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <BrandWordmark to="/" className="text-base" />
-            <span className="text-xs text-muted">· 18+ Digital Photobooth &amp; Discovery</span>
+            <span className="text-xs text-muted">· Digital Photobooth &amp; Live Matching</span>
           </div>
           <nav aria-label="Footer links" className="flex flex-wrap items-center gap-5 text-xs font-medium text-muted">
             <Link to="/home" className="hover:text-ink transition-colors">
-              Workspace
+              Home
             </Link>
             <Link to="/booth" className="hover:text-ink transition-colors">
               Photobooth
             </Link>
             <Link to="/settings/privacy" className="hover:text-ink transition-colors">
-              Privacy Center
+              Privacy
             </Link>
             <Link to="/safety" className="hover:text-ink transition-colors">
-              Safety Center
+              Safety
             </Link>
             <Link to="/login" className="hover:text-ink transition-colors">
               Sign In

@@ -2,9 +2,6 @@ import type { ReactNode } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { useTheme } from '../../theme/ThemeProvider';
 import { BrandWordmark } from './BrandWordmark';
-import { StudioImage } from '../ui/StudioImage';
-
-const AUTH_STUDIO_IMAGE = '/src/assets/images/hero_duet_photobooth_1795710908783.jpg';
 
 export interface AuthShellProps {
   title: string;
@@ -47,7 +44,7 @@ export function AuthShell({ title, subtitle, children }: AuthShellProps) {
         </main>
 
         <footer className="text-xs text-muted flex flex-wrap items-center gap-2">
-          <span>18+ platform</span>
+          <span>Respectful community</span>
           <span aria-hidden="true">·</span>
           <span>Explicit camera consent</span>
           <span aria-hidden="true">·</span>
@@ -55,21 +52,59 @@ export function AuthShell({ title, subtitle, children }: AuthShellProps) {
         </footer>
       </div>
 
-      {/* Right Editorial Studio Frame */}
-      <aside className="hidden lg:flex lg:col-span-6 relative bg-subtle border-l border-hairline overflow-hidden">
-        <StudioImage
-          src={AUTH_STUDIO_IMAGE}
-          alt="Two friends laughing together in a bright minimalist photobooth studio"
-          fallbackLabel="DuetBooth Studio Preview"
-          className="w-full h-full object-cover"
-        />
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-10 text-white">
-          <p className="font-display text-2xl font-semibold tracking-tight max-w-md">
+      {/* Right Editorial Studio Print Composition (No AI Images) */}
+      <aside className="hidden lg:flex lg:col-span-6 flex-col justify-between bg-subtle border-l border-hairline p-12 xl:p-16">
+        <div className="flex items-center justify-between text-xs text-muted">
+          <span className="font-medium text-ink">DuetBooth Studio</span>
+          <span className="font-mono tabular-nums">Live Booth · Private Prints</span>
+        </div>
+
+        {/* Minimalist Architectural Print & Photostrip Motif */}
+        <div className="my-auto py-8 flex items-center justify-center gap-6">
+          <div className="w-[144px] rounded-xl bg-surface border border-hairline-strong p-3 pb-5 shadow-[var(--shadow-card)]">
+            <div className="grid grid-rows-4 gap-2 aspect-[1/2.3]">
+              {[1, 2, 3, 4].map((slot) => (
+                <div
+                  key={slot}
+                  className="rounded-md bg-subtle border border-hairline grid grid-cols-2 gap-px p-0.5"
+                >
+                  <div className="bg-canvas/70 rounded-[3px] flex items-center justify-center font-mono text-[9px] text-muted tabular-nums">
+                    0{slot}A
+                  </div>
+                  <div className="bg-surface rounded-[3px] flex items-center justify-center font-mono text-[9px] text-muted tabular-nums">
+                    0{slot}B
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-center font-mono text-[9px] tracking-[0.14em] text-muted">
+              DUETBOOTH
+            </p>
+          </div>
+
+          <div className="w-[220px] rounded-xl bg-surface border border-hairline-strong p-4 pb-10 shadow-[var(--shadow-card)] space-y-3">
+            <div className="grid grid-cols-2 gap-2 aspect-[4/3]">
+              <div className="rounded-md bg-subtle border border-hairline flex items-center justify-center font-mono text-[10px] text-muted">
+                CAM A
+              </div>
+              <div className="rounded-md bg-subtle border border-hairline flex items-center justify-center font-mono text-[10px] text-muted">
+                CAM B
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-mono text-muted">
+              <span>2×1 DUET</span>
+              <span>SYNC 3-2-1</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-4 max-w-md">
+          <p className="font-display text-2xl font-semibold tracking-tight text-ink">
             Meet through shared sparks. Capture the moment together.
           </p>
-          <p className="text-sm text-white/80 mt-2 max-w-md leading-relaxed">
-            Every photobooth session starts with mutual acceptance, verified 18+ accounts, and
-            explicit hardware permission.
+          <p className="text-sm text-ink-secondary leading-relaxed">
+            Match through shared hobbies or jump into Random Match—with clear camera controls and a
+            private gallery built in from the start.
           </p>
         </div>
       </aside>

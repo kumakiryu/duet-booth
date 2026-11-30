@@ -13,7 +13,12 @@ import {
   evaluateSyncDeviation,
 } from './clock-sync';
 import { CameraDeviceManager } from './camera-manager';
-import { buildCompositionPlan, computeCoverCropRect } from './composition';
+import {
+  buildCompositionPlan,
+  computeCoverCropRect,
+  computePreviewCropGuide,
+  resolveDualSlotSplit,
+} from './composition';
 import { PHOTOBOOTH_LAYOUTS, getPhotoboothLayout, validateLayoutRegistry } from './layouts';
 import { PhotoResourceRegistry, validateVideoReadiness } from './photo-capture';
 import {
@@ -142,6 +147,37 @@ describe('Photobooth Layout Registry & Composition Planning', () => {
     assert.equal(squareCrop.sw, 720);
     assert.equal(squareCrop.sx, 280);
     assert.equal(squareCrop.sy, 0);
+
+    // 16:9 landscape webcams in a 1:1 2x2 grid slot automatically stack to preserve horizontal width
+    assert.equal(resolveDualSlotSplit(536, 536, 16 / 9, 16 / 9, 'auto'), 'stacked');
+    // 9:16 mobile portrait cameras in a 1:1 slot automatically split side-by-side
+    assert.equal(resolveDualSlotSplit(536, 536, 9 / 16, 9 / 16, 'auto'), 'side_by_side');
+    // Wide panoramic slot keeps side-by-side even for 16:9 webcams
+    assert.equal(resolveDualSlotSplit(1164, 420, 16 / 9, 16 / 9, 'auto'), 'side_by_side');
+    // Explicit override is always respected
+    assert.equal(resolveDualSlotSplit(536, 536, 16 / 9, 16 / 9, 'side_by_side'), 'side_by_side');
+
+    // Preview crop guide reflects narrow horizontal crop when side_by_side is forced on 16:9 preview
+    const sideGuide = computePreviewCropGuide({
+      previewAspect: 16 / 9,
+      slotWidth: 536,
+      slotHeight: 536,
+      mode: 'dual',
+      dualSplit: 'side_by_side',
+    });
+    assert.equal(sideGuide.resolvedSplit, 'side_by_side');
+    assert.ok(sideGuide.widthPct < 35 && sideGuide.leftPct > 30);
+
+    const autoGuide = computePreviewCropGuide({
+      previewAspect: 16 / 9,
+      slotWidth: 536,
+      slotHeight: 536,
+      mode: 'dual',
+      dualSplit: 'auto',
+    });
+    assert.equal(autoGuide.resolvedSplit, 'stacked');
+    assert.equal(autoGuide.widthPct, 100);
+    assert.ok(autoGuide.heightPct > 85);
 
     // 4:3 webcam (800x600) into 16:9 wide slot (1600x900) -> crops top/bottom
     const wideCrop = computeCoverCropRect(800, 600, 1600, 900);

@@ -339,7 +339,7 @@ export function evaluateAccountStanding(
       canUploadOrShareMedia: false,
       canDeleteOwnAccount: true,
       blockCode: 'UNDERAGE_BLOCKED',
-      blockReason: 'DuetBooth is strictly 18+. Underage accounts cannot access adult features.',
+      blockReason: 'This account does not meet the eligibility requirement for this feature.',
     };
   }
 
@@ -353,7 +353,7 @@ export function evaluateAccountStanding(
       canUploadOrShareMedia: false,
       canDeleteOwnAccount: true,
       blockCode: 'ONBOARDING_REQUIRED',
-      blockReason: 'Complete 18+ age verification and onboarding to access this feature.',
+      blockReason: 'Complete your profile setup to access this feature.',
     };
   }
 

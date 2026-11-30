@@ -1,8 +1,14 @@
 import crypto from 'node:crypto';
 import express, { type Express, type Response } from 'express';
 import { eq } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, pingDatabase } from '../db/index.ts';
 import { users } from '../db/schema.ts';
+import {
+  buildSecurityHeaders,
+  evaluateProductionReadiness,
+  resolveRequestId,
+  sanitizeErrorForLog,
+} from '../lib/production-readiness.ts';
 import {
   DomainError,
   completeOnboardingTransaction,
@@ -180,10 +186,18 @@ function handleApiError(res: Response, error: unknown) {
       code: error.code,
     });
   }
-  console.error('Unhandled API error:', error);
+  const requestId =
+    typeof res.locals?.requestId === 'string' ? (res.locals.requestId as string) : null;
+  const route =
+    typeof res.locals?.requestRoute === 'string' ? (res.locals.requestRoute as string) : null;
+  const method =
+    typeof res.locals?.requestMethod === 'string' ? (res.locals.requestMethod as string) : null;
+  const sanitized = sanitizeErrorForLog(error, { requestId, route, method });
+  console.error(JSON.stringify(sanitized));
   return res.status(500).json({
     error: 'An unexpected server error occurred.',
     code: 'INTERNAL_ERROR',
+    ...(requestId ? { requestId } : {}),
   });
 }
 
@@ -226,6 +240,26 @@ function parseAllowedCorsOrigins(): Set<string> {
 
 export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
   const router = express.Router();
+
+  // Attach request tracing ID and defensive headers across all API responses.
+  router.use((req, res, next) => {
+    const requestId = resolveRequestId(req.headers['x-request-id'], () => crypto.randomUUID());
+    res.locals.requestId = requestId;
+    res.locals.requestMethod = req.method;
+    res.locals.requestRoute = req.originalUrl || req.url;
+    res.setHeader('X-Request-Id', requestId);
+
+    const securityHeaders = buildSecurityHeaders({
+      isProduction: process.env.NODE_ENV === 'production',
+      isSecureRequest: req.secure || req.headers['x-forwarded-proto'] === 'https',
+    });
+    for (const [header, value] of Object.entries(securityHeaders)) {
+      if (!res.getHeader(header)) {
+        res.setHeader(header, value);
+      }
+    }
+    return next();
+  });
 
   // Strict origin-allowlist CORS for split-origin deployments (e.g. Vercel frontend -> Render API).
   // Never emits wildcard `*` on authenticated routes.
@@ -400,9 +434,35 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
 
   router.use(express.json({ limit: '128kb' }));
 
-  // Public minimal health check (exposes zero database or secret internals)
+  // Public minimal liveness check (exposes zero database or secret internals)
   router.get('/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ status: 'ok' });
+  });
+
+  // Public readiness probe verifying PostgreSQL reachability & non-secret subsystem status
+  router.get('/ready', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    let databaseReady = false;
+    try {
+      databaseReady = await pingDatabase();
+    } catch {
+      databaseReady = false;
+    }
+
+    const storageHealth = mediaStorage.healthStatus();
+    const configReport = evaluateProductionReadiness(process.env);
+    const overallOk = databaseReady;
+
+    return res.status(overallOk ? 200 : 503).json({
+      status: overallOk ? 'ready' : 'unavailable',
+      checks: {
+        database: databaseReady ? 'ok' : 'unavailable',
+        storage: storageHealth.configured ? 'configured' : 'unconfigured',
+        signaling: deps.signaling ? 'attached' : 'detached',
+        config: configReport.status,
+      },
+    });
   });
 
   // Public curated interest taxonomy
@@ -496,7 +556,7 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
       const authUser = req.authUser!;
       if (authUser.ageVerificationStatus === 'underage_blocked') {
         return res.status(403).json({
-          error: 'DuetBooth is strictly 18+. Underage accounts cannot be activated.',
+          error: 'This account does not meet the eligibility requirement to be activated.',
           code: 'UNDERAGE_BLOCKED',
         });
       }
@@ -521,7 +581,7 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
           metadata: { reason: 'under_18_dob' },
         });
         return res.status(403).json({
-          error: 'DuetBooth is strictly 18+. Access to social discovery and photobooth features is restricted.',
+          error: 'This account does not meet the eligibility requirement for discovery and photobooth features.',
           code: 'UNDERAGE_BLOCKED',
         });
       }

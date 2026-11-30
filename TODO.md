@@ -1,6 +1,6 @@
 # DuetBooth — Engineering Backlog (TODO)
 
-**Current Status:** Phase 9 (Full-System Quality Assurance & End-to-End Verification) Complete & Verified at v1.0.0 — Awaiting Phase 10 Authorization (Phase 10 has NOT started).
+**Current Status:** Phase 10 (Production Readiness & Deployment Verification) Complete & Verified at v1.1.0.
 
 ---
 
@@ -78,6 +78,8 @@
 - [x] Improve UI polish & accessibility (`Modal.tsx` `useId()` + Tab focus trap + mobile height scroll, `AppShell.tsx` mobile drawer focus/scroll lock, gallery card moderation status label, upload 60s timeout, stale Phase 7/8 UI copy removed) and verify desktop (`1440×900`), tablet (`768×1024`), and mobile (`390×844`) Light & Darkroom rendering in headless Chromium with 0 console errors.
 - [x] Configured gitignored server-side `.env` for Supabase Storage (`duet-booth`) and verified live private bucket privacy (`isPrivate: true`), public URL rejection (`400`), private upload/head/download, short-lived signed URL fetch, and cleanup deletion; physical webcam/microphone hardware & external TURN relay remain **NOT TESTED** in headless Linux container.
 
-## Phase 10 — Production Readiness (Next — Pending Authorization; NOT Started)
-- [ ] Rotate Supabase service role key into production secret manager and configure production runtime secrets (`TURN_URLS`, `TURN_SHARED_SECRET`, `WS_ALLOWED_ORIGINS`, `ADMIN_BOOTSTRAP_EMAILS`).
-- [ ] Verify production `npm run build` and `npm start` (`node server.ts`), migration scripts, backup & retention runbook, and error monitoring hooks.
+## Phase 10 — Production Readiness & Deployment Verification (Completed — v1.1.0)
+- [x] Remove all AI-generated image assets and replace with interactive studio viewfinder, live print layout sheet, and dual-theme studio previews (`LandingPage.tsx`, `AuthShell.tsx`).
+- [x] Add pure production readiness evaluator, defensive HTTP security headers (preserving Google Sign-In popups and iframe previews), request tracing (`X-Request-Id`), and secret-redacting structured error logging (`src/lib/production-readiness.ts`, `src/lib/production-readiness.test.ts`).
+- [x] Add `/api/ready` readiness probe, graceful PostgreSQL pool teardown (`closeDatabasePool()`), process-level sanitized error hooks (`server.ts`, `src/server/app.ts`, `src/db/index.ts`), TURN env slots in `render.yaml`, and `PRODUCTION_RUNBOOK.md`.
+- [x] Verify production `npm run build`, `npm run lint`, client bundle secret/asset isolation, real `NODE_ENV=production node server.ts` boot + `/api/health` + `/api/ready` + `SIGTERM` graceful shutdown, and desktop/mobile Chromium rendering.

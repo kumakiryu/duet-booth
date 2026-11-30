@@ -54,9 +54,9 @@ import {
 
 function useSettingsSubNav(active: 'settings' | 'privacy' | 'safety'): readonly SubNavLink[] {
   return [
-    { label: 'General Settings', to: '/settings', active: active === 'settings' },
-    { label: 'Privacy Center', to: '/settings/privacy', active: active === 'privacy' },
-    { label: 'Report & Safety', to: '/safety', active: active === 'safety' },
+    { label: 'General', to: '/settings', active: active === 'settings' },
+    { label: 'Privacy', to: '/settings/privacy', active: active === 'privacy' },
+    { label: 'Safety', to: '/safety', active: active === 'safety' },
   ];
 }
 
@@ -122,7 +122,7 @@ export function SettingsPage() {
       pushToast({
         tone: 'success',
         title: 'Capture preferences saved',
-        description: 'Your default camera and consent settings are stored in PostgreSQL.',
+        description: 'Your default camera and mic settings have been updated.',
       });
     } catch (err) {
       setPrefsError(err instanceof Error ? err.message : 'Unable to save preferences.');
@@ -178,21 +178,19 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        kicker="Workspace Preferences"
         title="Settings"
-        description="Configure studio theme, persisted capture defaults, active session, and permanent account lifecycle controls."
+        description="Choose your theme, camera defaults, and account preferences."
         subNav={subNav}
       />
 
       {/* Functional Studio Theme Control */}
       <Surface padding="md" className="space-y-5">
         <div className="space-y-1">
-          <h2 className="font-display text-lg font-semibold text-ink">Studio Theme</h2>
+          <h2 className="font-display text-lg font-semibold text-ink">Theme</h2>
           <p className="text-sm text-muted">
-            Warm Studio Light is the default editorial workspace. Switch to Darkroom Capture Mode
-            to minimize screen glare during webcam sessions and color grading.
+            Switch between Warm Studio Light and Darkroom Mode for lower glare while taking photos.
           </p>
         </div>
 
@@ -216,7 +214,7 @@ export function SettingsPage() {
             </div>
             <p className="font-display text-base font-semibold text-ink">Warm Studio Light</p>
             <p className="text-xs text-muted leading-relaxed">
-              Alabaster archival studio canvas with crisp charcoal ink and cinnabar shutter accents.
+              Bright, paper-warm look for browsing and editing during the day.
             </p>
           </button>
 
@@ -237,15 +235,15 @@ export function SettingsPage() {
                 {isDarkroom ? 'Active' : 'Low Glare'}
               </span>
             </div>
-            <p className="font-display text-base font-semibold text-ink">Darkroom Capture Mode</p>
+            <p className="font-display text-base font-semibold text-ink">Darkroom Mode</p>
             <p className="text-xs text-muted leading-relaxed">
-              Deep neutral darkroom surfaces engineered to keep screen light off your face at night.
+              Deep dark surfaces to reduce screen glare while using your webcam.
             </p>
           </button>
         </div>
 
-        <p className="text-xs font-mono text-muted">
-          Current active theme: {getThemeLabel(theme)}
+        <p className="text-xs text-muted">
+          Active theme: {getThemeLabel(theme)}
         </p>
       </Surface>
 
@@ -253,12 +251,12 @@ export function SettingsPage() {
       <Surface padding="md" className="space-y-5">
         <div className="space-y-1">
           <h2 className="font-display text-lg font-semibold text-ink">
-            Default Capture Preferences
+            Camera &amp; Booth Defaults
           </h2>
           <p className="text-sm text-muted">
             {firebaseUser
-              ? 'Stored securely in PostgreSQL and applied automatically when entering photobooth sessions.'
-              : 'Sign in to persist default capture preferences to your Cloud SQL account.'}
+              ? 'Applied automatically whenever you open a photobooth session.'
+              : 'Sign in to save your camera and photobooth defaults.'}
           </p>
         </div>
 
@@ -352,8 +350,7 @@ export function SettingsPage() {
             <div className="space-y-1">
               <h2 className="font-display text-base font-semibold text-ink">Delete Account</h2>
               <p className="text-sm text-muted">
-                Permanently remove your Cloud SQL account, profile, interests, privacy preferences,
-                block list, and Firebase authentication identity.
+                Permanently delete your account, profile, saved gallery photos, and settings.
               </p>
             </div>
             <Button
@@ -377,13 +374,13 @@ export function SettingsPage() {
           if (!deleting) setDeleteModalOpen(false);
         }}
         title="Permanently delete your account?"
-        description="This action immediately erases your account records and cannot be undone."
+        description="This immediately erases your account and cannot be undone."
       >
         <form onSubmit={handleConfirmDelete} className="space-y-4">
           <ul className="list-disc pl-5 space-y-1.5 text-sm text-ink-secondary">
-            <li>Deletes your user record, profile, interests, privacy settings, and block list.</li>
-            <li>Removes your Firebase Authentication identity.</li>
-            <li>Releases your @username permanently once deletion completes.</li>
+            <li>Deletes your profile, saved photos, interests, privacy settings, and block list.</li>
+            <li>Signs you out and permanently closes your login.</li>
+            <li>Releases your @username once deletion finishes.</li>
           </ul>
 
           <Input
@@ -529,29 +526,21 @@ export function PrivacyCenterPage() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        kicker="Privacy by Design · Private by Default"
-        title="Privacy Center"
-        description="Granular, server-enforced controls over profile visibility, online status, photobooth invitation gates, photo retention, and blocked accounts."
+        title="Privacy"
+        description="Control who can find you, invite you to a photobooth, and how long your photos stay saved."
         subNav={subNav}
       />
-
-      <Alert tone="success" title="Private-by-Default Posture">
-        Every newly created DuetBooth account defaults to Connections-Only session invitations,
-        Connections-Only online status, Muted-by-Default microphone, and Private-Only gallery
-        storage.
-      </Alert>
 
       {/* Visibility & Retention Form */}
       <Surface padding="md" className="space-y-5">
         <div className="space-y-1">
           <h2 className="font-display text-lg font-semibold text-ink">
-            Visibility, Invitations &amp; Retention
+            Visibility &amp; Invitations
           </h2>
           <p className="text-sm text-muted">
-            Changes persist immediately to PostgreSQL and are enforced on every public profile and
-            discovery query.
+            Changes apply immediately across DuetBooth.
           </p>
         </div>
 
@@ -563,7 +552,7 @@ export function PrivacyCenterPage() {
             onChange={(e) => setProfileVisibility(e.target.value as ProfileVisibility)}
             helperText="Hidden profiles cannot be discovered or viewed by other members."
             options={[
-              { value: 'eligible_discovery', label: 'Eligible 18+ Discovery' },
+              { value: 'eligible_discovery', label: 'Everyone in Discover' },
               { value: 'connections_only', label: 'Mutual Connections Only' },
               { value: 'hidden', label: 'Hidden from Discovery' },
             ]}
@@ -576,7 +565,7 @@ export function PrivacyCenterPage() {
             onChange={(e) => setShowOnlineStatus(e.target.value as OnlineStatusVisibility)}
             options={[
               { value: 'connections_only', label: 'Mutual Connections Only (Default)' },
-              { value: 'everyone_eligible', label: 'Eligible 18+ Members' },
+              { value: 'everyone_eligible', label: 'All Members' },
               { value: 'nobody', label: 'Hide Online Status from Everyone' },
             ]}
           />
@@ -588,7 +577,7 @@ export function PrivacyCenterPage() {
             onChange={(e) => setAllowSessionInvitesFrom(e.target.value as InvitePolicy)}
             options={[
               { value: 'connections_only', label: 'Mutual Connections Only (Default)' },
-              { value: 'compatible_matches', label: 'Compatible 18+ Matches' },
+              { value: 'compatible_matches', label: 'Compatible Matches' },
             ]}
           />
 
@@ -628,8 +617,7 @@ export function PrivacyCenterPage() {
         <div className="space-y-1">
           <h2 className="font-display text-lg font-semibold text-ink">Blocked Accounts</h2>
           <p className="text-sm text-muted">
-            Blocked members are bidirectionally hidden from your discovery feed, public profile, and
-            session invitations.
+            Blocked people cannot see your profile, invite you to a session, or appear in Discover.
           </p>
         </div>
 
@@ -791,11 +779,10 @@ export function SafetyCenterPage() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        kicker="18+ Community Standards · Server-Enforced Safety"
-        title="Report & Safety Center"
-        description="Submit confidential safety reports, track your account standing, manage blocks, and review DuetBooth's non-negotiable 18+ privacy protections."
+        title="Report & Safety"
+        description="Submit a confidential report, review your account standing, or manage blocked people."
         subNav={subNav}
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -805,7 +792,7 @@ export function SafetyCenterPage() {
                 icon={<Gavel className="w-4 h-4" />}
                 onClick={() => navigate('/moderation')}
               >
-                Moderation Workspace
+                Moderation
               </Button>
             ) : null}
             <Button
@@ -835,7 +822,7 @@ export function SafetyCenterPage() {
                 )}
                 <span>
                   {accountStatus === 'active'
-                    ? 'Good Standing · 18+ Verified'
+                    ? 'Good Standing · Verified'
                     : accountStatus === 'restricted'
                       ? 'Temporarily Restricted'
                       : `Status: ${accountStatus}`}
@@ -843,8 +830,8 @@ export function SafetyCenterPage() {
               </h2>
               <p className="text-sm text-muted">
                 {accountBundle.account.ageVerified18Plus
-                  ? 'Your 18+ adult eligibility is verified.'
-                  : '18+ age verification is required before using social or photobooth features.'}{' '}
+                  ? 'Your account eligibility is verified.'
+                  : 'Complete account setup before using social or photobooth features.'}{' '}
                 Blocked accounts: <span className="font-mono text-ink">{accountBundle.blockedCount}</span>
                 {warningCount > 0 ? (
                   <>
@@ -887,8 +874,8 @@ export function SafetyCenterPage() {
         </Surface>
       ) : (
         <Alert tone="info" title="Sign in to submit reports or review your account standing">
-          You can review DuetBooth&apos;s 18+ safety architecture anytime. Sign in with your verified
-          18+ account to submit confidential reports or manage your block list.
+          You can review DuetBooth&apos;s safety protections anytime. Sign in with your verified
+          account to submit confidential reports or manage your block list.
         </Alert>
       )}
 
@@ -899,12 +886,11 @@ export function SafetyCenterPage() {
             <ShieldAlert className="w-4 h-4" aria-hidden="true" />
           </div>
           <h2 className="font-display text-base font-semibold text-ink">
-            Categorized Reporting &amp; Evidence Protection
+            Confidential Reporting
           </h2>
           <p className="text-sm text-muted leading-relaxed">
-            Report profiles, connections, live sessions, shared photos, underage 18+ concerns, or
-            privacy violations. Reports are strictly confidential and reviewed only by authorized
-            Trust &amp; Safety staff.
+            Report any profile, live session, or shared photo. Reports stay private and are reviewed
+            only by our safety team.
           </p>
         </Surface>
 
@@ -913,12 +899,11 @@ export function SafetyCenterPage() {
             <Shield className="w-4 h-4" aria-hidden="true" />
           </div>
           <h2 className="font-display text-base font-semibold text-ink">
-            Zero-Delay Session Kill-Switch &amp; Share Revocation
+            Instant Block &amp; Leave
           </h2>
           <p className="text-sm text-muted leading-relaxed">
-            Triggering Report &amp; Block during any live booth session cuts camera and microphone
-            tracks immediately, terminates the WebSocket &amp; WebRTC session, revokes shared photo
-            access, and hides both users from each other.
+            Blocking someone during a session turns off your camera and mic immediately, ends the
+            room, revokes shared photos, and hides you from each other.
           </p>
         </Surface>
       </div>
@@ -1044,7 +1029,7 @@ export function SafetyCenterPage() {
                 icon={<FileWarning className="w-5 h-5" aria-hidden="true" />}
                 kicker="No Reports Submitted"
                 title="You have not filed any safety reports"
-                description="If someone violates DuetBooth's 18+ community standards, submit a confidential report here or directly inside any session or shared photo."
+                description="If someone violates DuetBooth's community standards, submit a confidential report here or directly inside any session or shared photo."
               />
             ) : (
               <ul className="divide-y divide-hairline border border-hairline rounded-xl overflow-hidden">
@@ -1099,8 +1084,8 @@ export function SafetyCenterPage() {
       <Modal
         open={guideOpen}
         onClose={() => setGuideOpen(false)}
-        title="DuetBooth Safety Architecture"
-        description="Core non-negotiable guarantees enforced server-side."
+        title="Safety Commitments"
+        description="Core protections built into every part of DuetBooth."
         footer={
           <Button variant="primary" onClick={() => setGuideOpen(false)}>
             Close
@@ -1108,13 +1093,11 @@ export function SafetyCenterPage() {
         }
       >
         <ul className="list-disc pl-5 space-y-2 text-ink-secondary">
-          <li>Strictly 18+ only with mandatory server-side onboarding age assurance.</li>
-          <li>No anonymous stranger video roulette or auto-activating cameras.</li>
-          <li>No silent video recording, facial recognition, or biometric identity matching.</li>
-          <li>Both depicted participants must consent before sharing dual captures.</li>
-          <li>
-            Private photo storage with server-side moderation enforcement and zero public URLs.
-          </li>
+          <li>Verified accounts and respectful community standards.</li>
+          <li>Cameras and microphones stay off until you choose to turn them on, including in Random Match.</li>
+          <li>No silent recording, face scanning, or biometric tracking.</li>
+          <li>Both people must approve before a dual photo is shared.</li>
+          <li>All gallery photos stay private unless you choose to share them.</li>
         </ul>
       </Modal>
     </div>

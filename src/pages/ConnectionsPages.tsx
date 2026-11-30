@@ -5,6 +5,7 @@ import {
   Flag,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   UserMinus,
@@ -75,6 +76,7 @@ export function ConnectionsPage() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [boothMode, setBoothMode] = useState('');
   const [intent, setIntent] = useState('');
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
 
   const [connections, setConnections] = useState<EstablishedConnectionData[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -195,22 +197,22 @@ export function ConnectionsPage() {
   };
 
   const filterTabs: readonly TabItem<ConnectionFilterTab>[] = [
-    { id: 'all', label: `All Connections (${totalCount})` },
+    { id: 'all', label: `All (${totalCount})` },
     { id: 'favorites', label: `Favorites (${favoriteCount})` },
   ];
 
+  const advancedFilterCount = Number(Boolean(boothMode)) + Number(Boolean(intent));
   const hasFilters = Boolean(debouncedQuery || tab === 'favorites' || boothMode || intent);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        kicker="Social Graph · Mutual Consent"
         title="Connections"
-        description="Accepted mutual connections, pinned favorites, and privacy-respecting member previews."
+        description="Your accepted connections. Start a live photobooth session anytime."
         subNav={subNav}
         action={
           <Button variant="secondary" onClick={() => navigate('/discover')}>
-            Browse Discover
+            Discover People
           </Button>
         }
       />
@@ -218,12 +220,12 @@ export function ConnectionsPage() {
       {incomingPendingCount > 0 ? (
         <Alert
           tone="info"
-          title={`${incomingPendingCount} pending incoming ${
+          title={`${incomingPendingCount} incoming ${
             incomingPendingCount === 1 ? 'request' : 'requests'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>Review incoming requests to accept or decline mutual connections.</span>
+            <span>Review pending connection requests.</span>
             <Button
               size="sm"
               variant="primary"
@@ -237,30 +239,64 @@ export function ConnectionsPage() {
 
       {/* Search & Filter Controls */}
       <Surface padding="md" className="space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-          <div className="md:col-span-5 flex flex-col gap-1.5">
-            <label htmlFor="connections-search" className="text-sm font-medium text-ink">
+        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+          <div className="relative flex-1">
+            <label htmlFor="connections-search" className="sr-only">
               Search connections
             </label>
-            <div className="relative">
-              <Search
-                className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                id="connections-search"
-                type="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search name, @username, or interest"
-                className="w-full min-h-11 pl-10 pr-3.5 py-2.5 text-sm rounded-lg bg-canvas text-ink placeholder:text-muted border border-hairline-strong hover:border-muted focus:border-cobalt transition-colors duration-150"
-              />
-            </div>
+            <Search
+              className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              id="connections-search"
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search name, @handle, or interest..."
+              className="w-full min-h-11 pl-10 pr-3.5 py-2.5 text-sm rounded-lg bg-canvas text-ink placeholder:text-muted border border-hairline-strong hover:border-muted focus:border-cobalt transition-colors duration-150"
+            />
           </div>
 
-          <div className="md:col-span-4">
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant={showMoreFilters || advancedFilterCount > 0 ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-expanded={showMoreFilters}
+              icon={<SlidersHorizontal className="w-4 h-4" />}
+              onClick={() => setShowMoreFilters((v) => !v)}
+            >
+              Filters{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
+            </Button>
+            {hasFilters ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedQuery('');
+                  setTab('all');
+                  setBoothMode('');
+                  setIntent('');
+                }}
+              >
+                Clear
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <Tabs
+          items={filterTabs}
+          activeId={tab}
+          onChange={setTab}
+          ariaLabel="Filter connections"
+        />
+
+        {showMoreFilters ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-hairline">
             <Select
-              label="Booth layout"
+              label="Booth style"
               value={boothMode}
               onChange={(e) => setBoothMode(e.target.value)}
               options={[
@@ -271,15 +307,12 @@ export function ConnectionsPage() {
                 })),
               ]}
             />
-          </div>
-
-          <div className="md:col-span-3">
             <Select
-              label="Connection intent"
+              label="Looking for"
               value={intent}
               onChange={(e) => setIntent(e.target.value)}
               options={[
-                { value: '', label: 'Any intent' },
+                { value: '', label: 'Anything' },
                 ...VALID_CONNECTION_INTENTS.map((val) => ({
                   value: val,
                   label: CONNECTION_INTENT_LABELS[val],
@@ -287,31 +320,7 @@ export function ConnectionsPage() {
               ]}
             />
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-hairline">
-          <Tabs
-            items={filterTabs}
-            activeId={tab}
-            onChange={setTab}
-            ariaLabel="Filter connections"
-          />
-          {hasFilters ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setSearchInput('');
-                setDebouncedQuery('');
-                setTab('all');
-                setBoothMode('');
-                setIntent('');
-              }}
-            >
-              Reset filters
-            </Button>
-          ) : null}
-        </div>
+        ) : null}
       </Surface>
 
       {error ? (
@@ -348,16 +357,15 @@ export function ConnectionsPage() {
       ) : connections.length === 0 && !error ? (
         <EmptyState
           icon={<Users className="w-5 h-5" aria-hidden="true" />}
-          kicker={hasFilters ? 'No Matching Connections' : 'Mutual Social Graph'}
           title={
             hasFilters
-              ? 'No connections match your current search or filter'
-              : 'No mutual connections yet'
+              ? 'No connections match your filters'
+              : 'No connections yet'
           }
           description={
             hasFilters
-              ? 'Clear your search query or switch back to All Connections.'
-              : 'Connections appear here only after mutual acceptance. Explore compatible 18+ members in Discover or check your incoming requests.'
+              ? 'Try clearing your search or switching back to All.'
+              : 'People appear here once you both accept a connection request. Browse Discover to meet new people.'
           }
           action={
             hasFilters ? (
@@ -375,13 +383,13 @@ export function ConnectionsPage() {
               </Button>
             ) : (
               <Button variant="primary" onClick={() => navigate('/discover')}>
-                Explore Discover
+                Discover People
               </Button>
             )
           }
           secondaryAction={
             <Button variant="secondary" onClick={() => navigate('/connections/requests')}>
-              Open Requests Queue
+              View Requests
             </Button>
           }
         />
@@ -456,7 +464,7 @@ export function ConnectionsPage() {
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
-                    {conn.profile.interests.slice(0, 5).map((item) => (
+                    {conn.profile.interests.slice(0, 3).map((item) => (
                       <span
                         key={item.id}
                         className={[
@@ -469,6 +477,11 @@ export function ConnectionsPage() {
                         {item.label}
                       </span>
                     ))}
+                    {conn.profile.interests.length > 3 ? (
+                      <span className="text-xs font-mono text-muted self-center pl-1">
+                        +{conn.profile.interests.length - 3}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 
@@ -690,15 +703,14 @@ export function ConnectionRequestsPage() {
   const visibleList = tab === 'incoming' ? incoming : outgoing;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        kicker="Mutual Approval Queue"
         title="Connection Requests"
-        description="Review incoming requests and track outgoing invitations. Unanswered requests expire automatically after 14 days."
+        description="Review incoming invites and track requests you've sent."
         subNav={subNav}
         action={
           <Button variant="secondary" onClick={() => navigate('/discover')}>
-            Discover Members
+            Discover People
           </Button>
         }
       />
@@ -738,25 +750,24 @@ export function ConnectionRequestsPage() {
       ) : visibleList.length === 0 && !error ? (
         <EmptyState
           icon={<UserPlus className="w-5 h-5" aria-hidden="true" />}
-          kicker={tab === 'incoming' ? 'Inbox Clear' : 'Outbox Clear'}
           title={
             tab === 'incoming'
-              ? 'No pending incoming connection requests'
-              : 'No pending outgoing connection requests'
+              ? 'No incoming requests'
+              : 'No sent requests'
           }
           description={
             tab === 'incoming'
-              ? 'When another verified 18+ member sends you a connection request, it will appear here for you to accept, decline, or block.'
-              : 'Requests you send from Discover appear here until accepted, declined, canceled, or automatically expired after 14 days.'
+              ? 'When someone sends you a connection request, you can accept or decline it here.'
+              : 'Requests you send from Discover will show up here until they respond.'
           }
           action={
             <Button variant="primary" onClick={() => navigate('/discover')}>
-              Explore Discover
+              Discover People
             </Button>
           }
           secondaryAction={
             <Button variant="secondary" onClick={() => navigate('/connections')}>
-              View My Connections
+              My Connections
             </Button>
           }
         />

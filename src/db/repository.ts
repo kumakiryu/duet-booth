@@ -363,7 +363,7 @@ export async function completeOnboardingTransaction(input: {
         throw new DomainError(
           403,
           'UNDERAGE_BLOCKED',
-          'DuetBooth is strictly 18+. Underage accounts cannot complete onboarding.'
+          'This account does not meet the eligibility requirement to complete setup.'
         );
       }
 

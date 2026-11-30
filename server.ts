@@ -3,7 +3,13 @@ import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeDatabasePool } from './src/db/index.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
+import {
+  buildSecurityHeaders,
+  evaluateProductionReadiness,
+  sanitizeErrorForLog,
+} from './src/lib/production-readiness.ts';
 import { mountApiRoutes } from './src/server/app.ts';
 import {
   createMediaStorageAdapter,
@@ -17,9 +23,34 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
+process.on('unhandledRejection', (reason) => {
+  const sanitized = sanitizeErrorForLog(reason, { route: 'process:unhandledRejection' });
+  console.error(JSON.stringify(sanitized));
+});
+
+process.on('uncaughtException', (error) => {
+  const sanitized = sanitizeErrorForLog(error, { route: 'process:uncaughtException' });
+  console.error(JSON.stringify(sanitized));
+  process.exitCode = 1;
+});
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Defensive security headers for both API and built SPA responses
+  // (compatible with Google Sign-In popups and iframe previews)
+  app.use((req, res, next) => {
+    const headers = buildSecurityHeaders({
+      isProduction: IS_PRODUCTION,
+      isSecureRequest: req.secure || req.headers['x-forwarded-proto'] === 'https',
+    });
+    for (const [header, value] of Object.entries(headers)) {
+      res.setHeader(header, value);
+    }
+    next();
+  });
 
   const verifyToken = async (token: string) => {
     const decoded = await adminAuth.verifyIdToken(token);
@@ -29,6 +60,16 @@ async function startServer() {
       emailVerified: decoded.email_verified === true,
     };
   };
+
+  if (IS_PRODUCTION) {
+    const readiness = evaluateProductionReadiness(process.env);
+    console.log(
+      `[DuetBooth Readiness] status=${readiness.status} db=${readiness.checks.database.status} storage=${readiness.checks.storage.status} origins=${readiness.checks.origins.status} turn=${readiness.checks.turnRelay.status}`
+    );
+    for (const warning of readiness.warnings) {
+      console.warn(`[DuetBooth Readiness Advisory] ${warning}`);
+    }
+  }
 
   const storageConfig = validateStorageStartupConfig(process.env);
   const mediaStorage = createMediaStorageAdapter(process.env);
@@ -80,8 +121,19 @@ async function startServer() {
     const indexHtmlPath = path.join(distDir, 'index.html');
     const { existsSync } = await import('node:fs');
     if (existsSync(indexHtmlPath)) {
-      app.use(express.static(distDir));
+      app.use(
+        express.static(distDir, {
+          index: false,
+          maxAge: '7d',
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.html')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
       app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexHtmlPath);
       });
     } else {
@@ -103,14 +155,27 @@ async function startServer() {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`Received ${signal}; shutting down DuetBooth server gracefully...`);
+
+    const forceExitTimer = setTimeout(() => {
+      console.error('Graceful shutdown timed out after 10s; forcing exit.');
+      process.exit(1);
+    }, 10_000);
+    forceExitTimer.unref();
+
     try {
       await signaling.shutdown();
     } catch (err) {
-      console.error('Error shutting down WebSocket signaling gateway:', err);
+      console.error(JSON.stringify(sanitizeErrorForLog(err, { route: 'shutdown:signaling' })));
     }
     await new Promise<void>((resolve) => {
       httpServer.close(() => resolve());
     });
+    try {
+      await closeDatabasePool();
+    } catch (err) {
+      console.error(JSON.stringify(sanitizeErrorForLog(err, { route: 'shutdown:database' })));
+    }
+    clearTimeout(forceExitTimer);
     process.exit(0);
   };
 
@@ -123,6 +188,6 @@ async function startServer() {
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start DuetBooth server:', err);
+  console.error(JSON.stringify(sanitizeErrorForLog(err, { route: 'startup' })));
   process.exit(1);
 });

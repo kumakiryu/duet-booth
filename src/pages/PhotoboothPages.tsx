@@ -3,6 +3,7 @@ import {
   Camera,
   CameraOff,
   FlipHorizontal2,
+  Maximize2,
   Moon,
   RefreshCw,
   ShieldCheck,
@@ -36,6 +37,7 @@ import { SyncCaptureCoordinator } from '../lib/photobooth/sync-coordinator';
 import type { CaptureSequenceSnapshot, PhotoboothLayoutId } from '../lib/photobooth/types';
 import { LayoutPreviewGraphic } from '../components/photobooth/LayoutPreviewGraphic';
 import { PhotoboothCapturePanel } from '../components/photobooth/PhotoboothCapturePanel';
+import { CameraFramingGuide } from '../components/photobooth/CameraFramingGuide';
 import {
   buildStudioPayloadFromCapture,
   saveStudioHandoffSession,
@@ -62,67 +64,58 @@ export function PhotoboothHubPage() {
   const current = getPhotoboothLayout(selectedLayout);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       <PageHeader
-        kicker="Phase 5 · Digital Photobooth Engine"
-        title="Digital Photobooth"
-        description="Synchronized two-person capture inside real WebRTC sessions or solo local practice across 8 studio layouts. Cameras and microphones are never activated automatically."
+        title="Photobooth"
+        description="Snap photo strips together in a live room or solo."
         subNav={subNav}
         action={
           <Button
             variant="secondary"
+            size="sm"
             icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             onClick={toggleTheme}
           >
-            {isDarkroom ? 'Studio Light' : 'Darkroom Mode'}
+            {isDarkroom ? 'Light' : 'Darkroom'}
           </Button>
         }
       />
 
-      {/* Launch Modes: Dual Synchronized vs Solo Practice vs Camera Setup */}
+      {/* Two Clear Modes */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <Surface padding="md" className="flex flex-col justify-between gap-4 border-hairline-strong">
-          <div className="space-y-2">
+        <Surface padding="md" className="flex flex-col justify-between gap-5 border-hairline-strong">
+          <div className="space-y-2.5">
             <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-shutter">
               <Users className="w-5 h-5" aria-hidden="true" />
             </div>
-            <p className="text-xs font-mono text-shutter uppercase tracking-wide">
-              Two-Person Synchronized Capture
-            </p>
             <h2 className="font-display text-lg font-semibold text-ink">
-              Capture Together in a Live Session
+              Booth with a Friend
             </h2>
             <p className="text-sm text-muted leading-relaxed">
-              Open or join a 1-on-1 mutual WebRTC session to calibrate clocks, confirm mutual
-              readiness, run synchronized 0s / 3s / 5s / 10s countdowns, retake shots together, and
-              preview composed layouts.
+              Invite a connection into a private room to pose together with a shared countdown.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div>
             <Button
               variant="primary"
               icon={<Video className="w-4 h-4" />}
               onClick={() => navigate('/session/preview')}
             >
-              Open Session Lobby
+              Start Live Session
             </Button>
           </div>
         </Surface>
 
-        <Surface padding="md" className="flex flex-col justify-between gap-4">
-          <div className="space-y-2">
+        <Surface padding="md" className="flex flex-col justify-between gap-5">
+          <div className="space-y-2.5">
             <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-ink">
               <Camera className="w-5 h-5" aria-hidden="true" />
             </div>
-            <p className="text-xs font-mono text-muted uppercase tracking-wide">
-              Local Hardware Pre-Flight &amp; Solo Practice
-            </p>
             <h2 className="font-display text-lg font-semibold text-ink">
-              Test Camera &amp; Capture Solo
+              Solo Photobooth
             </h2>
             <p className="text-sm text-muted leading-relaxed">
-              Verify your built-in or external USB webcam, switch devices cleanly, and capture a
-              temporary local photobooth composition directly in your browser.
+              Test your lighting and take solo photo strips right in your browser.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -131,7 +124,7 @@ export function PhotoboothHubPage() {
               icon={<Camera className="w-4 h-4" />}
               onClick={() => navigate('/booth/live')}
             >
-              Open Solo Live Booth
+              Open Solo Booth
             </Button>
             <Button variant="secondary" onClick={() => navigate('/booth/setup')}>
               Camera Setup
@@ -140,23 +133,19 @@ export function PhotoboothHubPage() {
         </Surface>
       </div>
 
-      {/* Authoritative 8-Layout Registry Showcase */}
+      {/* Layout Preview */}
       <section aria-labelledby="layouts-grid-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 id="layouts-grid-heading" className="font-display text-lg font-semibold text-ink">
-              Photobooth Layouts (8)
-            </h2>
-            <p className="text-xs text-muted">
-              Every layout below drives both live preview geometry and the canvas composition engine.
-            </p>
-          </div>
-          <span className="text-xs font-mono text-muted">
-            Selected: {current.name} · {current.canvasWidth}×{current.canvasHeight}px
+          <h2 id="layouts-grid-heading" className="font-display text-base font-semibold text-ink">
+            Available Layouts
+          </h2>
+          <span className="text-xs text-muted">
+            Selected: {current.name} ({current.shotCount}{' '}
+            {current.shotCount === 1 ? 'shot' : 'shots'})
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           {PHOTOBOOTH_LAYOUTS.map((layout) => {
             const active = layout.id === selectedLayout;
             return (
@@ -166,21 +155,18 @@ export function PhotoboothHubPage() {
                 aria-pressed={active}
                 onClick={() => setSelectedLayout(layout.id)}
                 className={[
-                  'text-left p-4 rounded-2xl border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-3',
+                  'text-left p-3.5 rounded-2xl border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-3',
                   active
-                    ? 'bg-surface border-shutter ring-1 ring-shutter/30'
+                    ? 'bg-subtle border-shutter ring-1 ring-shutter/30'
                     : 'bg-surface border-hairline hover:border-hairline-strong',
                 ].join(' ')}
               >
-                <div className="flex items-center justify-center py-2 bg-subtle rounded-xl border border-hairline">
-                  <LayoutPreviewGraphic layout={layout} selected={active} className="h-20 w-auto" />
+                <div className="flex items-center justify-center py-2 bg-canvas rounded-xl border border-hairline">
+                  <LayoutPreviewGraphic layout={layout} selected={active} className="h-16 w-auto" />
                 </div>
-                <div className="space-y-1">
-                  <p className="text-xs font-mono text-muted">
-                    {layout.category} · {layout.aspectRatioLabel}
-                  </p>
+                <div className="space-y-0.5">
                   <p className="font-display text-sm font-semibold text-ink">{layout.name}</p>
-                  <p className="text-xs text-muted leading-relaxed">{layout.description}</p>
+                  <p className="text-xs text-muted">{layout.aspectRatioLabel}</p>
                 </div>
               </button>
             );
@@ -296,11 +282,10 @@ export function CameraSetupPage() {
   const media: MediaPermissionSnapshot = cameraSnap.media;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       <PageHeader
-        kicker="Hardware & Permissions · Zero Auto-Activation"
         title="Camera Setup"
-        description="Test your camera hardware, switch video devices, choose resolution, and confirm framing before entering a photobooth session."
+        description="Test your camera, pick a device, and adjust video quality."
         subNav={subNav}
         action={
           <Button
@@ -309,13 +294,13 @@ export function CameraSetupPage() {
             icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             onClick={toggleTheme}
           >
-            {isDarkroom ? 'Studio Light' : 'Darkroom Mode'}
+            {isDarkroom ? 'Light' : 'Darkroom'}
           </Button>
         }
       />
 
       {cameraSnap.deviceChangeNotice ? (
-        <Alert tone="warning" title="Camera device change">
+        <Alert tone="warning" title="Camera changed">
           {cameraSnap.deviceChangeNotice}
         </Alert>
       ) : null}
@@ -329,20 +314,14 @@ export function CameraSetupPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <Surface padding="md" className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-base font-semibold text-ink">Camera Preview</h2>
-              <p className="text-xs text-muted">
-                Permission: <span className="font-mono">{media.cameraPermission}</span> · Active
-                video tracks: <span className="font-mono">{media.activeVideoTrackCount}</span>
-              </p>
-            </div>
+            <h2 className="font-display text-base font-semibold text-ink">Preview</h2>
             <Button
               size="sm"
               variant="ghost"
               icon={<FlipHorizontal2 className="w-4 h-4" />}
               onClick={() => setMirrored((v) => !v)}
             >
-              {mirrored ? 'Mirrored' : 'Unmirrored'}
+              {mirrored ? 'Mirrored' : 'Normal'}
             </Button>
           </div>
 
@@ -359,19 +338,18 @@ export function CameraSetupPage() {
               }
             />
             {!media.cameraEnabled ? (
-              <div className="text-center px-6 space-y-2.5">
+              <div className="text-center px-6 space-y-2">
                 <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-surface border border-hairline text-muted mx-auto">
                   <CameraOff className="w-5 h-5" aria-hidden="true" />
                 </div>
-                <p className="text-sm font-medium text-ink">Camera is off by default</p>
-                <p className="text-xs text-muted max-w-sm">
-                  DuetBooth never requests webcam access on page load. Click Enable Camera to test
-                  your device and release it automatically when you leave this page.
+                <p className="text-sm font-medium text-ink">Camera is off</p>
+                <p className="text-xs text-muted max-w-xs">
+                  Turn on your camera to preview framing. It turns off automatically when you leave.
                 </p>
               </div>
             ) : (
-              <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-black/70 text-white text-xs font-mono">
-                Live preview · {resolution}
+              <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-black/70 text-white text-xs">
+                Live · {resolution}
               </div>
             )}
           </div>
@@ -383,7 +361,7 @@ export function CameraSetupPage() {
               icon={media.cameraEnabled ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
               onClick={() => void handleToggleCamera()}
             >
-              {media.cameraEnabled ? 'Turn Off Camera' : 'Enable Camera'}
+              {media.cameraEnabled ? 'Turn Off Camera' : 'Turn On Camera'}
             </Button>
 
             <Button
@@ -398,28 +376,21 @@ export function CameraSetupPage() {
         </Surface>
 
         <Surface padding="md" className="lg:col-span-5 space-y-5">
-          <div className="space-y-1">
-            <h2 className="font-display text-base font-semibold text-ink">
-              Device &amp; Resolution Settings
-            </h2>
-            <p className="text-xs text-muted">
-              Switch between built-in and external USB webcams cleanly without orphaned tracks.
-            </p>
-          </div>
+          <h2 className="font-display text-base font-semibold text-ink">Camera Settings</h2>
 
-          <div className="space-y-2">
-            <label htmlFor="setup-camera-select" className="block text-xs font-mono text-muted">
-              VIDEO INPUT DEVICE ({cameraSnap.devices.length} DETECTED)
+          <div className="space-y-1.5">
+            <label htmlFor="setup-camera-select" className="block text-sm font-medium text-ink">
+              Camera
             </label>
             <select
               id="setup-camera-select"
               value={cameraSnap.selectedDeviceId ?? ''}
               disabled={busy || cameraSnap.devices.length === 0}
               onChange={(e) => void handleDeviceSelect(e.target.value)}
-              className="w-full h-10 rounded-xl bg-surface border border-hairline px-3 text-sm text-ink focus:outline-none focus:border-shutter"
+              className="w-full h-11 rounded-xl bg-surface border border-hairline px-3 text-sm text-ink focus:outline-none focus:border-shutter"
             >
               {cameraSnap.devices.length === 0 ? (
-                <option value="">No video cameras enumerated yet</option>
+                <option value="">Turn on camera to list devices</option>
               ) : (
                 cameraSnap.devices.map((dev) => (
                   <option key={dev.deviceId} value={dev.deviceId}>
@@ -431,7 +402,7 @@ export function CameraSetupPage() {
           </div>
 
           <div className="space-y-2">
-            <p className="text-xs font-mono text-muted">TARGET RESOLUTION PRESET</p>
+            <p className="text-sm font-medium text-ink">Video quality</p>
             <div className="flex flex-wrap gap-2">
               {(['480p', '720p', '1080p'] as const).map((preset) => (
                 <button
@@ -441,7 +412,7 @@ export function CameraSetupPage() {
                   aria-pressed={resolution === preset}
                   onClick={() => void handleResolutionChange(preset)}
                   className={[
-                    'px-3 py-1.5 rounded-lg text-xs font-mono border transition-colors cursor-pointer',
+                    'min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
                     resolution === preset
                       ? 'bg-shutter text-shutter-ink border-shutter'
                       : 'bg-surface text-ink border-hairline hover:border-hairline-strong',
@@ -453,20 +424,17 @@ export function CameraSetupPage() {
             </div>
           </div>
 
-          <div className="rounded-xl bg-subtle border border-hairline p-3.5 text-xs text-ink-secondary flex items-start gap-2.5">
+          <p className="text-xs text-muted flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
-            <span>
-              Camera tracks are stopped immediately via <code className="font-mono">track.stop()</code>{' '}
-              when you turn off your camera or leave this page.
-            </span>
-          </div>
+            <span>Your camera stays strictly private and turns off as soon as you leave this page.</span>
+          </p>
 
           <div className="flex flex-wrap items-center gap-2 pt-2">
             <Button variant="primary" onClick={() => navigate('/booth/live')}>
-              Continue to Solo Booth
+              Open Solo Booth
             </Button>
             <Button variant="secondary" onClick={() => navigate('/session/preview')}>
-              Dual Session Lobby
+              Live Sessions
             </Button>
           </div>
         </Surface>
@@ -513,6 +481,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
     cameraManagerRef.current!.getSnapshot()
   );
   const [mirrored, setMirrored] = useState(true);
+  const [showFramingGuide, setShowFramingGuide] = useState(true);
   const [busyCamera, setBusyCamera] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -645,9 +614,8 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="Solo Local Photobooth · Real Browser Camera Capture"
-        title="Live Photobooth"
-        description="Test real multi-shot countdown capture, individual shot retakes, and layout composition locally, or open a Dual Session to capture synchronously with a mutual connection."
+        title="Solo Photobooth"
+        description="Turn on your camera, pick a layout, and take a photo strip."
         subNav={subNav}
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -657,7 +625,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
               icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
               onClick={toggleTheme}
             >
-              {isDarkroom ? 'Studio Light' : 'Darkroom'}
+              {isDarkroom ? 'Light' : 'Darkroom'}
             </Button>
             <Button
               variant="primary"
@@ -665,20 +633,20 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
               icon={<Users className="w-4 h-4" />}
               onClick={() => navigate('/session/preview')}
             >
-              Dual Session Lobby
+              Booth with a Friend
             </Button>
           </div>
         }
       />
 
       {cameraSnap.deviceChangeNotice ? (
-        <Alert tone="warning" title="Camera device change">
+        <Alert tone="warning" title="Camera changed">
           {cameraSnap.deviceChangeNotice}
         </Alert>
       ) : null}
 
       {cameraSnap.media.cameraError ? (
-        <Alert tone="danger" title="Camera permission error">
+        <Alert tone="danger" title="Camera issue">
           {cameraSnap.media.cameraError}
         </Alert>
       ) : null}
@@ -697,6 +665,13 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
                 : 'hidden'
             }
           />
+          {cameraSnap.media.cameraEnabled && showFramingGuide ? (
+            <CameraFramingGuide
+              layoutId={captureSnap.layoutId}
+              mode="solo"
+              slotIndex={captureSnap.activeShotIndex ?? 0}
+            />
+          ) : null}
           {shutterFlash ? (
             <div
               aria-hidden="true"
@@ -773,6 +748,15 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
             onClick={() => setMirrored((v) => !v)}
           >
             {mirrored ? 'Mirrored' : 'Unmirrored'}
+          </Button>
+
+          <Button
+            size="sm"
+            variant={showFramingGuide ? 'secondary' : 'ghost'}
+            icon={<Maximize2 className="w-4 h-4" />}
+            onClick={() => setShowFramingGuide((v) => !v)}
+          >
+            {showFramingGuide ? 'Frame Guide On' : 'Frame Guide Off'}
           </Button>
         </div>
       </Surface>

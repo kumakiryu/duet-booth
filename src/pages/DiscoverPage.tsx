@@ -7,6 +7,8 @@ import {
   Flag,
   RefreshCw,
   Search,
+  Shuffle,
+  SlidersHorizontal,
   Sparkles,
   UserCheck,
   UserPlus,
@@ -75,6 +77,7 @@ export function DiscoverPage() {
   const [boothMode, setBoothMode] = useState('');
   const [intent, setIntent] = useState('');
   const [onlyShared, setOnlyShared] = useState(false);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
 
   const [items, setItems] = useState<DiscoveryCardData[]>([]);
   const [totalMatching, setTotalMatching] = useState(0);
@@ -191,6 +194,9 @@ export function DiscoverPage() {
     }
   };
 
+  const advancedFilterCount =
+    Number(Boolean(boothMode)) + Number(Boolean(intent)) + Number(onlyShared);
+
   const hasActiveFilters = Boolean(
     debouncedQuery || category !== 'all' || boothMode || intent || onlyShared
   );
@@ -205,104 +211,120 @@ export function DiscoverPage() {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        kicker="Discover · 18+ Interest-Based Matching"
-        title="Discover compatible people"
-        description="Recommendations prioritize shared interests, preferred photobooth layouts, and connection intent among verified 18+ members who opted into discovery."
+        title="Discover"
+        description="Find people who share your interests and favorite photobooth styles."
         action={
-          <Button variant="secondary" onClick={() => navigate('/connections/requests')}>
-            Connection Requests
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              icon={<Shuffle className="w-4 h-4" />}
+              onClick={() => navigate('/match')}
+            >
+              Random Match
+            </Button>
+            <Button variant="secondary" onClick={() => navigate('/connections/requests')}>
+              Requests
+            </Button>
+          </div>
         }
       />
 
       {/* Search & Filters Surface */}
       <Surface padding="md" className="space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-          <div className="md:col-span-5 flex flex-col gap-1.5">
-            <label htmlFor="discover-search" className="text-sm font-medium text-ink">
+        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+          <div className="relative flex-1">
+            <label htmlFor="discover-search" className="sr-only">
               Search by name, @username, bio, or interest
             </label>
-            <div className="relative">
-              <Search
-                className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                id="discover-search"
-                type="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="e.g. analog film, indie, @alex"
-                className="w-full min-h-11 pl-10 pr-3.5 py-2.5 text-sm rounded-lg bg-canvas text-ink placeholder:text-muted border border-hairline-strong hover:border-muted focus:border-cobalt transition-colors duration-150"
-              />
-            </div>
-          </div>
-
-          <div className="md:col-span-4">
-            <Select
-              label="Preferred booth layout"
-              value={boothMode}
-              onChange={(e) => setBoothMode(e.target.value)}
-              options={[
-                { value: '', label: 'Any photobooth layout' },
-                ...VALID_BOOTH_MODES.map((mode) => ({
-                  value: mode,
-                  label: BOOTH_MODE_LABELS[mode],
-                })),
-              ]}
+            <Search
+              className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              id="discover-search"
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search name, @handle, or interest..."
+              className="w-full min-h-11 pl-10 pr-3.5 py-2.5 text-sm rounded-lg bg-canvas text-ink placeholder:text-muted border border-hairline-strong hover:border-muted focus:border-cobalt transition-colors duration-150"
             />
           </div>
 
-          <div className="md:col-span-3">
-            <Select
-              label="Connection intent"
-              value={intent}
-              onChange={(e) => setIntent(e.target.value)}
-              options={[
-                { value: '', label: 'Any intent' },
-                ...VALID_CONNECTION_INTENTS.map((val) => ({
-                  value: val,
-                  label: CONNECTION_INTENT_LABELS[val],
-                })),
-              ]}
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-hairline">
-          <Tabs
-            items={CATEGORY_TABS}
-            activeId={category}
-            onChange={setCategory}
-            ariaLabel="Filter discovery by interest category"
-          />
-
-          <div className="flex flex-wrap items-center gap-4">
-            <Switch
-              label="Shared sparks only"
-              checked={onlyShared}
-              onChange={setOnlyShared}
-            />
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant={showMoreFilters || advancedFilterCount > 0 ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-expanded={showMoreFilters}
+              icon={<SlidersHorizontal className="w-4 h-4" />}
+              onClick={() => setShowMoreFilters((v) => !v)}
+            >
+              Filters{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
+            </Button>
             {hasActiveFilters ? (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
-                Reset filters
+                Clear
               </Button>
             ) : null}
           </div>
         </div>
+
+        <Tabs
+          items={CATEGORY_TABS}
+          activeId={category}
+          onChange={setCategory}
+          ariaLabel="Filter discovery by interest category"
+        />
+
+        {showMoreFilters ? (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-3 border-t border-hairline">
+            <div className="md:col-span-5">
+              <Select
+                label="Booth style"
+                value={boothMode}
+                onChange={(e) => setBoothMode(e.target.value)}
+                options={[
+                  { value: '', label: 'Any layout' },
+                  ...VALID_BOOTH_MODES.map((mode) => ({
+                    value: mode,
+                    label: BOOTH_MODE_LABELS[mode],
+                  })),
+                ]}
+              />
+            </div>
+
+            <div className="md:col-span-4">
+              <Select
+                label="Looking for"
+                value={intent}
+                onChange={(e) => setIntent(e.target.value)}
+                options={[
+                  { value: '', label: 'Anything' },
+                  ...VALID_CONNECTION_INTENTS.map((val) => ({
+                    value: val,
+                    label: CONNECTION_INTENT_LABELS[val],
+                  })),
+                ]}
+              />
+            </div>
+
+            <div className="md:col-span-3 pb-1.5">
+              <Switch
+                label="Shared interests only"
+                checked={onlyShared}
+                onChange={setOnlyShared}
+              />
+            </div>
+          </div>
+        ) : null}
       </Surface>
 
       {/* Result Count Bar */}
-      {!loading && !error ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-muted">
-          <span>
-            Showing {items.length} of {totalMatching} eligible{' '}
-            {totalMatching === 1 ? 'member' : 'members'}
-          </span>
-          <span>Sorted by shared sparks &amp; preferences</span>
-        </div>
+      {!loading && !error && totalMatching > 0 ? (
+        <p className="text-xs text-muted">
+          Showing {items.length} of {totalMatching} {totalMatching === 1 ? 'person' : 'people'}
+        </p>
       ) : null}
 
       {/* Error State */}
@@ -342,31 +364,30 @@ export function DiscoverPage() {
       ) : items.length === 0 && !error ? (
         <EmptyState
           icon={<Compass className="w-5 h-5" aria-hidden="true" />}
-          kicker={hasActiveFilters ? 'No Matching Members' : 'Discovery Feed Clear'}
           title={
             hasActiveFilters
-              ? 'No eligible members match your current filters'
-              : 'No other eligible members are discoverable right now'
+              ? 'No one matches those filters'
+              : 'No people to discover right now'
           }
           description={
             hasActiveFilters
-              ? 'Try widening your search query, choosing another interest category, or turning off Shared Sparks Only.'
-              : 'DuetBooth only displays real, verified 18+ members who opted into Eligible Discovery. Invite friends to join or review your own interests and privacy settings.'
+              ? 'Try a different search, category, or clear your filters.'
+              : 'Only people who choose to appear in Discover show up here. You can update your interests anytime.'
           }
           action={
             hasActiveFilters ? (
               <Button variant="primary" onClick={resetFilters}>
-                Clear All Filters
+                Clear Filters
               </Button>
             ) : (
               <Button variant="primary" onClick={() => navigate('/profile')}>
-                Update My Interests
+                Edit My Interests
               </Button>
             )
           }
           secondaryAction={
             <Button variant="secondary" onClick={() => navigate('/settings/privacy')}>
-              Privacy Controls
+              Privacy Settings
             </Button>
           }
         />
@@ -412,21 +433,21 @@ export function DiscoverPage() {
                       <Sparkles className="w-3.5 h-3.5 text-shutter shrink-0" aria-hidden="true" />
                       <span className="truncate">
                         {card.compatibility.reasons.length > 0
-                          ? card.compatibility.reasons.join(' · ')
+                          ? card.compatibility.reasons.slice(0, 2).join(' · ')
                           : CONNECTION_INTENT_LABELS[
                               card.profile.connectionIntent as ConnectionIntent
-                            ] ?? 'Verified 18+ member'}
+                            ] ?? 'Member'}
                       </span>
                     </div>
 
                     {/* Bio */}
                     <p className="text-sm text-muted leading-relaxed line-clamp-2 min-h-[2.5rem]">
-                      {card.profile.bio || 'No personal intro added yet.'}
+                      {card.profile.bio || 'No intro added yet.'}
                     </p>
 
                     {/* Shared & Profile Interests */}
                     <div className="flex flex-wrap gap-1.5">
-                      {card.profile.interests.slice(0, 5).map((interest) => {
+                      {card.profile.interests.slice(0, 3).map((interest) => {
                         const isShared = sharedIds.has(interest.id);
                         return (
                           <span
@@ -442,9 +463,9 @@ export function DiscoverPage() {
                           </span>
                         );
                       })}
-                      {card.profile.interests.length > 5 ? (
+                      {card.profile.interests.length > 3 ? (
                         <span className="text-xs font-mono text-muted self-center pl-1">
-                          +{card.profile.interests.length - 5}
+                          +{card.profile.interests.length - 3}
                         </span>
                       ) : null}
                     </div>

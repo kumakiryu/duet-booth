@@ -247,7 +247,7 @@ export function ProfilePage() {
       pushToast({
         tone: 'success',
         title: 'Interests saved',
-        description: `${updated.interests.length} shared sparks updated in Cloud SQL.`,
+        description: `Saved ${updated.interests.length} interests to your profile.`,
       });
     } catch (err) {
       setInterestsError(err instanceof Error ? err.message : 'Unable to save interests.');
@@ -263,14 +263,13 @@ export function ProfilePage() {
     .join('');
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        kicker="Public Identity · Strict PII Separation"
         title="Profile"
-        description="Customize how eligible 18+ connections see you—display name, @username, avatar, personal intro, interests, and booth preferences."
+        description="Update your name, handle, bio, interests, and favorite booth layouts."
         action={
           <Button variant="secondary" onClick={() => navigate('/settings/privacy')}>
-            Privacy Controls
+            Privacy Settings
           </Button>
         }
       />
@@ -299,7 +298,7 @@ export function ProfilePage() {
             {profile?.bio || 'Add a short personal introduction so compatible members know your vibe.'}
           </p>
           <p className="text-xs font-mono text-muted pt-1">
-            18+ Verified · {accountBundle?.interests.length ?? 0} Interests · Visibility:{' '}
+            Verified · {accountBundle?.interests.length ?? 0} Interests · Visibility:{' '}
             {accountBundle?.privacy.profileVisibility.replace(/_/g, ' ')}
           </p>
         </div>
@@ -308,10 +307,9 @@ export function ProfilePage() {
       {/* Public Profile Form */}
       <Surface padding="md" className="space-y-6">
         <div className="space-y-1">
-          <h2 className="font-display text-lg font-semibold text-ink">Public Profile Details</h2>
+          <h2 className="font-display text-lg font-semibold text-ink">Profile Details</h2>
           <p className="text-sm text-muted">
-            Persisted to PostgreSQL. Only eligible 18+ viewers permitted by your privacy policy can
-            see these fields.
+            Shown to people allowed by your privacy settings.
           </p>
         </div>
 
@@ -516,13 +514,12 @@ export function ProfilePage() {
         <div className="flex items-center gap-2 text-ink">
           <Lock className="w-4 h-4 text-consent shrink-0" aria-hidden="true" />
           <h2 className="font-display text-base font-semibold">
-            Private Account Data (Never Exposed to Other Users)
+            Always Kept Private
           </h2>
         </div>
         <p className="text-sm text-muted leading-relaxed">
-          Login email ({accountBundle?.account.email ?? 'private'}) · Date of birth (immutable
-          server-side 18+ verification) · Firebase Auth UID · Blocked accounts list · Private
-          gallery files.
+          Your email ({accountBundle?.account.email ?? 'private'}), date of birth, blocked accounts,
+          and private gallery photos are never visible to other people.
         </p>
       </Surface>
     </div>

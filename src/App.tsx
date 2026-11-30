@@ -27,6 +27,9 @@ const HomePage = lazy(() =>
 const DiscoverPage = lazy(() =>
   import('./pages/DiscoverPage').then((m) => ({ default: m.DiscoverPage }))
 );
+const RandomMatchPage = lazy(() =>
+  import('./pages/RandomMatchPage').then((m) => ({ default: m.RandomMatchPage }))
+);
 const ConnectionsPage = lazy(() =>
   import('./pages/ConnectionsPages').then((m) => ({ default: m.ConnectionsPage }))
 );
@@ -83,6 +86,7 @@ const PUBLIC_SCREENS = new Set<ScreenId>([
 const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
   'home',
   'discover',
+  'random-match',
   'connections',
   'connection-requests',
   'connection-session',
@@ -97,6 +101,7 @@ const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
 
 const SOCIAL_RESTRICTED_SCREENS = new Set<ScreenId>([
   'discover',
+  'random-match',
   'connections',
   'connection-requests',
   'connection-session',
@@ -111,16 +116,15 @@ function AuthGateView() {
     <div className="py-10">
       <EmptyState
         icon={<Lock className="w-5 h-5" aria-hidden="true" />}
-        kicker="18+ Member Workspace"
-        title="Sign in to access your DuetBooth studio"
-        description="Authenticate with Google or Email & Password to manage your verified 18+ profile, shared interests, privacy rules, and photobooth sessions."
+        title="Sign in to open DuetBooth"
+        description="Sign in with Google or email to take photobooth strips, connect with people, and view your private gallery."
         action={
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Button variant="primary" onClick={() => navigate('/login')}>
               Sign In
             </Button>
             <Button variant="secondary" onClick={() => navigate('/register')}>
-              Create 18+ Account
+              Create Account
             </Button>
           </div>
         }
@@ -134,9 +138,9 @@ function UnderageRestrictionGate() {
   const { logout } = useAuth();
   return (
     <div className="py-10 max-w-xl mx-auto space-y-5">
-      <Alert tone="danger" title="18+ Only Access Restriction">
-        DuetBooth is strictly for adults aged 18 and older. This account cannot access social
-        discovery, connection invitations, profiles, or photobooth sessions.
+      <Alert tone="danger" title="Access Restricted">
+        This account does not meet our age eligibility requirement and cannot access discovery,
+        matching, or photobooth sessions.
       </Alert>
       <div className="flex flex-wrap items-center gap-3">
         <Button
@@ -163,12 +167,12 @@ function OnboardingRequiredGate() {
     <div className="py-10">
       <EmptyState
         icon={<UserCheck className="w-5 h-5" aria-hidden="true" />}
-        kicker="Step Required · 18+ Verification & Profile"
-        title="Complete onboarding to unlock the studio"
-        description="Finish your 18+ age verification, reserve your unique @username, choose 3–15 interests, and set your privacy posture."
+        kicker="Profile Setup"
+        title="Complete setup to open DuetBooth"
+        description="Finish setting up your birthday, @username, interests, and privacy settings."
         action={
           <Button variant="primary" onClick={() => navigate('/onboarding')}>
-            Continue Onboarding
+            Continue Setup
           </Button>
         }
       />
@@ -305,6 +309,8 @@ function ActiveScreen() {
       return <HomePage />;
     case 'discover':
       return <DiscoverPage />;
+    case 'random-match':
+      return <RandomMatchPage />;
     case 'connections':
       return <ConnectionsPage />;
     case 'connection-requests':

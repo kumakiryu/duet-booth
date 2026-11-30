@@ -700,7 +700,7 @@ export function ModerationPage() {
                         </p>
                         <div className="text-xs text-muted space-y-1">
                           <p>
-                            18+ Status:{' '}
+                            Age Check Status:{' '}
                             <span className="font-mono text-ink">
                               {detail.reportedUser.ageVerificationStatus}
                             </span>
@@ -991,7 +991,7 @@ export function ModerationPage() {
                   { value: 'report_submitted', label: 'Report Submitted' },
                   { value: 'block_created', label: 'Block Created' },
                   { value: 'block_removed', label: 'Block Removed' },
-                  { value: 'underage_onboarding_blocked', label: '18+ Underage Blocked' },
+                  { value: 'underage_onboarding_blocked', label: 'Age Restriction Blocked' },
                   { value: 'moderation_access_denied', label: 'Moderation Access Denied' },
                   { value: 'protected_field_escalation_denied', label: 'Role Escalation Denied' },
                   { value: 'moderator_media_viewed', label: 'Moderator Media Viewed' },

@@ -2,6 +2,24 @@
 
 All notable changes to **DuetBooth** will be documented in this file.
 
+## [1.1.0] — 2026-11-29 (Phase 10 — Production Readiness, Random Match & Editorial Visual Overhaul)
+
+### Added
+- **Phase 10 Production Readiness & Security Hardening (`src/lib/production-readiness.ts`, `src/lib/production-readiness.test.ts`, `server.ts`, `src/server/app.ts`, `src/db/index.ts`, `render.yaml`):**
+  - Added pure `evaluateProductionReadiness`, `buildSecurityHeaders` (preserving Firebase Google Sign-In popups via `Cross-Origin-Opener-Policy: same-origin-allow-popups` and iframe compatibility), `resolveRequestId`, and secret-redacting `sanitizeErrorForLog`.
+  - Added `GET /api/ready` readiness probe verifying live PostgreSQL connectivity (`pingDatabase()`), storage status, signaling attachment, and non-secret configuration state.
+  - Hardened `server.ts` with `trust proxy`, top-level security headers, production startup readiness summary, process-level redacted `unhandledRejection`/`uncaughtException` hooks, and graceful `SIGTERM`/`SIGINT` teardown closing WebSockets, HTTP server, and PostgreSQL pool (`closeDatabasePool()`) with a 10-second failsafe timer.
+  - Added `PRODUCTION_RUNBOOK.md` covering secret rotation, migrations (`npm run db:bootstrap`), health/readiness probes, backup/retention, and Firebase Auth domain configuration.
+- **Instant Random Match & Live Session Chat (`src/pages/RandomMatchPage.tsx`, `src/components/session/SessionChatPanel.tsx`, `src/lib/random-match.ts`):**
+  - Added instant server-authoritative Random Match pairing over `/ws` with real-time live session chat and `Next Match` switching.
+
+### Changed
+- **Removed All AI-Generated Images (`src/pages/LandingPage.tsx`, `src/components/layout/AuthShell.tsx`):**
+  - Deleted all 3 generated `.jpg` files in `src/assets/images/` and replaced them with interactive native studio visuals: a Dual Booth Viewfinder hero preview, a live Print Sheet mockup driven by the layout tabs, a clickable side-by-side Warm Studio Light / Darkroom Capture Mode comparison stage, and a minimalist architectural photostrip aside on auth screens.
+- **Streamlined Copy & UX:** Simplified navigation/dashboard hierarchy and removed `"18+"` wording across user-facing screens while preserving backend safety protections.
+
+---
+
 ## [1.0.0] — 2026-11-28 (Phase 9 — Full-System Quality Assurance & End-to-End Verification)
 
 ### Added

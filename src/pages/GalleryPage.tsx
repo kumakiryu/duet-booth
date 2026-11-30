@@ -4,7 +4,6 @@ import {
   FolderOpen,
   Heart,
   Images,
-  Lock,
   RefreshCw,
   Share2,
   Sliders,
@@ -23,16 +22,15 @@ import { AuthenticatedMediaImage } from '../components/gallery/AuthenticatedMedi
 import { PhotoDetailModal } from '../components/gallery/PhotoDetailModal';
 import { SharePhotoModal } from '../components/gallery/SharePhotoModal';
 import { SharedAndConsentsView } from '../components/gallery/SharedAndConsentsView';
-import {
-  formatProviderLabel,
-  type AuthorizedPhotoDetailView,
-  type GalleryCollectionSummary,
-  type GalleryListResponse,
-  type OwnedPhotoListItem,
-  type PendingConsentRequestView,
-  type PhotoSharesOverviewResponse,
-  type SharedWithMeItem,
-  type StorageHealthStatus,
+import type {
+  AuthorizedPhotoDetailView,
+  GalleryCollectionSummary,
+  GalleryListResponse,
+  OwnedPhotoListItem,
+  PendingConsentRequestView,
+  PhotoSharesOverviewResponse,
+  SharedWithMeItem,
+  StorageHealthStatus,
 } from '../lib/gallery-client';
 import { getPhotoboothLayout } from '../lib/photobooth/layouts';
 import type { PhotoboothLayoutId } from '../lib/photobooth/types';
@@ -236,30 +234,29 @@ export function GalleryPage() {
   };
 
   const tabs: readonly TabItem<GalleryTab>[] = [
-    { id: 'all', label: 'All Private' },
-    { id: 'sessions', label: 'Saved Sessions' },
+    { id: 'all', label: 'All' },
+    { id: 'sessions', label: 'With Friends' },
     { id: 'favorites', label: 'Favorites' },
     {
       id: 'shared',
-      label: sharedWithMe.length > 0 ? `Shared With Me (${sharedWithMe.length})` : 'Shared With Me',
+      label: sharedWithMe.length > 0 ? `Shared (${sharedWithMe.length})` : 'Shared',
     },
     {
       id: 'consents',
       label:
         pendingConsents.length > 0
-          ? `Consent Requests (${pendingConsents.length})`
-          : 'Consent Requests',
+          ? `Requests (${pendingConsents.length})`
+          : 'Requests',
     },
   ];
 
   const isOwnedTab = activeTab === 'all' || activeTab === 'sessions' || activeTab === 'favorites';
 
   return (
-    <div className="space-y-8" data-testid="gallery-page">
+    <div className="space-y-6" data-testid="gallery-page">
       <PageHeader
-        kicker="My Gallery · Private Object Storage"
-        title="Personal Photo Gallery"
-        description="Your private archive of saved photobooth strips, Creative Studio edits, and mutually consented shares. Zero public feed."
+        title="My Gallery"
+        description="Your private photobooth strips, edits, and shared moments."
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -279,14 +276,14 @@ export function GalleryPage() {
               icon={<Camera className="w-4 h-4" />}
               onClick={() => navigate('/booth/live')}
             >
-              Open Photobooth
+              Take Photos
             </Button>
           </div>
         }
       />
 
-      {/* Tabs + Privacy / Storage Indicator */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-4">
+      {/* Filter Tabs */}
+      <div className="border-b border-hairline pb-4">
         <Tabs
           items={tabs}
           activeId={activeTab}
@@ -298,15 +295,6 @@ export function GalleryPage() {
           }}
           ariaLabel="Filter personal gallery"
         />
-
-        <span className="inline-flex items-center gap-1.5 text-xs font-mono text-muted">
-          <Lock className="w-3.5 h-3.5 text-shutter" aria-hidden="true" />
-          <span>
-            {storageStatus
-              ? formatProviderLabel(storageStatus.provider)
-              : 'Private storage · Owner only'}
-          </span>
-        </span>
       </div>
 
       {/* Transparent Storage Notice (only prominent when unconfigured or non-production dev fallback) */}
@@ -427,26 +415,19 @@ export function GalleryPage() {
       ) : photos.length === 0 ? (
         <EmptyState
           icon={<Images className="w-5 h-5" aria-hidden="true" />}
-          kicker={
-            activeTab === 'favorites'
-              ? 'Favorites · Private Collection'
-              : activeTab === 'sessions'
-                ? 'Saved Two-Person Sessions'
-                : 'Private Archive · Owner Only'
-          }
           title={
             selectedCollection
               ? `No photos in "${selectedCollection}"`
               : activeTab === 'favorites'
-                ? 'No favorite photos yet'
+                ? 'No favorites yet'
                 : activeTab === 'sessions'
-                  ? 'No saved two-person session strips yet'
-                  : 'Your private gallery is empty'
+                  ? 'No friend sessions saved yet'
+                  : 'Your gallery is empty'
           }
           description={
             selectedCollection
-              ? 'Clear the collection filter or save a new photobooth strip into this collection.'
-              : 'Capture a strip in the Live Photobooth or polish frames in Creative Studio, then click Save to Private Gallery to archive them privately.'
+              ? 'Clear the collection filter or save a new strip into this collection.'
+              : 'Snap a strip in the Photobooth or edit photos in the Photo Editor, then save them here.'
           }
           action={
             selectedCollection ? (
@@ -456,16 +437,16 @@ export function GalleryPage() {
             ) : (
               <Button
                 variant="primary"
-                icon={<Sliders className="w-4 h-4" />}
-                onClick={() => navigate('/studio/preview')}
+                icon={<Camera className="w-4 h-4" />}
+                onClick={() => navigate('/booth/live')}
               >
-                Open Creative Studio
+                Open Photobooth
               </Button>
             )
           }
           secondaryAction={
-            <Button variant="secondary" onClick={() => navigate('/settings/privacy')}>
-              Retention &amp; Privacy
+            <Button variant="secondary" onClick={() => navigate('/studio/preview')}>
+              Photo Editor
             </Button>
           }
         />

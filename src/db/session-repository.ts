@@ -9,6 +9,7 @@ import {
   sessionInvitations,
   sessionParticipants,
   sessions,
+  userInterests,
   users,
 } from './schema.ts';
 import { DomainError } from './repository.ts';
@@ -1814,5 +1815,241 @@ export async function terminateAllActiveSessionsForUser(
     return terminated;
   } catch (error) {
     wrapSessionDbError('Failed to terminate all active sessions for restricted user:', error);
+  }
+}
+
+export interface RandomMatchParticipantContext {
+  blockedUserIds: string[];
+  interestIds: string[];
+  activeSessionId: string | null;
+}
+
+/**
+ * Loads a user's bidirectional block list, interest IDs, and any currently active session
+ * so the server-authoritative RandomMatchQueue never pairs blocked or busy users.
+ */
+export async function getRandomMatchParticipantContext(
+  userId: string
+): Promise<RandomMatchParticipantContext> {
+  try {
+    await expireStaleSessionsAndInvitations();
+
+    const [blockRows, interestRows, activeRows] = await Promise.all([
+      db
+        .select({
+          blockerId: blocks.blockerId,
+          blockedId: blocks.blockedId,
+        })
+        .from(blocks)
+        .where(or(eq(blocks.blockerId, userId), eq(blocks.blockedId, userId))),
+      db
+        .select({ interestId: userInterests.interestId })
+        .from(userInterests)
+        .where(eq(userInterests.userId, userId)),
+      db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(
+          and(
+            inArray(sessions.status, [...ACTIVE_SESSION_STATES]),
+            or(eq(sessions.initiatorId, userId), eq(sessions.inviteeId, userId))
+          )
+        )
+        .limit(1),
+    ]);
+
+    const blockedSet = new Set<string>();
+    for (const row of blockRows) {
+      if (row.blockerId !== userId) blockedSet.add(row.blockerId);
+      if (row.blockedId !== userId) blockedSet.add(row.blockedId);
+    }
+
+    return {
+      blockedUserIds: Array.from(blockedSet),
+      interestIds: interestRows.map((row) => row.interestId),
+      activeSessionId: activeRows[0]?.id ?? null,
+    };
+  } catch (error) {
+    wrapSessionDbError('Failed to load random match participant context:', error);
+  }
+}
+
+/**
+ * Atomically creates an instant live session for two matched users from the Random Match queue.
+ * Enforces active verified accounts, zero bidirectional blocks, and no concurrent active sessions.
+ * Pre-marks both participants as joined and ready so live chat and voice/video start immediately
+ * (cameras & microphones still remain off until explicitly enabled by each user).
+ */
+export async function createInstantRandomMatchSession(
+  initiatorId: string,
+  inviteeId: string
+): Promise<{
+  sessionId: string;
+  initiatorSession: SessionDetailView;
+  inviteeSession: SessionDetailView;
+}> {
+  try {
+    if (initiatorId === inviteeId) {
+      throw new DomainError(400, 'SELF_MATCH_INVALID', 'Cannot match a user with themselves.');
+    }
+
+    await expireStaleSessionsAndInvitations();
+
+    const pair = canonicalConnectionPair(initiatorId, inviteeId);
+    const pairKey = `${pair.userAId}:${pair.userBId}`;
+
+    const createdSessionId = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${pair.lockKey}))`);
+
+      // Verify both accounts remain active, verified, and onboarded
+      const userRows = await tx
+        .select({
+          id: users.id,
+          accountStatus: users.accountStatus,
+          ageVerified18Plus: users.ageVerified18Plus,
+          onboardingCompleted: users.onboardingCompleted,
+        })
+        .from(users)
+        .where(inArray(users.id, [initiatorId, inviteeId]));
+
+      if (
+        userRows.length !== 2 ||
+        userRows.some(
+          (u) => u.accountStatus !== 'active' || !u.ageVerified18Plus || !u.onboardingCompleted
+        )
+      ) {
+        throw new DomainError(
+          403,
+          'ACCOUNT_INELIGIBLE',
+          'One of the matched accounts is not eligible for live sessions.'
+        );
+      }
+
+      // Enforce zero bidirectional blocks
+      const [blockRow] = await tx
+        .select({ id: blocks.id })
+        .from(blocks)
+        .where(
+          or(
+            and(eq(blocks.blockerId, initiatorId), eq(blocks.blockedId, inviteeId)),
+            and(eq(blocks.blockerId, inviteeId), eq(blocks.blockedId, initiatorId))
+          )
+        )
+        .limit(1);
+
+      if (blockRow) {
+        throw new DomainError(403, 'INTERACTION_BLOCKED', 'Matched users have an active block.');
+      }
+
+      // Ensure neither user already has an active session
+      const existingActive = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(
+          and(
+            inArray(sessions.status, [...ACTIVE_SESSION_STATES]),
+            or(
+              eq(sessions.pairKey, pairKey),
+              eq(sessions.initiatorId, initiatorId),
+              eq(sessions.inviteeId, initiatorId),
+              eq(sessions.initiatorId, inviteeId),
+              eq(sessions.inviteeId, inviteeId)
+            )
+          )
+        )
+        .limit(1);
+
+      if (existingActive.length > 0) {
+        throw new DomainError(
+          409,
+          'PARTICIPANT_IN_ACTIVE_SESSION',
+          'One of the matched participants already has an active session.'
+        );
+      }
+
+      const now = new Date();
+      const sessExpiresAt = new Date(now.getTime() + SESSION_MAX_DURATION_MS);
+
+      const [sessionRow] = await tx
+        .insert(sessions)
+        .values({
+          initiatorId,
+          inviteeId,
+          pairKey,
+          status: 'connecting',
+          startedAt: now,
+          invitationExpiresAt: now,
+          sessionExpiresAt: sessExpiresAt,
+        })
+        .returning({ id: sessions.id });
+
+      await tx.insert(sessionInvitations).values({
+        sessionId: sessionRow.id,
+        senderId: initiatorId,
+        recipientId: inviteeId,
+        status: 'accepted',
+        note: 'Random Match',
+        expiresAt: now,
+        respondedAt: now,
+      });
+
+      await tx.insert(sessionParticipants).values([
+        {
+          sessionId: sessionRow.id,
+          userId: initiatorId,
+          role: 'initiator',
+          joinStatus: 'joined',
+          mediaConsentGranted: true,
+          cameraEnabled: false,
+          micEnabled: false,
+          readyForTransport: true,
+          joinedAt: now,
+          lastHeartbeatAt: now,
+        },
+        {
+          sessionId: sessionRow.id,
+          userId: inviteeId,
+          role: 'invitee',
+          joinStatus: 'joined',
+          mediaConsentGranted: true,
+          cameraEnabled: false,
+          micEnabled: false,
+          readyForTransport: true,
+          joinedAt: now,
+          lastHeartbeatAt: now,
+        },
+      ]);
+
+      await tx.insert(sessionEvents).values({
+        sessionId: sessionRow.id,
+        actorUserId: initiatorId,
+        eventType: 'random_match_created',
+        fromStatus: null,
+        toStatus: 'connecting',
+        metadata: { source: 'random_match' },
+      });
+
+      return sessionRow.id;
+    });
+
+    const [initiatorSession, inviteeSession] = await Promise.all([
+      getSessionDetailForUser(initiatorId, createdSessionId),
+      getSessionDetailForUser(inviteeId, createdSessionId),
+    ]);
+
+    return {
+      sessionId: createdSessionId,
+      initiatorSession,
+      inviteeSession,
+    };
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new DomainError(
+        409,
+        'DUPLICATE_ACTIVE_SESSION',
+        'An active session already exists for this pair.'
+      );
+    }
+    wrapSessionDbError('Failed to create instant random match session:', error);
   }
 }

@@ -1,4 +1,5 @@
 import { getPhotoboothLayout } from '../photobooth/layouts';
+import { resolveDualSlotSplit } from '../photobooth/composition';
 import { computeFrameInsets, getFramePreset } from './frames';
 import { applyColorAndFilterPipeline } from './pixel-processor';
 import { DEFAULT_CROP_TRANSFORM, clampCropTransform } from './recipe';
@@ -373,20 +374,43 @@ export class StudioCanvasRenderer {
         slotWorkCtx.clearRect(0, 0, dw, dh);
 
         if (decoded.localImage && decoded.remoteImage) {
-          const halfW = Math.floor(dw / 2);
-          drawCroppedRotatedCover(slotWorkCtx, decoded.localImage, 0, 0, halfW, dh, slotCrop);
-          drawCroppedRotatedCover(
-            slotWorkCtx,
-            decoded.remoteImage,
-            halfW,
-            0,
-            dw - halfW,
-            dh,
-            slotCrop
-          );
-          // Crisp 2px center seam between dual participants
-          slotWorkCtx.fillStyle = frame.backgroundHex;
-          slotWorkCtx.fillRect(halfW - 1, 0, 2, dh);
+          const localAspect =
+            (decoded.localImage.naturalWidth || decoded.localImage.width || 16) /
+            Math.max(1, decoded.localImage.naturalHeight || decoded.localImage.height || 9);
+          const remoteAspect =
+            (decoded.remoteImage.naturalWidth || decoded.remoteImage.width || 16) /
+            Math.max(1, decoded.remoteImage.naturalHeight || decoded.remoteImage.height || 9);
+          const splitDir = resolveDualSlotSplit(dw, dh, localAspect, remoteAspect, 'auto');
+          if (splitDir === 'stacked') {
+            const halfH = Math.floor(dh / 2);
+            drawCroppedRotatedCover(slotWorkCtx, decoded.localImage, 0, 0, dw, halfH, slotCrop);
+            drawCroppedRotatedCover(
+              slotWorkCtx,
+              decoded.remoteImage,
+              0,
+              halfH,
+              dw,
+              dh - halfH,
+              slotCrop
+            );
+            slotWorkCtx.fillStyle = frame.backgroundHex;
+            slotWorkCtx.fillRect(0, halfH - 1, dw, 2);
+          } else {
+            const halfW = Math.floor(dw / 2);
+            drawCroppedRotatedCover(slotWorkCtx, decoded.localImage, 0, 0, halfW, dh, slotCrop);
+            drawCroppedRotatedCover(
+              slotWorkCtx,
+              decoded.remoteImage,
+              halfW,
+              0,
+              dw - halfW,
+              dh,
+              slotCrop
+            );
+            // Crisp 2px center seam between dual participants
+            slotWorkCtx.fillStyle = frame.backgroundHex;
+            slotWorkCtx.fillRect(halfW - 1, 0, 2, dh);
+          }
         } else {
           const onlyImg = decoded.localImage ?? decoded.remoteImage!;
           drawCroppedRotatedCover(slotWorkCtx, onlyImg, 0, 0, dw, dh, slotCrop);

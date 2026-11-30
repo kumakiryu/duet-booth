@@ -95,18 +95,18 @@ function describeSourceOrigin(session: StudioSessionPayload): string {
   switch (session.sourceOrigin) {
     case 'phase5_dual_session':
       return session.peerDisplayName
-        ? `Live Dual Booth Capture · with ${session.peerDisplayName}`
-        : 'Live Dual Booth Capture';
+        ? `With ${session.peerDisplayName}`
+        : 'Dual Booth';
     case 'phase5_solo_booth':
-      return 'Live Solo Booth Capture';
+      return 'Solo Booth';
     case 'local_upload':
-      return `Local Photo Upload (${session.shots.length} ${session.shots.length === 1 ? 'file' : 'files'})`;
+      return `Uploaded (${session.shots.length} ${session.shots.length === 1 ? 'photo' : 'photos'})`;
     case 'sample_sheet':
-      return 'Local Sample Contact Sheet · Not a live camera capture';
+      return 'Sample Photos';
     case 'saved_gallery_photo':
       return session.peerDisplayName
-        ? `Saved Private Gallery Photo · with ${session.peerDisplayName}`
-        : 'Saved Private Gallery Photo';
+        ? `Saved Photo · with ${session.peerDisplayName}`
+        : 'Saved Photo';
   }
 }
 
@@ -512,21 +512,16 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
   /* Empty / Direct-Entry Launch View when no Phase 5 capture is currently handed off */
   if (!session) {
     return (
-      <div className="space-y-8" data-testid="studio-empty-launcher">
+      <div className="space-y-6" data-testid="studio-empty-launcher">
         {hiddenFileInput}
 
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-hairline pb-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-hairline pb-5">
           <div className="space-y-1.5">
-            <p className="text-xs font-mono text-shutter uppercase tracking-wide">
-              Phase 6 · Creative Photo Editing Studio
-            </p>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-ink tracking-tight">
-              Creative Studio
+              Photo Editor
             </h1>
-            <p className="text-sm text-muted max-w-2xl">
-              Non-destructive photo editing with 10 color filters, 8 real-time adjustments, 8
-              canvas-rendered frames, stickers, text &amp; date stamps, crop &amp; rotate, layout
-              switching, 50-step Undo/Redo, and full-resolution PNG/JPEG/WebP export.
+            <p className="text-sm text-muted max-w-xl">
+              Add filters, frames, stickers, and layouts to your photobooth strips or your own photos.
             </p>
           </div>
           <Button
@@ -535,13 +530,13 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
             icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             onClick={toggleTheme}
           >
-            {isDarkroom ? 'Studio Light' : 'Darkroom Mode'}
+            {isDarkroom ? 'Light Mode' : 'Darkroom'}
           </Button>
         </div>
 
         {loadingSavedPhoto ? (
-          <Alert tone="info" title="Opening saved photo from your private gallery">
-            Downloading your authenticated source frames and restoring your edit recipe...
+          <Alert tone="info" title="Opening photo from your gallery">
+            Loading your saved photo and edits...
           </Alert>
         ) : null}
 
@@ -553,19 +548,15 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <Surface padding="md" className="flex flex-col justify-between gap-5 border-hairline-strong">
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="w-10 h-10 rounded-xl bg-subtle text-shutter flex items-center justify-center">
                 <Camera className="w-5 h-5" aria-hidden="true" />
               </div>
-              <p className="text-xs font-mono text-shutter uppercase tracking-wide">
-                Recommended · Live Capture
-              </p>
               <h2 className="font-display text-lg font-semibold text-ink">
-                Capture in Photobooth
+                Take Photos
               </h2>
               <p className="text-sm text-muted leading-relaxed">
-                Take real synchronized shots in a Dual Session or Solo Live Booth, then click
-                &ldquo;Open in Photo Editor&rdquo; to hand off your frames seamlessly.
+                Snap a strip solo or with a friend, then open it right here to style and save.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -574,28 +565,24 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
                 icon={<Camera className="w-4 h-4" />}
                 onClick={() => navigate('/booth/live')}
               >
-                Solo Live Booth
+                Solo Booth
               </Button>
               <Button variant="secondary" onClick={() => navigate('/session/preview')}>
-                Dual Lobby
+                With a Friend
               </Button>
             </div>
           </Surface>
 
           <Surface padding="md" className="flex flex-col justify-between gap-5">
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="w-10 h-10 rounded-xl bg-subtle text-ink flex items-center justify-center">
                 <ImagePlus className="w-5 h-5" aria-hidden="true" />
               </div>
-              <p className="text-xs font-mono text-muted uppercase tracking-wide">
-                Local Device Files
-              </p>
               <h2 className="font-display text-lg font-semibold text-ink">
-                Upload Local Photos
+                Upload Photos
               </h2>
               <p className="text-sm text-muted leading-relaxed">
-                Choose 1 to 6 PNG, JPEG, or WebP images from your device to arrange across all 8
-                photobooth layouts and edit privately in your browser.
+                Pick 1 to 6 photos from your device to arrange in a strip and edit privately.
               </p>
             </div>
             <Button
@@ -608,19 +595,15 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
           </Surface>
 
           <Surface padding="md" className="flex flex-col justify-between gap-5">
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="w-10 h-10 rounded-xl bg-subtle text-ink flex items-center justify-center">
                 <Sparkles className="w-5 h-5" aria-hidden="true" />
               </div>
-              <p className="text-xs font-mono text-muted uppercase tracking-wide">
-                Instant Local Preview
-              </p>
               <h2 className="font-display text-lg font-semibold text-ink">
-                Sample Contact Sheet
+                Try Sample Photos
               </h2>
               <p className="text-sm text-muted leading-relaxed">
-                Generate 4 local studio sample plates right in your browser to explore every filter,
-                slider, frame, sticker, crop tool, and export format immediately.
+                Load a sample 4-photo strip to try out filters, frames, and stickers right away.
               </p>
             </div>
             <Button
@@ -630,7 +613,7 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
               onClick={() => void handleLoadSampleSheet()}
               data-testid="studio-load-sample-btn"
             >
-              Load Sample Sheet
+              Load Sample
             </Button>
           </Surface>
         </div>
@@ -678,7 +661,7 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
               title="Undo (Ctrl/Cmd+Z)"
               data-testid="studio-undo-btn"
             >
-              Undo{history.past.length > 0 ? ` (${history.past.length})` : ''}
+              Undo
             </Button>
             <Button
               size="sm"
@@ -689,25 +672,26 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
               title="Redo (Ctrl/Cmd+Shift+Z)"
               data-testid="studio-redo-btn"
             >
-              Redo{history.future.length > 0 ? ` (${history.future.length})` : ''}
+              Redo
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!isDirty}
-              icon={<RotateCcw className="w-4 h-4" />}
-              onClick={() => setConfirmResetOpen(true)}
-              data-testid="studio-reset-btn"
-            >
-              Reset
-            </Button>
+            {isDirty ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<RotateCcw className="w-4 h-4" />}
+                onClick={() => setConfirmResetOpen(true)}
+                data-testid="studio-reset-btn"
+              >
+                Reset
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="ghost"
               icon={<ImagePlus className="w-4 h-4" />}
               onClick={() => fileInputRef.current?.click()}
             >
-              Replace Photos
+              Swap Photos
             </Button>
             <Button
               size="sm"

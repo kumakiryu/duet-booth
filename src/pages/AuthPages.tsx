@@ -106,7 +106,7 @@ export function LoginPage() {
         title: 'Signed in with Google',
         description: bundle.profile
           ? `Welcome back, ${bundle.profile.displayName}.`
-          : 'Finish your 18+ onboarding to enter the studio.',
+          : 'Finish setting up your profile to enter the studio.',
       });
       navigate(destinationForBundle(bundle));
     } catch (err) {
@@ -142,7 +142,7 @@ export function LoginPage() {
         title: 'Signed in',
         description: bundle.profile
           ? `Welcome back, ${bundle.profile.displayName}.`
-          : 'Complete your 18+ onboarding to activate your profile.',
+          : 'Complete your profile setup to activate your account.',
       });
       navigate(destinationForBundle(bundle));
     } catch (err) {
@@ -181,7 +181,7 @@ export function LoginPage() {
   return (
     <AuthShell
       title="Sign in to DuetBooth"
-      subtitle="Access your 18+ studio profile, privacy controls, and synchronized photobooth workspace."
+      subtitle="Access your studio profile, privacy controls, and live photobooth workspace."
     >
       <div className="space-y-5">
         {firebaseUser && accountBundle ? (
@@ -398,7 +398,7 @@ export function RegisterPage() {
         title: 'Google account connected',
         description: bundle.account.onboardingCompleted
           ? 'Welcome back to DuetBooth.'
-          : 'Complete 18+ age verification and profile setup next.',
+          : 'Complete your profile setup next.',
       });
       navigate(destinationForBundle(bundle));
     } catch (err) {
@@ -428,7 +428,7 @@ export function RegisterPage() {
       nextErrors.confirmPassword = 'Passwords do not match.';
     }
     if (!confirmAdult) {
-      nextErrors.adult = 'DuetBooth is strictly 18+. Confirm you meet the age requirement.';
+      nextErrors.adult = 'Please agree to DuetBooth community and privacy standards to continue.';
     }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
@@ -439,7 +439,7 @@ export function RegisterPage() {
       pushToast({
         tone: 'success',
         title: 'Account created',
-        description: 'Complete your 18+ age check and studio profile to begin.',
+        description: 'Complete your studio profile to begin.',
       });
       navigate(destinationForBundle(bundle));
     } catch (err) {
@@ -452,7 +452,7 @@ export function RegisterPage() {
   return (
     <AuthShell
       title="Create your DuetBooth account"
-      subtitle="18+ only. Start with Google Sign-In or Email and Password, then verify your age and interests."
+      subtitle="Start with Google Sign-In or Email and Password, then personalize your profile and interests."
     >
       <div className="space-y-5">
         <Button
@@ -514,8 +514,8 @@ export function RegisterPage() {
                 className="mt-1 h-4 w-4 rounded border-hairline-strong accent-shutter"
               />
               <span>
-                I confirm I am at least 18 years old and agree to DuetBooth&apos;s mutual-consent
-                and privacy standards.
+                I agree to DuetBooth&apos;s community guidelines, mutual-consent rules, and privacy
+                standards.
               </span>
             </label>
             {errors.adult ? (
@@ -559,7 +559,7 @@ export function RegisterPage() {
   );
 }
 
-const STEP_LABELS = ['01 Age (18+)', '02 Profile', '03 Interests', '04 Privacy'] as const;
+const STEP_LABELS = ['01 Birthday', '02 Profile', '03 Interests', '04 Privacy'] as const;
 
 export function OnboardingPage() {
   const { navigate } = useRouter();
@@ -717,13 +717,12 @@ export function OnboardingPage() {
   if (!firebaseUser) {
     return (
       <AuthShell
-        title="Sign in to begin onboarding"
-        subtitle="Create or sign in to a Firebase-authenticated account to verify 18+ eligibility and set up your studio profile."
+        title="Sign in to begin setup"
+        subtitle="Create or sign in to set up your studio profile, interests, and privacy settings."
       >
         <div className="space-y-4">
-          <Alert tone="info" title="Authentication required">
-            Onboarding stores your 18+ age verification, unique @username, interests, and privacy
-            defaults securely in PostgreSQL.
+          <Alert tone="info" title="Sign in required">
+            Sign in first so we can save your profile, interests, and privacy settings.
           </Alert>
           <div className="flex flex-wrap gap-3">
             <Button variant="primary" onClick={() => navigate('/register')}>
@@ -741,13 +740,13 @@ export function OnboardingPage() {
   if (accountBundle?.account.ageVerificationStatus === 'underage_blocked') {
     return (
       <AuthShell
-        title="18+ Access Restriction"
-        subtitle="DuetBooth is strictly for adults aged 18 and older."
+        title="Access Restricted"
+        subtitle="This account does not meet the eligibility requirement for DuetBooth."
       >
         <div className="space-y-5">
-          <Alert tone="danger" title="Account restricted — under 18">
-            Our server-side age check determined this account does not meet the 18+ requirement.
-            Access to social discovery, connection requests, and photobooth sessions is blocked.
+          <Alert tone="danger" title="Account restricted">
+            This account does not meet our age eligibility requirement. Access to discovery,
+            connections, and photobooth rooms is unavailable.
           </Alert>
           <div className="flex flex-wrap items-center gap-3">
             <Button
@@ -776,9 +775,8 @@ export function OnboardingPage() {
         subtitle={`Signed in as ${accountBundle.profile?.displayName ?? 'Member'} (@${accountBundle.profile?.username ?? ''}).`}
       >
         <div className="space-y-5">
-          <Alert tone="success" title="18+ onboarding complete">
-            Your age eligibility, unique handle, interests, and privacy posture are saved in Cloud
-            SQL. You can update your profile or privacy preferences anytime.
+          <Alert tone="success" title="Setup complete">
+            Your handle, interests, and privacy preferences are saved. You can update them anytime.
           </Alert>
           <div className="flex flex-wrap gap-3">
             <Button variant="primary" onClick={() => navigate('/home')}>
@@ -835,7 +833,7 @@ export function OnboardingPage() {
           await refreshAccount();
           return;
         }
-        setDobError(err instanceof Error ? err.message : 'DuetBooth is strictly 18+.');
+        setDobError(err instanceof Error ? err.message : 'Unable to verify your birthday.');
       } finally {
         setSubmitting(false);
       }
@@ -903,7 +901,7 @@ export function OnboardingPage() {
       pushToast({
         tone: 'success',
         title: 'Welcome to DuetBooth',
-        description: `Profile @${bundle.profile?.username ?? ''} saved to Cloud SQL.`,
+        description: `You're all set as @${bundle.profile?.username ?? ''}.`,
       });
       navigate('/home');
     } catch (err) {
@@ -921,8 +919,8 @@ export function OnboardingPage() {
 
   return (
     <AuthShell
-      title="Complete your 18+ setup"
-      subtitle="Verify your age, reserve your unique @username, pick shared sparks, and lock in your privacy defaults."
+      title="Complete your setup"
+      subtitle="Enter your birthday, reserve your @username, pick your interests, and choose your privacy settings."
     >
       <div className="space-y-6">
         {/* Step Progress Strip */}
@@ -948,7 +946,7 @@ export function OnboardingPage() {
           })}
         </ol>
 
-        {/* STEP 1: 18+ AGE GATE */}
+        {/* STEP 1: BIRTHDAY */}
         {step === 1 ? (
           <div className="space-y-4">
             <Input
@@ -960,13 +958,12 @@ export function OnboardingPage() {
                 setDobError('');
               }}
               error={dobError}
-              helperText="Verified on our server for 18+ eligibility. Never shown to other members."
+              helperText="Used only to verify account eligibility. Never shown to other members."
             />
             <Surface tone="subtle" padding="sm" className="flex items-start gap-2.5 text-xs text-muted">
               <ShieldAlert className="w-4 h-4 text-ink shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                DuetBooth enforces an immutable 18+ age check on the backend. Accounts under 18 are
-                permanently prevented from accessing discovery, invites, and photobooth rooms.
+                Your birthday stays completely private and is never displayed on your profile.
               </span>
             </Surface>
             <div className="flex items-center justify-between pt-2">
@@ -981,7 +978,7 @@ export function OnboardingPage() {
                 Sign Out
               </Button>
               <Button variant="primary" loading={submitting} onClick={handleStep1Next}>
-                Verify 18+ &amp; Continue
+                Continue
               </Button>
             </div>
           </div>
@@ -1107,7 +1104,7 @@ export function OnboardingPage() {
             {catalogLoading ? (
               <div className="py-6 flex items-center gap-2 text-sm text-muted">
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                <span>Loading interest catalog from PostgreSQL...</span>
+                <span>Loading interests...</span>
               </div>
             ) : catalogError ? (
               <Alert tone="danger" title="Could not load interests">
@@ -1170,7 +1167,7 @@ export function OnboardingPage() {
               value={profileVisibility}
               onChange={(e) => setProfileVisibility(e.target.value as ProfileVisibility)}
               options={[
-                { value: 'eligible_discovery', label: 'Eligible 18+ Discovery' },
+                { value: 'eligible_discovery', label: 'Everyone in Discover' },
                 { value: 'connections_only', label: 'Mutual Connections Only' },
                 { value: 'hidden', label: 'Hidden from Discovery' },
               ]}
@@ -1181,7 +1178,7 @@ export function OnboardingPage() {
               onChange={(e) => setShowOnlineStatus(e.target.value as OnlineStatusVisibility)}
               options={[
                 { value: 'connections_only', label: 'Mutual Connections Only (Default)' },
-                { value: 'everyone_eligible', label: 'Eligible 18+ Members' },
+                { value: 'everyone_eligible', label: 'All Members' },
                 { value: 'nobody', label: 'Hidden from Everyone' },
               ]}
             />
@@ -1191,7 +1188,7 @@ export function OnboardingPage() {
               onChange={(e) => setAllowSessionInvitesFrom(e.target.value as InvitePolicy)}
               options={[
                 { value: 'connections_only', label: 'Mutual Connections Only (Default)' },
-                { value: 'compatible_matches', label: 'Compatible 18+ Matches' },
+                { value: 'compatible_matches', label: 'Compatible Matches' },
               ]}
             />
             <Switch

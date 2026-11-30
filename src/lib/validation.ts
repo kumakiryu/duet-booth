@@ -177,7 +177,7 @@ export function evaluateAgeEligibility(
     eligible18Plus: age >= 18,
     ageYears: age,
     normalizedDob: trimmed,
-    error: age < 18 ? 'DuetBooth is strictly 18+. Underage accounts cannot be activated.' : undefined,
+    error: age < 18 ? 'This account does not meet the age eligibility requirement.' : undefined,
   };
 }
 

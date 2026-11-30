@@ -127,7 +127,32 @@ export type ServerWsEvent =
       candidate: RTCIceCandidateInit;
     }
   | { type: 'webrtc:ice_restart'; sessionId: string; fromUserId: string }
+  | { type: 'random_match:queued'; waitingCount: number }
+  | { type: 'random_match:left' }
+  | {
+      type: 'random_match:matched';
+      sessionId: string;
+      peerProfile: PublicProfileProjection;
+      role: 'initiator' | 'invitee';
+    }
+  | {
+      type: 'session:chat';
+      sessionId: string;
+      messageId: string;
+      clientMessageId?: string;
+      fromUserId: string;
+      text: string;
+      createdAt: string;
+    }
   | { type: 'error'; code: string; error: string; sessionId?: string };
+
+export interface SessionChatMessage {
+  messageId: string;
+  clientMessageId?: string;
+  fromUserId: string;
+  text: string;
+  createdAt: string;
+}
 
 export interface WebRtcDiagnostics {
   peerConnectionState: RTCPeerConnectionState | 'idle';
