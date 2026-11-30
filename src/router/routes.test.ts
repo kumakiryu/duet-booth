@@ -59,6 +59,11 @@ test('matchRoute extracts dynamic URL parameters and decodes URI components', ()
   assert.equal(studioMatch.screen, 'photo-editor');
   assert.equal(studioMatch.params.photoSessionId, 'strip-99');
   assert.equal(studioMatch.searchParams.get('layout'), 'polaroid');
+
+  const userProfileMatch = matchRoute('/u/maya_studio');
+  assert.equal(userProfileMatch.screen, 'user-profile');
+  assert.equal(userProfileMatch.params.username, 'maya_studio');
+  assert.equal(userProfileMatch.activeNav, 'discover');
 });
 
 test('matchRoute returns not-found for unknown paths', () => {

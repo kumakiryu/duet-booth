@@ -96,6 +96,7 @@ const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
   'photo-editor',
   'photo-gallery',
   'profile',
+  'user-profile',
   'moderation',
 ]);
 
@@ -329,6 +330,8 @@ function ActiveScreen() {
       return <GalleryPage />;
     case 'profile':
       return <ProfilePage />;
+    case 'user-profile':
+      return <ProfilePage targetUsername={route.params.username} />;
     case 'settings':
       return <SettingsPage />;
     case 'privacy-center':

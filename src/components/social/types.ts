@@ -31,6 +31,7 @@ export interface DiscoveryCardData {
 
 export interface DetailedProfileData extends DiscoveryCardData {
   isSelf: boolean;
+  connectionsCount?: number;
 }
 
 export interface ConnectionRequestData {

@@ -39,7 +39,6 @@ import {
 import {
   BlockUserModal,
   ProfileAvatar,
-  ProfileDetailModal,
   ReportUserModal,
   formatAvailabilityLabel,
 } from '../components/social/ProfileDetailModal';
@@ -48,6 +47,7 @@ import type {
   EstablishedConnectionData,
 } from '../components/social/types';
 import { SessionInviteModal } from '../components/session/SessionInviteModal';
+import { buildUserProfilePath } from '../lib/profile-view';
 
 function useConnectionsSubNav(active: 'connections' | 'requests' | 'session'): readonly SubNavLink[] {
   return [
@@ -86,7 +86,6 @@ export function ConnectionsPage() {
   const [error, setError] = useState('');
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
 
-  const [detailUsername, setDetailUsername] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<EstablishedConnectionData | null>(null);
   const [removing, setRemoving] = useState(false);
   const [blockTarget, setBlockTarget] = useState<{
@@ -407,13 +406,18 @@ export function ConnectionsPage() {
               >
                 <div className="space-y-3.5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => navigate(buildUserProfilePath(conn.profile.username))}
+                      aria-label={`Open ${conn.profile.displayName}'s profile`}
+                      className="flex items-center gap-3 min-w-0 text-left group cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
+                    >
                       <ProfileAvatar
                         displayName={conn.profile.displayName}
                         avatarUrl={conn.profile.avatarUrl}
                       />
                       <div className="min-w-0">
-                        <h2 className="font-display text-base font-semibold text-ink truncate">
+                        <h2 className="font-display text-base font-semibold text-ink truncate group-hover:underline">
                           {conn.profile.displayName}
                         </h2>
                         <p className="text-xs font-mono text-muted truncate">
@@ -421,7 +425,7 @@ export function ConnectionsPage() {
                           {availability ? ` · ${availability}` : ''}
                         </p>
                       </div>
-                    </div>
+                    </button>
 
                     <button
                       type="button"
@@ -503,9 +507,10 @@ export function ConnectionsPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => setDetailUsername(conn.profile.username)}
+                      aria-label={`View profile of ${conn.profile.displayName}`}
+                      onClick={() => navigate(buildUserProfilePath(conn.profile.username))}
                     >
-                      View Details
+                      View Profile
                     </Button>
                     <Button
                       size="sm"
@@ -579,13 +584,6 @@ export function ConnectionsPage() {
         </p>
       </Modal>
 
-      <ProfileDetailModal
-        username={detailUsername}
-        open={Boolean(detailUsername)}
-        onClose={() => setDetailUsername(null)}
-        onMutated={() => void loadData()}
-      />
-
       <BlockUserModal
         open={Boolean(blockTarget)}
         targetUsername={blockTarget?.username ?? null}
@@ -629,7 +627,6 @@ export function ConnectionRequestsPage() {
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const [detailUsername, setDetailUsername] = useState<string | null>(null);
   const [blockTarget, setBlockTarget] = useState<{
     username: string;
     displayName: string;
@@ -777,17 +774,28 @@ export function ConnectionRequestsPage() {
             <Surface key={req.id} padding="md" className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                 <div className="flex items-start gap-3.5 min-w-0">
-                  <ProfileAvatar
-                    displayName={req.profile.displayName}
-                    avatarUrl={req.profile.avatarUrl}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => navigate(buildUserProfilePath(req.profile.username))}
+                    aria-label={`Open ${req.profile.displayName}'s profile`}
+                    className="shrink-0 rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
+                  >
+                    <ProfileAvatar
+                      displayName={req.profile.displayName}
+                      avatarUrl={req.profile.avatarUrl}
+                    />
+                  </button>
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
-                      <h2 className="font-display text-base font-semibold text-ink">
+                    <button
+                      type="button"
+                      onClick={() => navigate(buildUserProfilePath(req.profile.username))}
+                      className="flex flex-wrap items-baseline gap-x-2 text-left group cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
+                    >
+                      <h2 className="font-display text-base font-semibold text-ink group-hover:underline">
                         {req.profile.displayName}
                       </h2>
                       <span className="text-xs font-mono text-muted">@{req.profile.username}</span>
-                    </div>
+                    </button>
                     <p className="text-xs text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="inline-flex items-center gap-1">
                         <Sparkles className="w-3.5 h-3.5 text-shutter" aria-hidden="true" />
@@ -853,7 +861,8 @@ export function ConnectionRequestsPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => setDetailUsername(req.profile.username)}
+                    aria-label={`View profile of ${req.profile.displayName}`}
+                    onClick={() => navigate(buildUserProfilePath(req.profile.username))}
                   >
                     View Profile
                   </Button>
@@ -892,13 +901,6 @@ export function ConnectionRequestsPage() {
           ))}
         </div>
       )}
-
-      <ProfileDetailModal
-        username={detailUsername}
-        open={Boolean(detailUsername)}
-        onClose={() => setDetailUsername(null)}
-        onMutated={() => void loadRequests()}
-      />
 
       <BlockUserModal
         open={Boolean(blockTarget)}

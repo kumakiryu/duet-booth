@@ -45,6 +45,7 @@ export interface DiscoveryCardItem {
 
 export interface DetailedProfileView extends DiscoveryCardItem {
   isSelf: boolean;
+  connectionsCount: number;
 }
 
 export interface ConnectionRequestView {
@@ -610,6 +611,13 @@ export async function getDetailedPublicProfile(
       viewerIsConnection,
     });
 
+    const [connCountRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(connections)
+      .where(
+        or(eq(connections.userAId, target.userId), eq(connections.userBId, target.userId))
+      );
+
     const canInviteToSession =
       !isSelf &&
       (Boolean(connectionId) ||
@@ -619,6 +627,7 @@ export async function getDetailedPublicProfile(
     return {
       userId: target.userId,
       isSelf,
+      connectionsCount: connCountRow?.count ?? 0,
       profile,
       compatibility,
       sharedInterests,

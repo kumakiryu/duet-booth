@@ -38,12 +38,12 @@ import {
 import {
   BlockUserModal,
   ProfileAvatar,
-  ProfileDetailModal,
   ReportUserModal,
   SendRequestModal,
   formatAvailabilityLabel,
 } from '../components/social/ProfileDetailModal';
 import type { DiscoveryCardData } from '../components/social/types';
+import { buildUserProfilePath } from '../lib/profile-view';
 
 type CategoryFilter =
   | 'all'
@@ -88,7 +88,6 @@ export function DiscoverPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Modal targets
-  const [detailUsername, setDetailUsername] = useState<string | null>(null);
   const [connectTarget, setConnectTarget] = useState<{
     username: string;
     displayName: string;
@@ -407,13 +406,18 @@ export function DiscoverPage() {
                   <div className="space-y-3.5">
                     {/* Card Header */}
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => navigate(buildUserProfilePath(card.profile.username))}
+                        aria-label={`Open ${card.profile.displayName}'s profile`}
+                        className="flex items-center gap-3 min-w-0 text-left group cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
+                      >
                         <ProfileAvatar
                           displayName={card.profile.displayName}
                           avatarUrl={card.profile.avatarUrl}
                         />
                         <div className="min-w-0">
-                          <h2 className="font-display text-base font-semibold text-ink truncate">
+                          <h2 className="font-display text-base font-semibold text-ink truncate group-hover:underline">
                             {card.profile.displayName}
                           </h2>
                           <p className="text-xs font-mono text-muted truncate">
@@ -421,7 +425,7 @@ export function DiscoverPage() {
                             {availability ? ` · ${availability}` : ''}
                           </p>
                         </div>
-                      </div>
+                      </button>
 
                       <span className="font-mono text-xs font-semibold text-ink tabular-nums shrink-0">
                         {card.compatibility.score}%
@@ -537,7 +541,7 @@ export function DiscoverPage() {
                         size="sm"
                         variant="ghost"
                         aria-label={`View profile of ${card.profile.displayName}`}
-                        onClick={() => setDetailUsername(card.profile.username)}
+                        onClick={() => navigate(buildUserProfilePath(card.profile.username))}
                       >
                         View Profile
                       </Button>
@@ -602,14 +606,7 @@ export function DiscoverPage() {
         </>
       )}
 
-      {/* Detail, Request, Block & Report Modals */}
-      <ProfileDetailModal
-        username={detailUsername}
-        open={Boolean(detailUsername)}
-        onClose={() => setDetailUsername(null)}
-        onMutated={() => void fetchDiscovery(null)}
-      />
-
+      {/* Request, Block & Report Modals */}
       <SendRequestModal
         open={Boolean(connectTarget)}
         targetUsername={connectTarget?.username ?? null}

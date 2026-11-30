@@ -1,527 +1,1126 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Check, CheckCircle2, Loader2, Lock, Save } from 'lucide-react';
-import { PageHeader } from '../components/layout/PageHeader';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Ban,
+  Camera,
+  Check,
+  Clock,
+  Copy,
+  Flag,
+  Grid3X3,
+  Heart,
+  Lock,
+  Pencil,
+  Plus,
+  Settings,
+  Sparkles,
+  User,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Video,
+  X,
+} from 'lucide-react';
 import { Surface } from '../components/ui/Surface';
 import { Button } from '../components/ui/Button';
-import { Input, Textarea } from '../components/ui/Input';
-import { Select } from '../components/ui/Select';
-import { Alert } from '../components/ui/Alert';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
 import { useRouter } from '../router/RouterProvider';
-import { resolveApiUrl } from '../lib/runtime-config';
 import {
   BOOTH_MODE_LABELS,
   CONNECTION_INTENT_LABELS,
   useAuth,
-  type AccountBundle,
-  type InterestCatalogItem,
 } from '../auth/AuthProvider';
+import type { BoothModeId, ConnectionIntent } from '../lib/validation';
 import {
-  MAX_INTERESTS,
-  MIN_INTERESTS,
-  VALID_AVAILABILITY_STATUSES,
-  VALID_BOOTH_MODES,
-  VALID_CONNECTION_INTENTS,
-  validateAvatarUrl,
-  validateBio,
-  validateDisplayName,
-  validateUsername,
-  type AvailabilityStatus,
-  type BoothModeId,
-  type ConnectionIntent,
-} from '../lib/validation';
+  buildUserProfilePath,
+  formatProfileStatCount,
+  getProfileInitials,
+  selectSharedPhotosBetweenUsers,
+  type ProfileGridPhoto,
+} from '../lib/profile-view';
+import type {
+  AuthorizedPhotoDetailView,
+  OwnedPhotoListItem,
+  PhotoShareView,
+  SharedWithMeItem,
+} from '../lib/gallery-client';
+import type { DetailedProfileData, EstablishedConnectionData } from '../components/social/types';
+import {
+  BlockUserModal,
+  ReportUserModal,
+  SendRequestModal,
+  formatAvailabilityLabel,
+} from '../components/social/ProfileDetailModal';
+import { SessionInviteModal } from '../components/session/SessionInviteModal';
+import { AuthenticatedMediaImage } from '../components/gallery/AuthenticatedMediaImage';
+import { PhotoDetailModal } from '../components/gallery/PhotoDetailModal';
+import { SharePhotoModal } from '../components/gallery/SharePhotoModal';
+import {
+  EditProfileModal,
+  type EditProfileInitialTab,
+} from '../components/profile/EditProfileModal';
 
-const AVAILABILITY_LABELS: Record<AvailabilityStatus, string> = {
-  online: 'Online',
-  in_booth: 'In Photobooth',
-  away: 'Away',
-  offline: 'Appear Offline',
-};
+export interface ProfilePageProps {
+  targetUsername?: string;
+}
 
-export function ProfilePage() {
-  const { navigate } = useRouter();
+type OwnProfileTab = 'strips' | 'favorites' | 'about';
+type OtherProfileTab = 'shared' | 'about';
+
+export function ProfilePage({ targetUsername }: ProfilePageProps) {
+  const { navigate, goBack } = useRouter();
   const { pushToast } = useToast();
-  const { accountBundle, apiFetch, setAccountBundle } = useAuth();
+  const { accountBundle, apiFetch } = useAuth();
 
-  const profile = accountBundle?.profile;
+  const ownUsername = accountBundle?.profile?.username ?? '';
+  const normalizedTarget = (targetUsername ?? '').trim().toLowerCase().replace(/^@+/, '');
+  const isOwnProfile = !normalizedTarget || normalizedTarget === ownUsername.toLowerCase();
 
-  const [displayName, setDisplayName] = useState(profile?.displayName ?? '');
-  const [username, setUsername] = useState(profile?.username ?? '');
-  const [bio, setBio] = useState(profile?.bio ?? '');
-  const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl ?? '');
-  const [connectionIntent, setConnectionIntent] = useState<ConnectionIntent>(
-    (profile?.connectionIntent as ConnectionIntent) ?? 'creative_hangout'
-  );
-  const [availabilityStatus, setAvailabilityStatus] = useState<AvailabilityStatus>(
-    (profile?.availabilityStatus as AvailabilityStatus) ?? 'online'
-  );
-  const [preferredBoothModes, setPreferredBoothModes] = useState<BoothModeId[]>(
-    (profile?.preferredBoothModes as BoothModeId[]) ?? []
-  );
+  // Edit profile modal (own profile)
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editModalTab, setEditModalTab] = useState<EditProfileInitialTab>('details');
 
-  const [usernameStatus, setUsernameStatus] = useState<{
-    state: 'idle' | 'checking' | 'available' | 'unavailable';
-    message?: string;
-  }>({ state: 'idle' });
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileError, setProfileError] = useState('');
+  // Own profile data
+  const [ownTab, setOwnTab] = useState<OwnProfileTab>('strips');
+  const [ownedPhotos, setOwnedPhotos] = useState<OwnedPhotoListItem[]>([]);
+  const [ownPhotosLoading, setOwnPhotosLoading] = useState(false);
+  const [ownConnectionsCount, setOwnConnectionsCount] = useState<number>(0);
 
-  // Interests editor state
-  const [catalog, setCatalog] = useState<InterestCatalogItem[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [selectedInterestIds, setSelectedInterestIds] = useState<string[]>(
-    accountBundle?.interests.map((i) => i.id) ?? []
-  );
-  const [interestsSaving, setInterestsSaving] = useState(false);
-  const [interestsError, setInterestsError] = useState('');
+  // Other user profile data
+  const [otherTab, setOtherTab] = useState<OtherProfileTab>('shared');
+  const [otherProfile, setOtherProfile] = useState<DetailedProfileData | null>(null);
+  const [otherLoading, setOtherLoading] = useState(false);
+  const [otherError, setOtherError] = useState('');
+  const [sharedGridPhotos, setSharedGridPhotos] = useState<ProfileGridPhoto[]>([]);
+  const [sharedPhotosLoading, setSharedPhotosLoading] = useState(false);
 
-  // Sync local form state when accountBundle loads/updates
-  useEffect(() => {
-    if (!accountBundle?.profile) return;
-    setDisplayName(accountBundle.profile.displayName);
-    setUsername(accountBundle.profile.username);
-    setBio(accountBundle.profile.bio);
-    setAvatarUrl(accountBundle.profile.avatarUrl ?? '');
-    setConnectionIntent(accountBundle.profile.connectionIntent as ConnectionIntent);
-    setAvailabilityStatus(accountBundle.profile.availabilityStatus as AvailabilityStatus);
-    setPreferredBoothModes(accountBundle.profile.preferredBoothModes as BoothModeId[]);
-    setSelectedInterestIds(accountBundle.interests.map((i) => i.id));
-  }, [accountBundle]);
+  // Photo lightbox & share modals
+  const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
+  const [shareModalPhoto, setShareModalPhoto] = useState<AuthorizedPhotoDetailView | null>(null);
+  const [photoRefreshSignal, setPhotoRefreshSignal] = useState(0);
 
-  // Load curated interests catalog
-  useEffect(() => {
-    let active = true;
-    setCatalogLoading(true);
-    fetch(resolveApiUrl('/api/interests'))
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to load interests.');
-        const data = (await res.json()) as { interests: InterestCatalogItem[] };
-        if (active) setCatalog(data.interests ?? []);
-      })
-      .catch(() => {
-        if (active) setInterestsError('Unable to load interest catalog right now.');
-      })
-      .finally(() => {
-        if (active) setCatalogLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  // Social action modals for other user profile
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
+  const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
+  const [socialBusy, setSocialBusy] = useState<string | null>(null);
 
-  // Debounced live username availability check when username changes from current value
-  useEffect(() => {
-    if (!profile) return;
-    const normalized = username.trim().toLowerCase().replace(/^@+/, '');
-    if (!normalized || normalized === profile.username) {
-      setUsernameStatus({ state: 'idle' });
-      return;
+  const openEditModal = (tab: EditProfileInitialTab = 'details') => {
+    setEditModalTab(tab);
+    setEditModalOpen(true);
+  };
+
+  // Load own profile photos + connections count
+  const loadOwnProfileData = useCallback(async () => {
+    setOwnPhotosLoading(true);
+    try {
+      const [photosRes, connsRes] = await Promise.all([
+        apiFetch<{ items: OwnedPhotoListItem[] }>('/api/photos?limit=36').catch(() => ({
+          items: [] as OwnedPhotoListItem[],
+        })),
+        apiFetch<{ items: EstablishedConnectionData[] }>('/api/connections').catch(() => ({
+          items: [] as EstablishedConnectionData[],
+        })),
+      ]);
+      setOwnedPhotos(photosRes.items ?? []);
+      setOwnConnectionsCount(connsRes.items?.length ?? 0);
+    } finally {
+      setOwnPhotosLoading(false);
     }
+  }, [apiFetch]);
 
-    const localCheck = validateUsername(normalized);
-    if (!localCheck.valid) {
-      setUsernameStatus({ state: 'unavailable', message: localCheck.error });
-      return;
-    }
-
-    let cancelled = false;
-    setUsernameStatus({ state: 'checking', message: 'Checking handle availability...' });
-    const timer = window.setTimeout(async () => {
+  // Load another user's public profile + mutually shared photos
+  const loadOtherProfileData = useCallback(
+    async (handle: string) => {
+      setOtherLoading(true);
+      setOtherError('');
+      setSharedPhotosLoading(true);
       try {
-        const res = await apiFetch<{ available: boolean; normalized: string; reason?: string }>(
-          `/api/usernames/check?username=${encodeURIComponent(localCheck.normalized)}`
+        const detail = await apiFetch<DetailedProfileData>(
+          `/api/profiles/${encodeURIComponent(handle)}`
         );
-        if (cancelled) return;
-        setUsernameStatus(
-          res.available
-            ? { state: 'available', message: `@${res.normalized} is available.` }
-            : { state: 'unavailable', message: res.reason ?? 'Username is already taken.' }
-        );
-      } catch {
-        if (!cancelled) setUsernameStatus({ state: 'idle' });
+        setOtherProfile(detail);
+
+        if (detail.profile.displayName) {
+          document.title = `${detail.profile.displayName} (@${detail.profile.username}) — DuetBooth`;
+        }
+
+        // Load only photos actively shared between viewer and this profile
+        const [sharesRes, ownRes] = await Promise.all([
+          apiFetch<{
+            sharedWithMe: SharedWithMeItem[];
+            outgoingShares: PhotoShareView[];
+          }>('/api/photo-shares').catch(() => ({
+            sharedWithMe: [] as SharedWithMeItem[],
+            outgoingShares: [] as PhotoShareView[],
+          })),
+          apiFetch<{ items: OwnedPhotoListItem[] }>('/api/photos?limit=50').catch(() => ({
+            items: [] as OwnedPhotoListItem[],
+          })),
+        ]);
+
+        const mutual = selectSharedPhotosBetweenUsers({
+          otherUserId: detail.userId,
+          sharedWithMe: sharesRes.sharedWithMe ?? [],
+          ownedPhotos: ownRes.items ?? [],
+          outgoingShares: sharesRes.outgoingShares ?? [],
+        });
+        setSharedGridPhotos(mutual);
+      } catch (err) {
+        setOtherProfile(null);
+        setSharedGridPhotos([]);
+        setOtherError(err instanceof Error ? err.message : 'Unable to load this profile.');
+      } finally {
+        setOtherLoading(false);
+        setSharedPhotosLoading(false);
       }
-    }, 300);
+    },
+    [apiFetch]
+  );
 
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [username, profile, apiFetch]);
-
-  const groupedInterests = useMemo(() => {
-    const map = new Map<string, InterestCatalogItem[]>();
-    for (const item of catalog) {
-      const list = map.get(item.category) ?? [];
-      list.push(item);
-      map.set(item.category, list);
+  useEffect(() => {
+    if (isOwnProfile) {
+      setOtherProfile(null);
+      setOtherError('');
+      void loadOwnProfileData();
+    } else if (normalizedTarget) {
+      setOtherTab('shared');
+      void loadOtherProfileData(normalizedTarget);
     }
-    return Array.from(map.entries());
-  }, [catalog]);
+  }, [isOwnProfile, normalizedTarget, loadOwnProfileData, loadOtherProfileData]);
 
-  const toggleBoothMode = (mode: BoothModeId) => {
-    setPreferredBoothModes((prev) => {
-      if (prev.includes(mode)) return prev.filter((m) => m !== mode);
-      if (prev.length >= 4) return prev;
-      return [...prev, mode];
-    });
-  };
+  const ownGridPhotos: ProfileGridPhoto[] = useMemo(() => {
+    const source = ownTab === 'favorites' ? ownedPhotos.filter((p) => p.isFavorite) : ownedPhotos;
+    return source.map((photo) => ({
+      photoId: photo.id,
+      assetId: photo.thumbnailAssetId || photo.primaryAsset.id,
+      title: photo.title,
+      caption: photo.caption,
+      layoutId: photo.layoutId,
+      captureMode: photo.captureMode,
+      isFavorite: photo.isFavorite,
+      createdAt: photo.createdAt,
+      moderationStatus: photo.moderationStatus,
+    }));
+  }, [ownedPhotos, ownTab]);
 
-  const toggleInterest = (id: string) => {
-    setSelectedInterestIds((prev) => {
-      if (prev.includes(id)) return prev.filter((item) => item !== id);
-      if (prev.length >= MAX_INTERESTS) return prev;
-      return [...prev, id];
-    });
-  };
-
-  const handleSaveProfile = async (e: FormEvent) => {
-    e.preventDefault();
-    setProfileError('');
-
-    const nameCheck = validateDisplayName(displayName);
-    if (!nameCheck.valid) {
-      setProfileError(nameCheck.error ?? 'Invalid display name.');
-      return;
-    }
-    const userCheck = validateUsername(username);
-    if (!userCheck.valid) {
-      setProfileError(userCheck.error ?? 'Invalid username.');
-      return;
-    }
-    if (usernameStatus.state === 'unavailable') {
-      setProfileError(usernameStatus.message ?? 'Choose an available username.');
-      return;
-    }
-    const bioCheck = validateBio(bio);
-    if (!bioCheck.valid) {
-      setProfileError(bioCheck.error ?? 'Invalid bio.');
-      return;
-    }
-    const avatarCheck = validateAvatarUrl(avatarUrl);
-    if (!avatarCheck.valid) {
-      setProfileError(avatarCheck.error ?? 'Invalid avatar URL.');
-      return;
-    }
-
-    setProfileSaving(true);
+  const handleCopyProfileLink = async (handle: string) => {
+    const shareUrl = `${window.location.origin}${buildUserProfilePath(handle)}`;
     try {
-      const updated = await apiFetch<AccountBundle>('/api/me/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          displayName: nameCheck.value,
-          username: userCheck.normalized,
-          bio: bioCheck.value,
-          avatarUrl: avatarCheck.value,
-          connectionIntent,
-          availabilityStatus,
-          preferredBoothModes,
-        }),
-      });
-      setAccountBundle(updated);
+      await navigator.clipboard.writeText(shareUrl);
       pushToast({
         tone: 'success',
-        title: 'Profile updated',
-        description: `Saved changes for @${updated.profile?.username ?? userCheck.normalized}.`,
+        title: 'Profile link copied',
+        description: `Copied @${handle}'s DuetBooth profile link.`,
       });
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'Unable to save profile.');
-    } finally {
-      setProfileSaving(false);
-    }
-  };
-
-  const handleSaveInterests = async () => {
-    setInterestsError('');
-    if (selectedInterestIds.length < MIN_INTERESTS || selectedInterestIds.length > MAX_INTERESTS) {
-      setInterestsError(`Select between ${MIN_INTERESTS} and ${MAX_INTERESTS} interests.`);
-      return;
-    }
-
-    setInterestsSaving(true);
-    try {
-      const updated = await apiFetch<AccountBundle>('/api/me/interests', {
-        method: 'PUT',
-        body: JSON.stringify({ interestIds: selectedInterestIds }),
-      });
-      setAccountBundle(updated);
+    } catch {
       pushToast({
-        tone: 'success',
-        title: 'Interests saved',
-        description: `Saved ${updated.interests.length} interests to your profile.`,
+        tone: 'info',
+        title: `@${handle}`,
+        description: shareUrl,
       });
-    } catch (err) {
-      setInterestsError(err instanceof Error ? err.message : 'Unable to save interests.');
-    } finally {
-      setInterestsSaving(false);
     }
   };
 
-  const initials = (profile?.displayName ?? accountBundle?.account.email ?? 'DB')
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? '')
-    .join('');
+  const handleRequestAction = async (action: 'accept' | 'decline' | 'cancel') => {
+    if (!otherProfile?.pendingRequestId) return;
+    setSocialBusy(action);
+    try {
+      await apiFetch(
+        `/api/connection-requests/${encodeURIComponent(otherProfile.pendingRequestId)}/respond`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ action }),
+        }
+      );
+      pushToast({
+        tone: action === 'accept' ? 'success' : 'info',
+        title:
+          action === 'accept'
+            ? `Connected with ${otherProfile.profile.displayName}`
+            : action === 'cancel'
+              ? 'Request canceled'
+              : 'Request declined',
+      });
+      await loadOtherProfileData(otherProfile.profile.username);
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Action failed',
+        description: err instanceof Error ? err.message : 'Unable to update request.',
+      });
+    } finally {
+      setSocialBusy(null);
+    }
+  };
+
+  const handleConfirmRemoveConnection = async () => {
+    if (!otherProfile?.connectionId) return;
+    setSocialBusy('remove');
+    try {
+      await apiFetch(`/api/connections/${encodeURIComponent(otherProfile.connectionId)}`, {
+        method: 'DELETE',
+      });
+      setRemoveConfirmOpen(false);
+      pushToast({
+        tone: 'info',
+        title: `Removed ${otherProfile.profile.displayName}`,
+        description: 'You are no longer connected.',
+      });
+      await loadOtherProfileData(otherProfile.profile.username);
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Could not remove connection',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setSocialBusy(null);
+    }
+  };
+
+  const handlePhotoUpdated = (updated: AuthorizedPhotoDetailView) => {
+    setOwnedPhotos((prev) =>
+      prev.map((item) =>
+        item.id === updated.id
+          ? {
+              ...item,
+              title: updated.title,
+              caption: updated.caption,
+              collectionName: updated.collectionName,
+              isFavorite: updated.isFavorite,
+            }
+          : item
+      )
+    );
+    setPhotoRefreshSignal((v) => v + 1);
+  };
+
+  const handlePhotoDeleted = (deletedId: string) => {
+    setOwnedPhotos((prev) => prev.filter((item) => item.id !== deletedId));
+    setSharedGridPhotos((prev) => prev.filter((item) => item.photoId !== deletedId));
+    setActivePhotoId(null);
+  };
+
+  // --- LOADING / ERROR STATES FOR OTHER PROFILES ---
+  if (!isOwnProfile && otherLoading && !otherProfile) {
+    return (
+      <div className="max-w-4xl mx-auto space-y-6 animate-pulse">
+        <div className="h-8 w-28 rounded-lg bg-subtle" />
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6 sm:gap-10">
+          <div className="w-24 h-24 sm:w-36 sm:h-36 rounded-full bg-subtle shrink-0" />
+          <div className="flex-1 space-y-3 w-full">
+            <div className="h-6 w-48 rounded bg-subtle" />
+            <div className="h-4 w-72 rounded bg-subtle" />
+            <div className="h-4 w-64 rounded bg-subtle" />
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-4 border-t border-hairline">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="aspect-square rounded-xl bg-subtle" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (!isOwnProfile && (otherError || !otherProfile)) {
+    return (
+      <div className="max-w-2xl mx-auto space-y-5 py-6">
+        <button
+          type="button"
+          onClick={goBack}
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          <span>Back</span>
+        </button>
+
+        <EmptyState
+          icon={<User className="w-5 h-5" aria-hidden="true" />}
+          title="Profile unavailable"
+          description={
+            otherError ||
+            'This profile may be hidden, restricted to connections, or no longer available.'
+          }
+          action={
+            <Button variant="primary" onClick={() => navigate('/discover')}>
+              Explore Discover
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  // --- UNIFIED PROFILE DATA FOR INSTAGRAM-STYLE VIEW ---
+  const activeProfile = isOwnProfile
+    ? {
+        displayName: accountBundle?.profile?.displayName ?? 'Member',
+        username: accountBundle?.profile?.username ?? '',
+        bio: accountBundle?.profile?.bio ?? '',
+        avatarUrl: accountBundle?.profile?.avatarUrl ?? null,
+        connectionIntent: accountBundle?.profile?.connectionIntent ?? 'creative_hangout',
+        availabilityStatus: accountBundle?.profile?.availabilityStatus ?? null,
+        preferredBoothModes: accountBundle?.profile?.preferredBoothModes ?? [],
+        interests: accountBundle?.interests ?? [],
+      }
+    : {
+        displayName: otherProfile!.profile.displayName,
+        username: otherProfile!.profile.username,
+        bio: otherProfile!.profile.bio,
+        avatarUrl: otherProfile!.profile.avatarUrl,
+        connectionIntent: otherProfile!.profile.connectionIntent,
+        availabilityStatus: otherProfile!.profile.availabilityStatus,
+        preferredBoothModes: otherProfile!.profile.preferredBoothModes,
+        interests: otherProfile!.profile.interests,
+      };
+
+  const initials = getProfileInitials(activeProfile.displayName, 'DB');
+  const availabilityLabel = formatAvailabilityLabel(activeProfile.availabilityStatus);
+  const intentLabel =
+    CONNECTION_INTENT_LABELS[activeProfile.connectionIntent as ConnectionIntent] ??
+    activeProfile.connectionIntent;
+  const sharedInterestIdSet = new Set(
+    !isOwnProfile && otherProfile ? otherProfile.compatibility.sharedInterestIds : []
+  );
+
+  const displayedGridPhotos = isOwnProfile ? ownGridPhotos : sharedGridPhotos;
+  const gridLoading = isOwnProfile ? ownPhotosLoading : sharedPhotosLoading;
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Profile"
-        description="Update your name, handle, bio, interests, and favorite booth layouts."
-        action={
-          <Button variant="secondary" onClick={() => navigate('/settings/privacy')}>
-            Privacy Settings
-          </Button>
-        }
-      />
+    <div className="max-w-4xl mx-auto space-y-6 pb-8">
+      {/* Slim Top Navigation Bar when viewing another person's profile */}
+      {!isOwnProfile && otherProfile ? (
+        <div className="flex items-center justify-between gap-3 pb-2 border-b border-hairline">
+          <button
+            type="button"
+            onClick={goBack}
+            className="inline-flex items-center gap-1.5 min-h-10 px-2 -ml-2 rounded-lg text-sm font-medium text-muted hover:text-ink hover:bg-subtle transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <span>Back</span>
+          </button>
 
-      {/* Profile Identity Header Summary */}
-      <Surface padding="md" className="flex flex-col sm:flex-row sm:items-center gap-5">
-        {avatarUrl && avatarUrl.startsWith('https://') ? (
-          <img
-            src={avatarUrl}
-            alt={displayName || 'Profile avatar'}
-            className="w-16 h-16 rounded-2xl object-cover border border-hairline shrink-0"
-          />
+          <span className="font-mono text-xs text-muted truncate">
+            @{otherProfile.profile.username}
+          </span>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label={`Report ${otherProfile.profile.displayName}`}
+              onClick={() => setReportOpen(true)}
+              className="inline-flex items-center gap-1 min-h-9 px-2.5 rounded-lg text-xs font-medium text-muted hover:text-ink hover:bg-subtle transition-colors cursor-pointer"
+            >
+              <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Report</span>
+            </button>
+            <button
+              type="button"
+              aria-label={`Block ${otherProfile.profile.displayName}`}
+              onClick={() => setBlockOpen(true)}
+              className="inline-flex items-center gap-1 min-h-9 px-2.5 rounded-lg text-xs font-medium text-muted hover:text-danger hover:bg-subtle transition-colors cursor-pointer"
+            >
+              <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Block</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Instagram-Style Profile Header */}
+      <section
+        aria-label={`${activeProfile.displayName} profile overview`}
+        className="flex flex-col sm:flex-row items-start sm:items-center gap-6 sm:gap-10 pt-1"
+      >
+        {/* Circular Profile Avatar */}
+        <div className="shrink-0">
+          {isOwnProfile ? (
+            <button
+              type="button"
+              onClick={() => openEditModal('details')}
+              aria-label="Edit profile photo and details"
+              className="group relative w-24 h-24 sm:w-36 sm:h-36 rounded-full p-1 ring-2 ring-hairline-strong hover:ring-shutter transition-colors cursor-pointer block"
+            >
+              {activeProfile.avatarUrl && activeProfile.avatarUrl.startsWith('https://') ? (
+                <img
+                  src={activeProfile.avatarUrl}
+                  alt={activeProfile.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full rounded-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full rounded-full bg-subtle flex items-center justify-center font-display text-2xl sm:text-4xl font-semibold text-ink">
+                  {initials}
+                </div>
+              )}
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1 right-1 w-8 h-8 rounded-full bg-surface border border-hairline-strong shadow-sm flex items-center justify-center text-ink group-hover:bg-shutter group-hover:text-shutter-ink group-hover:border-shutter transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </span>
+            </button>
+          ) : (
+            <div className="w-24 h-24 sm:w-36 sm:h-36 rounded-full p-1 ring-2 ring-hairline-strong">
+              {activeProfile.avatarUrl && activeProfile.avatarUrl.startsWith('https://') ? (
+                <img
+                  src={activeProfile.avatarUrl}
+                  alt={activeProfile.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full rounded-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full rounded-full bg-subtle flex items-center justify-center font-display text-2xl sm:text-4xl font-semibold text-ink">
+                  {initials}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Handle, Actions, Stats & Bio */}
+        <div className="flex-1 min-w-0 space-y-4 w-full">
+          {/* Row 1: Handle + Primary Actions */}
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-ink truncate">
+              @{activeProfile.username}
+            </h1>
+
+            {isOwnProfile ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<Pencil className="w-3.5 h-3.5" />}
+                  onClick={() => openEditModal('details')}
+                >
+                  Edit Profile
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Copy className="w-3.5 h-3.5" />}
+                  onClick={() => void handleCopyProfileLink(activeProfile.username)}
+                >
+                  Share Link
+                </Button>
+                <button
+                  type="button"
+                  aria-label="Privacy settings"
+                  onClick={() => navigate('/settings/privacy')}
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-hairline bg-surface text-muted hover:text-ink hover:border-hairline-strong transition-colors cursor-pointer"
+                >
+                  <Settings className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            ) : otherProfile ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {otherProfile.relationship === 'none' ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={<UserPlus className="w-3.5 h-3.5" />}
+                    onClick={() => setConnectOpen(true)}
+                  >
+                    Connect
+                  </Button>
+                ) : null}
+
+                {otherProfile.relationship === 'pending_outgoing' ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={socialBusy === 'cancel'}
+                    icon={<Clock className="w-3.5 h-3.5" />}
+                    onClick={() => void handleRequestAction('cancel')}
+                  >
+                    Cancel Request
+                  </Button>
+                ) : null}
+
+                {otherProfile.relationship === 'pending_incoming' ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={socialBusy === 'accept'}
+                      icon={<Check className="w-3.5 h-3.5" />}
+                      onClick={() => void handleRequestAction('accept')}
+                    >
+                      Accept Request
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={socialBusy === 'decline'}
+                      icon={<X className="w-3.5 h-3.5" />}
+                      onClick={() => void handleRequestAction('decline')}
+                    >
+                      Decline
+                    </Button>
+                  </>
+                ) : null}
+
+                {otherProfile.relationship === 'connected' ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={<Video className="w-3.5 h-3.5" />}
+                      onClick={() => setInviteOpen(true)}
+                    >
+                      Start Session
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<UserCheck className="w-3.5 h-3.5" />}
+                      onClick={() => setRemoveConfirmOpen(true)}
+                    >
+                      Connected
+                    </Button>
+                  </>
+                ) : otherProfile.canInviteToSession ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<Video className="w-3.5 h-3.5" />}
+                    onClick={() => setInviteOpen(true)}
+                  >
+                    Invite to Booth
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Row 2: Instagram-Style 3-Stat Bar */}
+          <div className="flex flex-wrap items-center gap-6 sm:gap-8 text-sm">
+            {isOwnProfile ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setOwnTab('strips')}
+                  className="inline-flex items-baseline gap-1.5 text-ink hover:opacity-80 cursor-pointer"
+                >
+                  <span className="font-mono font-semibold tabular-nums">
+                    {formatProfileStatCount(ownedPhotos.length)}
+                  </span>
+                  <span className="text-muted">strips</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/connections')}
+                  className="inline-flex items-baseline gap-1.5 text-ink hover:opacity-80 cursor-pointer"
+                >
+                  <span className="font-mono font-semibold tabular-nums">
+                    {formatProfileStatCount(ownConnectionsCount)}
+                  </span>
+                  <span className="text-muted">connections</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openEditModal('interests')}
+                  className="inline-flex items-baseline gap-1.5 text-ink hover:opacity-80 cursor-pointer"
+                >
+                  <span className="font-mono font-semibold tabular-nums">
+                    {formatProfileStatCount(activeProfile.interests.length)}
+                  </span>
+                  <span className="text-muted">interests</span>
+                </button>
+              </>
+            ) : otherProfile ? (
+              <>
+                <div className="inline-flex items-baseline gap-1.5 text-ink">
+                  <span className="font-mono font-semibold tabular-nums">
+                    {formatProfileStatCount(otherProfile.connectionsCount ?? 0)}
+                  </span>
+                  <span className="text-muted">connections</span>
+                </div>
+                <div className="inline-flex items-baseline gap-1.5 text-ink">
+                  <span className="font-mono font-semibold tabular-nums">
+                    {formatProfileStatCount(otherProfile.profile.interests.length)}
+                  </span>
+                  <span className="text-muted">interests</span>
+                </div>
+                <div className="inline-flex items-baseline gap-1.5 text-ink">
+                  <span className="font-mono font-semibold tabular-nums text-shutter">
+                    {otherProfile.compatibility.score}%
+                  </span>
+                  <span className="text-muted">match</span>
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          {/* Row 3: Display Name, Quiet Metadata & Bio */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <p className="font-display text-base font-semibold text-ink">
+                {activeProfile.displayName}
+              </p>
+              <span className="text-xs text-muted">
+                {intentLabel}
+                {availabilityLabel ? ` · ${availabilityLabel}` : ''}
+                {isOwnProfile && accountBundle?.privacy.profileVisibility
+                  ? ` · ${accountBundle.privacy.profileVisibility.replace(/_/g, ' ')}`
+                  : ''}
+              </span>
+            </div>
+
+            <p className="text-sm text-ink-secondary leading-relaxed max-w-xl whitespace-pre-line">
+              {activeProfile.bio ||
+                (isOwnProfile
+                  ? 'Add a short bio so people know what kind of photobooth sessions you enjoy.'
+                  : 'No bio added yet.')}
+            </p>
+
+            {!isOwnProfile && otherProfile && otherProfile.sharedInterests.length > 0 ? (
+              <p className="text-xs text-muted pt-0.5 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-shutter shrink-0" aria-hidden="true" />
+                <span>
+                  Shared sparks:{' '}
+                  <strong className="font-medium text-ink">
+                    {otherProfile.sharedInterests
+                      .slice(0, 4)
+                      .map((i) => i.label)
+                      .join(', ')}
+                  </strong>
+                  {otherProfile.sharedInterests.length > 4
+                    ? ` +${otherProfile.sharedInterests.length - 4}`
+                    : ''}
+                </span>
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      {/* Story-Style Highlights Strip (Interests & Favorite Booth Styles) */}
+      <section aria-label="Interests and booth highlights" className="pt-1">
+        <div className="flex items-stretch gap-3 overflow-x-auto pb-2 -mx-1 px-1">
+          {activeProfile.preferredBoothModes.map((mode) => (
+            <div
+              key={`booth-${mode}`}
+              className="shrink-0 w-[92px] flex flex-col items-center gap-1.5 text-center"
+            >
+              <div className="w-16 h-16 rounded-full bg-surface border border-hairline-strong flex items-center justify-center text-ink">
+                <Camera className="w-5 h-5 text-shutter" aria-hidden="true" />
+              </div>
+              <span className="text-[11px] font-medium text-ink-secondary leading-tight line-clamp-2">
+                {BOOTH_MODE_LABELS[mode as BoothModeId] ?? mode}
+              </span>
+            </div>
+          ))}
+
+          {activeProfile.interests.slice(0, 8).map((interest) => {
+            const isShared = sharedInterestIdSet.has(interest.id);
+            return (
+              <div
+                key={interest.id}
+                className="shrink-0 w-[86px] flex flex-col items-center gap-1.5 text-center"
+              >
+                <div
+                  className={[
+                    'w-16 h-16 rounded-full bg-subtle border flex items-center justify-center font-display text-sm font-semibold',
+                    isShared
+                      ? 'border-shutter text-ink ring-1 ring-shutter/30'
+                      : 'border-hairline-strong text-ink-secondary',
+                  ].join(' ')}
+                >
+                  {getProfileInitials(interest.label, '#')}
+                </div>
+                <span className="text-[11px] text-muted leading-tight line-clamp-2">
+                  {interest.label}
+                </span>
+              </div>
+            );
+          })}
+
+          {isOwnProfile ? (
+            <button
+              type="button"
+              onClick={() => openEditModal('interests')}
+              className="shrink-0 w-[86px] flex flex-col items-center gap-1.5 text-center cursor-pointer group"
+            >
+              <div className="w-16 h-16 rounded-full bg-canvas border border-dashed border-hairline-strong group-hover:border-ink flex items-center justify-center text-muted group-hover:text-ink transition-colors">
+                <Plus className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="text-[11px] font-medium text-muted group-hover:text-ink transition-colors">
+                Edit Sparks
+              </span>
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      {/* Instagram-Style Hairline Tab Bar */}
+      <div className="border-t border-hairline">
+        {isOwnProfile ? (
+          <div
+            role="tablist"
+            aria-label="Profile sections"
+            className="flex items-center justify-center gap-8 sm:gap-12"
+          >
+            {(
+              [
+                { id: 'strips', label: 'Strips', icon: Grid3X3 },
+                { id: 'favorites', label: 'Favorites', icon: Heart },
+                { id: 'about', label: 'About', icon: User },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const active = ownTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setOwnTab(id)}
+                  className={[
+                    'inline-flex items-center gap-2 py-3.5 text-xs font-semibold tracking-wide border-t-2 -mt-px transition-colors cursor-pointer whitespace-nowrap',
+                    active
+                      ? 'border-ink text-ink'
+                      : 'border-transparent text-muted hover:text-ink',
+                  ].join(' ')}
+                >
+                  <Icon className="w-4 h-4" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
         ) : (
-          <div className="w-16 h-16 rounded-2xl bg-subtle border border-hairline flex items-center justify-center font-display text-lg font-semibold text-ink shrink-0">
-            {initials || 'DB'}
+          <div
+            role="tablist"
+            aria-label="Member profile sections"
+            className="flex items-center justify-center gap-10"
+          >
+            {(
+              [
+                {
+                  id: 'shared',
+                  label: `Shared Strips (${sharedGridPhotos.length})`,
+                  icon: Grid3X3,
+                },
+                { id: 'about', label: 'About', icon: User },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const active = otherTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setOtherTab(id)}
+                  className={[
+                    'inline-flex items-center gap-2 py-3.5 text-xs font-semibold tracking-wide border-t-2 -mt-px transition-colors cursor-pointer whitespace-nowrap',
+                    active
+                      ? 'border-ink text-ink'
+                      : 'border-transparent text-muted hover:text-ink',
+                  ].join(' ')}
+                >
+                  <Icon className="w-4 h-4" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <h2 className="font-display text-xl font-semibold text-ink truncate">
-              {profile?.displayName ?? 'Member'}
-            </h2>
-            <span className="text-sm font-mono text-muted">@{profile?.username ?? ''}</span>
-          </div>
-          <p className="text-sm text-muted">
-            {profile?.bio || 'Add a short personal introduction so compatible members know your vibe.'}
-          </p>
-          <p className="text-xs font-mono text-muted pt-1">
-            Verified · {accountBundle?.interests.length ?? 0} Interests · Visibility:{' '}
-            {accountBundle?.privacy.profileVisibility.replace(/_/g, ' ')}
-          </p>
-        </div>
-      </Surface>
+      </div>
 
-      {/* Public Profile Form */}
-      <Surface padding="md" className="space-y-6">
-        <div className="space-y-1">
-          <h2 className="font-display text-lg font-semibold text-ink">Profile Details</h2>
-          <p className="text-sm text-muted">
-            Shown to people allowed by your privacy settings.
-          </p>
-        </div>
-
-        <form onSubmit={handleSaveProfile} noValidate className="space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Input
-              label="Display name"
-              type="text"
-              maxLength={50}
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
-            <div className="space-y-1">
-              <Input
-                label="Username"
-                type="text"
-                maxLength={24}
-                value={username}
-                onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/^@+/, ''))}
-                helperText="Unique handle (3–24 lowercase letters, numbers, underscores)."
+      {/* Tab Content Area */}
+      {(isOwnProfile && ownTab !== 'about') || (!isOwnProfile && otherTab === 'shared') ? (
+        gridLoading ? (
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="aspect-square rounded-lg sm:rounded-xl bg-subtle animate-pulse"
               />
-              {usernameStatus.state === 'checking' ? (
-                <p className="text-xs text-muted flex items-center gap-1.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  <span>{usernameStatus.message}</span>
-                </p>
-              ) : null}
-              {usernameStatus.state === 'available' ? (
-                <p className="text-xs text-consent flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{usernameStatus.message}</span>
-                </p>
-              ) : null}
-              {usernameStatus.state === 'unavailable' ? (
-                <p role="alert" className="text-xs text-danger">
-                  {usernameStatus.message}
-                </p>
-              ) : null}
-            </div>
-          </div>
-
-          <Input
-            label="Profile picture URL (optional)"
-            type="url"
-            placeholder="https://images.example.com/portrait.jpg"
-            value={avatarUrl}
-            onChange={(e) => setAvatarUrl(e.target.value)}
-            helperText="Must be a valid https:// image URL."
-          />
-
-          <Textarea
-            label="Personal introduction"
-            maxLength={280}
-            value={bio}
-            onChange={(e) => setBio(e.target.value)}
-            helperText={`${bio.trim().length} / 280 characters`}
-          />
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Select
-              label="Connection intent"
-              value={connectionIntent}
-              onChange={(e) => setConnectionIntent(e.target.value as ConnectionIntent)}
-              options={VALID_CONNECTION_INTENTS.map((intent) => ({
-                value: intent,
-                label: CONNECTION_INTENT_LABELS[intent],
-              }))}
-            />
-            <Select
-              label="Availability status"
-              value={availabilityStatus}
-              onChange={(e) => setAvailabilityStatus(e.target.value as AvailabilityStatus)}
-              options={VALID_AVAILABILITY_STATUSES.map((status) => ({
-                value: status,
-                label: AVAILABILITY_LABELS[status],
-              }))}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-sm font-medium text-ink">
-              Preferred photobooth layouts{' '}
-              <span className="text-xs font-normal text-muted">
-                ({preferredBoothModes.length} / 4 selected)
-              </span>
-            </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {VALID_BOOTH_MODES.map((mode) => {
-                const selected = preferredBoothModes.includes(mode);
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleBoothMode(mode)}
-                    className={[
-                      'px-3 py-2 rounded-lg text-left text-xs font-medium border transition-colors duration-150 cursor-pointer flex items-center justify-between gap-2',
-                      selected
-                        ? 'bg-subtle border-shutter text-ink'
-                        : 'bg-canvas border-hairline text-muted hover:text-ink hover:border-hairline-strong',
-                    ].join(' ')}
-                  >
-                    <span className="truncate">{BOOTH_MODE_LABELS[mode]}</span>
-                    {selected ? <Check className="w-3.5 h-3.5 text-shutter shrink-0" /> : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {profileError ? (
-            <Alert tone="danger" title="Could not save profile">
-              {profileError}
-            </Alert>
-          ) : null}
-
-          <div className="flex justify-end">
-            <Button
-              type="submit"
-              variant="primary"
-              loading={profileSaving}
-              icon={<Save className="w-4 h-4" />}
-            >
-              Save Profile Changes
-            </Button>
-          </div>
-        </form>
-      </Surface>
-
-      {/* Interests Editor */}
-      <Surface padding="md" className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-1">
-            <h2 className="font-display text-lg font-semibold text-ink">Interests &amp; Hobbies</h2>
-            <p className="text-sm text-muted">
-              Choose {MIN_INTERESTS} to {MAX_INTERESTS} sparks that power transparent compatibility
-              matching.
-            </p>
-          </div>
-          <span className="text-xs font-mono text-muted">
-            {selectedInterestIds.length} / {MAX_INTERESTS} selected
-          </span>
-        </div>
-
-        {catalogLoading ? (
-          <div className="py-6 flex items-center gap-2 text-sm text-muted">
-            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            <span>Loading interest catalog...</span>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {groupedInterests.map(([category, items]) => (
-              <div key={category} className="space-y-2">
-                <p className="text-xs font-mono uppercase tracking-wide text-muted">{category}</p>
-                <div className="flex flex-wrap gap-2">
-                  {items.map((item) => {
-                    const selected = selectedInterestIds.includes(item.id);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => toggleInterest(item.id)}
-                        className={[
-                          'px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors duration-150 cursor-pointer inline-flex items-center gap-1.5',
-                          selected
-                            ? 'bg-shutter text-shutter-ink border-transparent'
-                            : 'bg-canvas text-ink-secondary border-hairline-strong hover:border-ink',
-                        ].join(' ')}
-                      >
-                        {selected ? <Check className="w-3 h-3 shrink-0" /> : null}
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             ))}
           </div>
-        )}
+        ) : displayedGridPhotos.length === 0 ? (
+          <EmptyState
+            icon={
+              isOwnProfile && ownTab === 'favorites' ? (
+                <Heart className="w-5 h-5" aria-hidden="true" />
+              ) : (
+                <Camera className="w-5 h-5" aria-hidden="true" />
+              )
+            }
+            title={
+              isOwnProfile
+                ? ownTab === 'favorites'
+                  ? 'No favorite strips yet'
+                  : 'Your private photobooth grid is ready'
+                : 'No shared strips together yet'
+            }
+            description={
+              isOwnProfile
+                ? ownTab === 'favorites'
+                  ? 'Tap any saved photo strip and mark it as a favorite to pin it here.'
+                  : 'Every strip you save in Solo Booth or Dual Sessions appears here privately—only visible to you unless you share it.'
+                : `DuetBooth galleries stay private by default. Once you and ${activeProfile.displayName} capture and share strips together, they will appear right here.`
+            }
+            action={
+              isOwnProfile ? (
+                <Button variant="primary" onClick={() => navigate('/booth/setup')}>
+                  Open Photobooth
+                </Button>
+              ) : otherProfile?.relationship === 'connected' || otherProfile?.canInviteToSession ? (
+                <Button
+                  variant="primary"
+                  icon={<Video className="w-4 h-4" />}
+                  onClick={() => setInviteOpen(true)}
+                >
+                  Start Photobooth Session
+                </Button>
+              ) : otherProfile?.relationship === 'none' ? (
+                <Button
+                  variant="primary"
+                  icon={<UserPlus className="w-4 h-4" />}
+                  onClick={() => setConnectOpen(true)}
+                >
+                  Connect with {activeProfile.displayName}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+            {displayedGridPhotos.map((item) => (
+              <button
+                key={item.photoId}
+                type="button"
+                onClick={() => setActivePhotoId(item.photoId)}
+                aria-label={`Open ${item.title || 'photo strip'}`}
+                className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-subtle border border-hairline cursor-pointer focus-visible:ring-2 focus-visible:ring-cobalt"
+              >
+                <AuthenticatedMediaImage
+                  assetId={item.assetId}
+                  alt={item.title || 'DuetBooth strip'}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2 text-white">
+                  <span className="text-xs font-medium truncate">
+                    {item.title || (item.captureMode === 'dual' ? 'Dual Strip' : 'Solo Strip')}
+                  </span>
+                  {item.isFavorite ? (
+                    <Heart className="w-3.5 h-3.5 shrink-0 fill-current text-shutter" aria-hidden="true" />
+                  ) : null}
+                </div>
+              </button>
+            ))}
+          </div>
+        )
+      ) : (
+        /* About Tab (Clean Editorial Breakdown) */
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <Surface padding="md" className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-ink">
+                Interests &amp; Sparks
+              </h2>
+              {isOwnProfile ? (
+                <button
+                  type="button"
+                  onClick={() => openEditModal('interests')}
+                  className="text-xs font-medium text-shutter hover:underline cursor-pointer"
+                >
+                  Customize
+                </button>
+              ) : null}
+            </div>
 
-        {interestsError ? (
-          <Alert tone="danger" title="Interest selection issue">
-            {interestsError}
-          </Alert>
-        ) : null}
+            {activeProfile.interests.length === 0 ? (
+              <p className="text-sm text-muted">No interests selected yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {activeProfile.interests.map((interest) => {
+                  const isShared = sharedInterestIdSet.has(interest.id);
+                  return (
+                    <span
+                      key={interest.id}
+                      className={[
+                        'px-2.5 py-1 rounded-lg text-xs border',
+                        isShared
+                          ? 'bg-subtle border-shutter text-ink font-medium'
+                          : 'bg-canvas border-hairline text-ink-secondary',
+                      ].join(' ')}
+                    >
+                      {interest.label}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </Surface>
 
-        <div className="flex justify-end">
-          <Button
-            variant="primary"
-            loading={interestsSaving}
-            disabled={selectedInterestIds.length < MIN_INTERESTS}
-            onClick={handleSaveInterests}
+          <Surface padding="md" className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-ink">
+                Favorite Booth Styles
+              </h2>
+              {isOwnProfile ? (
+                <button
+                  type="button"
+                  onClick={() => openEditModal('details')}
+                  className="text-xs font-medium text-shutter hover:underline cursor-pointer"
+                >
+                  Edit
+                </button>
+              ) : null}
+            </div>
+
+            {activeProfile.preferredBoothModes.length === 0 ? (
+              <p className="text-sm text-muted">No booth styles chosen yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {activeProfile.preferredBoothModes.map((mode) => (
+                  <span
+                    key={mode}
+                    className="px-2.5 py-1 rounded-lg text-xs border border-hairline bg-canvas text-ink-secondary"
+                  >
+                    {BOOTH_MODE_LABELS[mode as BoothModeId] ?? mode}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {isOwnProfile ? (
+              <div className="pt-3 border-t border-hairline flex items-start gap-2.5 text-xs text-muted">
+                <Lock className="w-4 h-4 text-consent shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="leading-relaxed">
+                  Your email ({accountBundle?.account.email ?? 'private'}), birthday, blocked list,
+                  and unshared strips are strictly private and never shown to other members.
+                </p>
+              </div>
+            ) : otherProfile && otherProfile.compatibility.reasons.length > 0 ? (
+              <div className="pt-3 border-t border-hairline space-y-1.5">
+                <p className="text-xs font-medium text-ink">Why you match</p>
+                <p className="text-xs text-muted leading-relaxed">
+                  {otherProfile.compatibility.reasons.join(' · ')}
+                </p>
+              </div>
+            ) : null}
+          </Surface>
+        </div>
+      )}
+
+      {/* Own Profile Edit Modal */}
+      {isOwnProfile ? (
+        <EditProfileModal
+          open={editModalOpen}
+          initialTab={editModalTab}
+          onClose={() => setEditModalOpen(false)}
+        />
+      ) : null}
+
+      {/* Photo Lightbox & Share Modals */}
+      <PhotoDetailModal
+        photoId={activePhotoId}
+        onClose={() => setActivePhotoId(null)}
+        onPhotoUpdated={handlePhotoUpdated}
+        onPhotoDeleted={handlePhotoDeleted}
+        onOpenShareModal={(photo) => setShareModalPhoto(photo)}
+        refreshSignal={photoRefreshSignal}
+      />
+
+      <SharePhotoModal
+        open={Boolean(shareModalPhoto)}
+        photo={shareModalPhoto}
+        onClose={() => setShareModalPhoto(null)}
+        onShared={() => {
+          setShareModalPhoto(null);
+          setPhotoRefreshSignal((v) => v + 1);
+          if (isOwnProfile) {
+            void loadOwnProfileData();
+          } else if (otherProfile) {
+            void loadOtherProfileData(otherProfile.profile.username);
+          }
+        }}
+      />
+
+      {/* Other User Social Modals */}
+      {!isOwnProfile && otherProfile ? (
+        <>
+          <SendRequestModal
+            open={connectOpen}
+            targetUsername={otherProfile.profile.username}
+            targetDisplayName={otherProfile.profile.displayName}
+            onClose={() => setConnectOpen(false)}
+            onCompleted={() => void loadOtherProfileData(otherProfile.profile.username)}
+          />
+
+          <SessionInviteModal
+            open={inviteOpen}
+            targetUsername={otherProfile.profile.username}
+            targetDisplayName={otherProfile.profile.displayName}
+            onClose={() => setInviteOpen(false)}
+          />
+
+          <ReportUserModal
+            open={reportOpen}
+            targetUsername={otherProfile.profile.username}
+            targetDisplayName={otherProfile.profile.displayName}
+            onClose={() => setReportOpen(false)}
+            onSubmitted={(blocked) => {
+              if (blocked) {
+                navigate('/discover');
+              }
+            }}
+          />
+
+          <BlockUserModal
+            open={blockOpen}
+            targetUsername={otherProfile.profile.username}
+            targetDisplayName={otherProfile.profile.displayName}
+            onClose={() => setBlockOpen(false)}
+            onBlocked={() => navigate('/discover')}
+          />
+
+          <Modal
+            open={removeConfirmOpen}
+            onClose={() => {
+              if (!socialBusy) setRemoveConfirmOpen(false);
+            }}
+            title={`Remove ${otherProfile.profile.displayName}?`}
+            description="You will no longer appear in each other's Connections list."
+            footer={
+              <>
+                <Button
+                  variant="ghost"
+                  disabled={Boolean(socialBusy)}
+                  onClick={() => setRemoveConfirmOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  loading={socialBusy === 'remove'}
+                  icon={<UserMinus className="w-4 h-4" />}
+                  onClick={() => void handleConfirmRemoveConnection()}
+                >
+                  Remove Connection
+                </Button>
+              </>
+            }
           >
-            Save Interests
-          </Button>
-        </div>
-      </Surface>
-
-      {/* Private Account Boundary Card */}
-      <Surface padding="md" className="space-y-2">
-        <div className="flex items-center gap-2 text-ink">
-          <Lock className="w-4 h-4 text-consent shrink-0" aria-hidden="true" />
-          <h2 className="font-display text-base font-semibold">
-            Always Kept Private
-          </h2>
-        </div>
-        <p className="text-sm text-muted leading-relaxed">
-          Your email ({accountBundle?.account.email ?? 'private'}), date of birth, blocked accounts,
-          and private gallery photos are never visible to other people.
-        </p>
-      </Surface>
+            <p className="text-sm text-ink-secondary">
+              Removing a connection does not block either account. You can reconnect later if you
+              both choose to.
+            </p>
+          </Modal>
+        </>
+      ) : null}
     </div>
   );
 }

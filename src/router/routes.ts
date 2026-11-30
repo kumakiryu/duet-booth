@@ -26,6 +26,7 @@ export type ScreenId =
   | 'photo-editor'
   | 'photo-gallery'
   | 'profile'
+  | 'user-profile'
   | 'settings'
   | 'privacy-center'
   | 'safety-center'
@@ -75,6 +76,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'photo-editor', pattern: '/studio/:photoSessionId', title: 'Photo Editor — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 6' },
   { id: 'photo-gallery', pattern: '/gallery', title: 'My Gallery — DuetBooth', shell: 'app', navId: 'gallery', requiresAuth: true, phaseTarget: 'Phase 7' },
   { id: 'profile', pattern: '/profile', title: 'Profile — DuetBooth', shell: 'app', navId: 'profile', requiresAuth: true, phaseTarget: 'Phase 2' },
+  { id: 'user-profile', pattern: '/u/:username', title: 'Profile — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 3' },
   { id: 'settings', pattern: '/settings', title: 'Settings — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 1 / Phase 2' },
   { id: 'privacy-center', pattern: '/settings/privacy', title: 'Privacy Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 2 / Phase 8' },
   { id: 'safety-center', pattern: '/safety', title: 'Report & Safety Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 8' },
