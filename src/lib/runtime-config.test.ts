@@ -21,7 +21,10 @@ test('runtime-config preserves same-origin paths when VITE_API_BASE_URL is unset
 
 test('runtime-config resolves split-origin Vercel + Render URLs cleanly', () => {
   const env = { VITE_API_BASE_URL: 'https://duetbooth-api.onrender.com/' };
-  assert.equal(resolveApiUrl('/api/auth/sync', env), 'https://duetbooth-api.onrender.com/api/auth/sync');
+  assert.equal(
+    resolveApiUrl('/api/auth/sync', env, { host: 'duet-booth.vercel.app' }),
+    'https://duetbooth-api.onrender.com/api/auth/sync'
+  );
   assert.equal(
     resolveApiUrl('https://hxfccpadsbunynignbwn.supabase.co/storage/v1/object/sign/duet-booth/a', env),
     'https://hxfccpadsbunynignbwn.supabase.co/storage/v1/object/sign/duet-booth/a'
@@ -29,6 +32,34 @@ test('runtime-config resolves split-origin Vercel + Render URLs cleanly', () => 
   assert.equal(
     resolveWsUrl(env, { protocol: 'https:', host: 'duet-booth.vercel.app' }),
     'wss://duetbooth-api.onrender.com/ws'
+  );
+});
+
+test('runtime-config keeps localhost and *.run.app previews on same-origin API and WS', () => {
+  const env = {
+    VITE_API_BASE_URL: 'https://duetbooth-api.onrender.com',
+    VITE_WS_BASE_URL: 'wss://duetbooth-api.onrender.com/ws',
+  };
+  assert.equal(
+    resolveApiUrl('/api/me/profile-customization', env, { host: 'localhost:3000' }),
+    '/api/me/profile-customization'
+  );
+  assert.equal(
+    resolveApiUrl('/api/auth/sync', env, {
+      host: 'ais-dev-7dlxrakw4bsscbis64doob-1010334848199.asia-southeast1.run.app',
+    }),
+    '/api/auth/sync'
+  );
+  assert.equal(
+    resolveWsUrl(env, { protocol: 'http:', host: 'localhost:3000' }),
+    'ws://localhost:3000/ws'
+  );
+  assert.equal(
+    resolveWsUrl(env, {
+      protocol: 'https:',
+      host: 'ais-dev-7dlxrakw4bsscbis64doob-1010334848199.asia-southeast1.run.app',
+    }),
+    'wss://ais-dev-7dlxrakw4bsscbis64doob-1010334848199.asia-southeast1.run.app/ws'
   );
 });
 

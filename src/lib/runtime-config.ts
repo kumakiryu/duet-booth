@@ -61,29 +61,80 @@ export function normalizeWsBaseUrl(raw?: string | null): string {
 }
 
 /**
- * Resolves a relative API path (e.g. `/api/auth/sync`) against `VITE_API_BASE_URL`
- * when configured, or returns the relative path unchanged for same-origin deployments.
+ * Returns true when the frontend is served directly by the full-stack DuetBooth
+ * Express server (local development or Cloud Run / AI Studio preview containers),
+ * where `/api/*` and `/ws` live on the same origin and must not be rerouted to a
+ * separate Render backend that rejects preview origins via CORS.
  */
-export function resolveApiUrl(path: string, env: RuntimeUrlEnv = readViteEnv()): string {
+export function isSameOriginHosted(
+  browserLocation?: { host?: string; hostname?: string } | null
+): boolean {
+  const loc =
+    browserLocation !== undefined
+      ? browserLocation
+      : typeof window !== 'undefined'
+        ? window.location
+        : null;
+  if (!loc) return false;
+  const rawHost = (loc.hostname || loc.host || '').trim().toLowerCase();
+  if (!rawHost) return false;
+  const hostname = rawHost.startsWith('[')
+    ? rawHost.replace(/\]:\d+$/, ']')
+    : rawHost.replace(/:\d+$/, '');
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    hostname === '::1' ||
+    hostname.endsWith('.run.app')
+  );
+}
+
+/**
+ * Resolves a relative API path (e.g. `/api/auth/sync`) against `VITE_API_BASE_URL`
+ * when configured for split-origin deployments (e.g. Vercel -> Render), or returns
+ * the relative same-origin path for local dev and single-origin Cloud Run previews.
+ */
+export function resolveApiUrl(
+  path: string,
+  env: RuntimeUrlEnv = readViteEnv(),
+  browserLocation?: { host?: string; hostname?: string } | null
+): string {
   if (/^https?:\/\//i.test(path)) {
     return path;
   }
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (isSameOriginHosted(browserLocation)) {
+    return normalizedPath;
+  }
   const base = normalizeHttpBaseUrl(env.VITE_API_BASE_URL);
   return base ? `${base}${normalizedPath}` : normalizedPath;
 }
 
 /**
  * Resolves the WebSocket signaling URL:
- * 1. Explicit `VITE_WS_BASE_URL` if configured.
- * 2. Derived from `VITE_API_BASE_URL` (`https:` -> `wss:`, `http:` -> `ws:`) + `/ws`.
- * 3. Current browser origin (`window.location.host`) + `/ws`.
- * 4. Local fallback `ws://localhost:3000/ws` outside the browser.
+ * 1. Same-origin `ws(s)://<host>/ws` when hosted on local dev or Cloud Run (`*.run.app`).
+ * 2. Explicit `VITE_WS_BASE_URL` if configured.
+ * 3. Derived from `VITE_API_BASE_URL` (`https:` -> `wss:`, `http:` -> `ws:`) + `/ws`.
+ * 4. Current browser origin (`window.location.host`) + `/ws`.
+ * 5. Local fallback `ws://localhost:3000/ws` outside the browser.
  */
 export function resolveWsUrl(
   env: RuntimeUrlEnv = readViteEnv(),
-  browserLocation?: { protocol: string; host: string } | null
+  browserLocation?: { protocol: string; host: string; hostname?: string } | null
 ): string {
+  const loc =
+    browserLocation !== undefined
+      ? browserLocation
+      : typeof window !== 'undefined'
+        ? window.location
+        : null;
+
+  if (loc && loc.host && isSameOriginHosted(loc)) {
+    const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${loc.host}/ws`;
+  }
+
   const explicitWs = normalizeWsBaseUrl(env.VITE_WS_BASE_URL);
   if (explicitWs) {
     return explicitWs;
@@ -96,13 +147,6 @@ export function resolveWsUrl(
     const basePath = parsed.pathname.replace(/\/+$/, '');
     return `${wsProto}//${parsed.host}${basePath}/ws`;
   }
-
-  const loc =
-    browserLocation !== undefined
-      ? browserLocation
-      : typeof window !== 'undefined'
-        ? window.location
-        : null;
 
   if (loc && loc.host) {
     const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';

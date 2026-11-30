@@ -825,10 +825,22 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         </div>
       ) : null}
 
-      {/* Unified Phase 12 ProfileCanvas (Exact Same Renderer Used in Customization Studio Live Preview) */}
+      {/* Unified Phase 12 ProfileCanvas + Instagram Profile Layout */}
       <ProfileCanvas
         profile={activeProfile}
-        customization={activeCustomization}
+        customization={{
+          ...activeCustomization,
+          stats: {
+            ...activeCustomization.stats,
+            stripsCount: isOwnProfile
+              ? Math.max(activeCustomization.stats.stripsCount, ownedPhotos.length)
+              : activeCustomization.stats.stripsCount,
+            connectionsCount: isOwnProfile
+              ? Math.max(activeCustomization.stats.connectionsCount, ownConnectionsCount)
+              : (otherProfile?.connectionsCount ?? activeCustomization.stats.connectionsCount),
+            interestsCount: activeProfile.interests.length,
+          },
+        }}
         isOwnProfile={isOwnProfile}
         sharedInterests={!isOwnProfile && otherProfile ? otherProfile.sharedInterests : []}
         compatibilityScore={
@@ -836,316 +848,335 @@ export function ProfilePage({ targetUsername }: ProfilePageProps) {
         }
         profileVisibilityLabel={
           isOwnProfile && accountBundle?.privacy.profileVisibility
-            ? accountBundle.privacy.profileVisibility.replace(/_/g, ' ')
+            ? accountBundle.privacy.profileVisibility
             : null
         }
         headerActions={headerActionsNode}
         onAvatarClick={isOwnProfile ? () => openEditModal('details') : undefined}
+        onStatClick={(stat) => {
+          if (stat === 'strips') {
+            if (isOwnProfile) setOwnTab('strips');
+            else setOtherTab('shared');
+          } else if (stat === 'connections') {
+            if (isOwnProfile) navigate('/connections');
+          } else if (stat === 'sparks') {
+            if (isOwnProfile) setOwnTab('about');
+            else setOtherTab('about');
+          }
+        }}
         onOpenPhoto={(photoId) => setActivePhotoId(photoId)}
         onOpenAlbum={isOwnProfile ? () => navigate('/gallery') : undefined}
-      />
-
-      {/* Instagram-Style Photo Highlights Strip (Real Photos Only — Zero Clutter) */}
-      {isOwnProfile || sharedGridPhotos.length > 0 ? (
-        <section aria-label="Photo highlights" className="pt-1">
-          <div className="flex items-start gap-4 overflow-x-auto pb-2 -mx-1 px-1">
-            {(isOwnProfile ? ownHighlights : sharedGridPhotos.slice(0, 8)).map((item) => (
-              <button
-                key={`hl-${item.photoId}`}
-                type="button"
-                onClick={() => setActivePhotoId(item.photoId)}
-                aria-label={`Open highlight ${formatHighlightLabel(item.title)}`}
-                className="group shrink-0 w-[76px] sm:w-[82px] flex flex-col items-center gap-1.5 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt rounded-xl"
-              >
-                <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-full p-[2.5px] ring-2 ring-hairline-strong group-hover:ring-shutter transition-colors overflow-hidden bg-subtle">
-                  <AuthenticatedMediaImage
-                    assetId={item.assetId}
-                    alt={item.title || 'Highlight'}
-                    priority
-                    className="w-full h-full rounded-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    containerClassName="w-full h-full rounded-full"
-                  />
-                </div>
-                <span className="text-[11px] font-medium text-ink-secondary truncate w-full">
-                  {formatHighlightLabel(item.title)}
-                </span>
-              </button>
-            ))}
-
-            {isOwnProfile ? (
-              <button
-                type="button"
-                onClick={() => setHighlightModalOpen(true)}
-                aria-label="Add photo highlight"
-                className="group shrink-0 w-[76px] sm:w-[82px] flex flex-col items-center gap-1.5 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt rounded-xl"
-              >
-                <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-full bg-canvas border border-dashed border-hairline-strong group-hover:border-ink flex items-center justify-center text-muted group-hover:text-ink transition-colors">
-                  <Plus className="w-5 h-5" aria-hidden="true" />
-                </div>
-                <span className="text-[11px] font-medium text-muted group-hover:text-ink transition-colors">
-                  New
-                </span>
-              </button>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-
-      {/* Instagram-Style Hairline Tab Bar */}
-      <div className="border-t border-hairline">
-        {isOwnProfile ? (
-          <div
-            role="tablist"
-            aria-label="Profile sections"
-            className="flex items-center justify-center gap-8 sm:gap-12"
-          >
-            {(
-              [
-                { id: 'strips', label: 'Strips', icon: Grid3X3 },
-                { id: 'favorites', label: 'Favorites', icon: Heart },
-                { id: 'about', label: 'About', icon: User },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => {
-              const active = ownTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setOwnTab(id)}
-                  className={[
-                    'inline-flex items-center gap-2 py-3.5 text-xs font-semibold tracking-wide border-t-2 -mt-px transition-colors cursor-pointer whitespace-nowrap',
-                    active
-                      ? 'border-ink text-ink'
-                      : 'border-transparent text-muted hover:text-ink',
-                  ].join(' ')}
-                >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div
-            role="tablist"
-            aria-label="Member profile sections"
-            className="flex items-center justify-center gap-10"
-          >
-            {(
-              [
-                {
-                  id: 'shared',
-                  label: `Shared Strips (${sharedGridPhotos.length})`,
-                  icon: Grid3X3,
-                },
-                { id: 'about', label: 'About', icon: User },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => {
-              const active = otherTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setOtherTab(id)}
-                  className={[
-                    'inline-flex items-center gap-2 py-3.5 text-xs font-semibold tracking-wide border-t-2 -mt-px transition-colors cursor-pointer whitespace-nowrap',
-                    active
-                      ? 'border-ink text-ink'
-                      : 'border-transparent text-muted hover:text-ink',
-                  ].join(' ')}
-                >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Tab Content Area */}
-      {(isOwnProfile && ownTab !== 'about') || (!isOwnProfile && otherTab === 'shared') ? (
-        gridLoading ? (
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="aspect-square rounded-lg sm:rounded-xl bg-subtle animate-pulse"
-              />
-            ))}
-          </div>
-        ) : displayedGridPhotos.length === 0 ? (
-          <EmptyState
-            icon={
-              isOwnProfile && ownTab === 'favorites' ? (
-                <Heart className="w-5 h-5" aria-hidden="true" />
-              ) : (
-                <Camera className="w-5 h-5" aria-hidden="true" />
-              )
-            }
-            title={
-              isOwnProfile
-                ? ownTab === 'favorites'
-                  ? 'No favorite strips yet'
-                  : 'Your private photobooth grid is ready'
-                : 'No shared strips together yet'
-            }
-            description={
-              isOwnProfile
-                ? ownTab === 'favorites'
-                  ? 'Tap any saved photo strip and mark it as a favorite to pin it here.'
-                  : 'Every strip you save in Solo Booth or Dual Sessions appears here privately—only visible to you unless you share it.'
-                : `DuetBooth galleries stay private by default. Once you and ${activeProfile.displayName} capture and share strips together, they will appear right here.`
-            }
-            action={
-              isOwnProfile ? (
-                <Button variant="primary" onClick={() => navigate('/booth/setup')}>
-                  Open Photobooth
-                </Button>
-              ) : otherProfile?.relationship === 'connected' || otherProfile?.canInviteToSession ? (
-                <Button
-                  variant="primary"
-                  icon={<Video className="w-4 h-4" />}
-                  onClick={() => setInviteOpen(true)}
-                >
-                  Start Photobooth Session
-                </Button>
-              ) : otherProfile?.relationship === 'none' ? (
-                <Button
-                  variant="primary"
-                  icon={<UserPlus className="w-4 h-4" />}
-                  onClick={() => setConnectOpen(true)}
-                >
-                  Connect with {activeProfile.displayName}
-                </Button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
-            {displayedGridPhotos.map((item, idx) => (
-              <button
-                key={item.photoId}
-                type="button"
-                onClick={() => setActivePhotoId(item.photoId)}
-                aria-label={`Open ${item.title || 'photo strip'}`}
-                className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-subtle border border-hairline cursor-pointer focus-visible:ring-2 focus-visible:ring-cobalt"
-              >
-                <AuthenticatedMediaImage
-                  assetId={item.assetId}
-                  alt={item.title || 'DuetBooth strip'}
-                  priority={idx < 6}
-                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2 text-white">
-                  <span className="text-xs font-medium truncate">
-                    {item.title || (item.captureMode === 'dual' ? 'Dual Strip' : 'Solo Strip')}
-                  </span>
-                  {item.isFavorite ? (
-                    <Heart className="w-3.5 h-3.5 shrink-0 fill-current text-shutter" aria-hidden="true" />
-                  ) : null}
-                </div>
-              </button>
-            ))}
-          </div>
-        )
-      ) : (
-        /* About Tab (Clean Editorial Breakdown) */
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <Surface padding="md" className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-ink">
-                Interests &amp; Sparks
-              </h2>
-              {isOwnProfile ? (
-                <button
-                  type="button"
-                  onClick={() => openEditModal('interests')}
-                  className="text-xs font-medium text-shutter hover:underline cursor-pointer"
-                >
-                  Customize
-                </button>
-              ) : null}
-            </div>
-
-            {activeProfile.interests.length === 0 ? (
-              <p className="text-sm text-muted">No interests selected yet.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {activeProfile.interests.map((interest) => {
-                  const isShared = sharedInterestIdSet.has(interest.id);
-                  return (
-                    <span
-                      key={interest.id}
-                      className={[
-                        'px-2.5 py-1 rounded-lg text-xs border',
-                        isShared
-                          ? 'bg-subtle border-shutter text-ink font-medium'
-                          : 'bg-canvas border-hairline text-ink-secondary',
-                      ].join(' ')}
-                    >
-                      {interest.label}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-          </Surface>
-
-          <Surface padding="md" className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-ink">
-                Favorite Booth Styles
-              </h2>
-              {isOwnProfile ? (
-                <button
-                  type="button"
-                  onClick={() => openEditModal('details')}
-                  className="text-xs font-medium text-shutter hover:underline cursor-pointer"
-                >
-                  Edit
-                </button>
-              ) : null}
-            </div>
-
-            {activeProfile.preferredBoothModes.length === 0 ? (
-              <p className="text-sm text-muted">No booth styles chosen yet.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {activeProfile.preferredBoothModes.map((mode) => (
-                  <span
-                    key={mode}
-                    className="px-2.5 py-1 rounded-lg text-xs border border-hairline bg-canvas text-ink-secondary"
+        highlightsSlot={
+          isOwnProfile || sharedGridPhotos.length > 0 ? (
+            <section aria-label="Photo highlights" className="pt-1">
+              <div className="flex items-start gap-4 overflow-x-auto pb-1 -mx-1 px-1">
+                {(isOwnProfile ? ownHighlights : sharedGridPhotos.slice(0, 8)).map((item) => (
+                  <button
+                    key={`hl-${item.photoId}`}
+                    type="button"
+                    onClick={() => setActivePhotoId(item.photoId)}
+                    aria-label={`Open highlight ${formatHighlightLabel(item.title)}`}
+                    className="group shrink-0 w-[74px] sm:w-[82px] flex flex-col items-center gap-1.5 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt rounded-xl"
                   >
-                    {BOOTH_MODE_LABELS[mode as BoothModeId] ?? mode}
-                  </span>
+                    <div className="w-[66px] h-[66px] sm:w-[74px] sm:h-[74px] rounded-full p-[2.5px] ring-2 ring-hairline-strong group-hover:ring-shutter transition-colors overflow-hidden bg-subtle">
+                      <AuthenticatedMediaImage
+                        assetId={item.assetId}
+                        alt={item.title || 'Highlight'}
+                        priority
+                        className="w-full h-full rounded-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        containerClassName="w-full h-full rounded-full"
+                      />
+                    </div>
+                    <span className="text-[11px] font-medium text-ink-secondary truncate w-full">
+                      {formatHighlightLabel(item.title)}
+                    </span>
+                  </button>
                 ))}
+
+                {isOwnProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => setHighlightModalOpen(true)}
+                    aria-label="Add photo highlight"
+                    className="group shrink-0 w-[74px] sm:w-[82px] flex flex-col items-center gap-1.5 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt rounded-xl"
+                  >
+                    <div className="w-[66px] h-[66px] sm:w-[74px] sm:h-[74px] rounded-full bg-surface border border-dashed border-hairline-strong group-hover:border-ink flex items-center justify-center text-muted group-hover:text-ink transition-colors">
+                      <Plus className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <span className="text-[11px] font-medium text-muted group-hover:text-ink transition-colors">
+                      New
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            </section>
+          ) : null
+        }
+        gallerySlot={
+          <div className="space-y-5">
+            {/* Instagram-Style Hairline Tab Bar */}
+            <div className="border-t border-hairline">
+              {isOwnProfile ? (
+                <div
+                  role="tablist"
+                  aria-label="Profile sections"
+                  className="flex items-center justify-center gap-8 sm:gap-12"
+                >
+                  {(
+                    [
+                      { id: 'strips', label: 'Strips', icon: Grid3X3 },
+                      { id: 'favorites', label: 'Favorites', icon: Heart },
+                      { id: 'about', label: 'About', icon: User },
+                    ] as const
+                  ).map(({ id, label, icon: Icon }) => {
+                    const active = ownTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setOwnTab(id)}
+                        className={[
+                          'inline-flex items-center gap-2 py-3 text-xs font-semibold tracking-wide border-t-2 -mt-px transition-colors cursor-pointer whitespace-nowrap',
+                          active
+                            ? 'border-ink text-ink'
+                            : 'border-transparent text-muted hover:text-ink',
+                        ].join(' ')}
+                      >
+                        <Icon className="w-4 h-4" aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  role="tablist"
+                  aria-label="Member profile sections"
+                  className="flex items-center justify-center gap-10"
+                >
+                  {(
+                    [
+                      {
+                        id: 'shared',
+                        label: `Shared Strips (${sharedGridPhotos.length})`,
+                        icon: Grid3X3,
+                      },
+                      { id: 'about', label: 'About', icon: User },
+                    ] as const
+                  ).map(({ id, label, icon: Icon }) => {
+                    const active = otherTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setOtherTab(id)}
+                        className={[
+                          'inline-flex items-center gap-2 py-3 text-xs font-semibold tracking-wide border-t-2 -mt-px transition-colors cursor-pointer whitespace-nowrap',
+                          active
+                            ? 'border-ink text-ink'
+                            : 'border-transparent text-muted hover:text-ink',
+                        ].join(' ')}
+                      >
+                        <Icon className="w-4 h-4" aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Tab Content Area */}
+            {(isOwnProfile && ownTab !== 'about') || (!isOwnProfile && otherTab === 'shared') ? (
+              gridLoading ? (
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="aspect-square rounded-lg sm:rounded-xl bg-subtle animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : displayedGridPhotos.length === 0 ? (
+                <EmptyState
+                  icon={
+                    isOwnProfile && ownTab === 'favorites' ? (
+                      <Heart className="w-5 h-5" aria-hidden="true" />
+                    ) : (
+                      <Camera className="w-5 h-5" aria-hidden="true" />
+                    )
+                  }
+                  title={
+                    isOwnProfile
+                      ? ownTab === 'favorites'
+                        ? 'No favorite strips yet'
+                        : 'Your private photobooth grid is ready'
+                      : 'No shared strips together yet'
+                  }
+                  description={
+                    isOwnProfile
+                      ? ownTab === 'favorites'
+                        ? 'Tap any saved photo strip and mark it as a favorite to pin it here.'
+                        : 'Every strip you save in Solo Booth or Dual Sessions appears here privately—only visible to you unless you share it.'
+                      : `DuetBooth galleries stay private by default. Once you and ${activeProfile.displayName} capture and share strips together, they will appear right here.`
+                  }
+                  action={
+                    isOwnProfile ? (
+                      <Button variant="primary" onClick={() => navigate('/booth/setup')}>
+                        Open Photobooth
+                      </Button>
+                    ) : otherProfile?.relationship === 'connected' ||
+                      otherProfile?.canInviteToSession ? (
+                      <Button
+                        variant="primary"
+                        icon={<Video className="w-4 h-4" />}
+                        onClick={() => setInviteOpen(true)}
+                      >
+                        Start Photobooth Session
+                      </Button>
+                    ) : otherProfile?.relationship === 'none' ? (
+                      <Button
+                        variant="primary"
+                        icon={<UserPlus className="w-4 h-4" />}
+                        onClick={() => setConnectOpen(true)}
+                      >
+                        Connect with {activeProfile.displayName}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+                  {displayedGridPhotos.map((item, idx) => (
+                    <button
+                      key={item.photoId}
+                      type="button"
+                      onClick={() => setActivePhotoId(item.photoId)}
+                      aria-label={`Open ${item.title || 'photo strip'}`}
+                      className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-subtle border border-hairline cursor-pointer focus-visible:ring-2 focus-visible:ring-cobalt"
+                    >
+                      <AuthenticatedMediaImage
+                        assetId={item.assetId}
+                        alt={item.title || 'DuetBooth strip'}
+                        priority={idx < 6}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-end justify-between gap-2 text-white">
+                        <span className="text-xs font-medium truncate">
+                          {item.title || (item.captureMode === 'dual' ? 'Dual Strip' : 'Solo Strip')}
+                        </span>
+                        {item.isFavorite ? (
+                          <Heart
+                            className="w-3.5 h-3.5 shrink-0 fill-current text-shutter"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )
+            ) : (
+              /* About Tab (Clean Editorial Breakdown inside the themed canvas) */
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Surface padding="md" className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-base font-semibold text-ink">
+                      Interests &amp; Sparks
+                    </h2>
+                    {isOwnProfile ? (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal('interests')}
+                        className="text-xs font-medium text-shutter hover:underline cursor-pointer"
+                      >
+                        Edit Sparks
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {activeProfile.interests.length === 0 ? (
+                    <p className="text-sm text-muted">No interests selected yet.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {activeProfile.interests.map((interest) => {
+                        const isShared = sharedInterestIdSet.has(interest.id);
+                        return (
+                          <span
+                            key={interest.id}
+                            className={[
+                              'px-2.5 py-1 rounded-lg text-xs border',
+                              isShared
+                                ? 'bg-subtle border-shutter text-ink font-medium'
+                                : 'bg-canvas border-hairline text-ink-secondary',
+                            ].join(' ')}
+                          >
+                            {interest.label}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Surface>
+
+                <Surface padding="md" className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-base font-semibold text-ink">
+                      Favorite Booth Styles
+                    </h2>
+                    {isOwnProfile ? (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal('details')}
+                        className="text-xs font-medium text-shutter hover:underline cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {activeProfile.preferredBoothModes.length === 0 ? (
+                    <p className="text-sm text-muted">No booth styles chosen yet.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {activeProfile.preferredBoothModes.map((mode) => (
+                        <span
+                          key={mode}
+                          className="px-2.5 py-1 rounded-lg text-xs border border-hairline bg-canvas text-ink-secondary"
+                        >
+                          {BOOTH_MODE_LABELS[mode as BoothModeId] ?? mode}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {isOwnProfile ? (
+                    <div className="pt-3 border-t border-hairline flex items-start gap-2.5 text-xs text-muted">
+                      <Lock className="w-4 h-4 text-consent shrink-0 mt-0.5" aria-hidden="true" />
+                      <p className="leading-relaxed">
+                        Your email ({accountBundle?.account.email ?? 'private'}), birthday, blocked
+                        list, and unshared strips are strictly private and never shown to other
+                        members.
+                      </p>
+                    </div>
+                  ) : otherProfile && otherProfile.compatibility.reasons.length > 0 ? (
+                    <div className="pt-3 border-t border-hairline space-y-1.5">
+                      <p className="text-xs font-medium text-ink">Why you match</p>
+                      <p className="text-xs text-muted leading-relaxed">
+                        {otherProfile.compatibility.reasons.join(' · ')}
+                      </p>
+                    </div>
+                  ) : null}
+                </Surface>
               </div>
             )}
-
-            {isOwnProfile ? (
-              <div className="pt-3 border-t border-hairline flex items-start gap-2.5 text-xs text-muted">
-                <Lock className="w-4 h-4 text-consent shrink-0 mt-0.5" aria-hidden="true" />
-                <p className="leading-relaxed">
-                  Your email ({accountBundle?.account.email ?? 'private'}), birthday, blocked list,
-                  and unshared strips are strictly private and never shown to other members.
-                </p>
-              </div>
-            ) : otherProfile && otherProfile.compatibility.reasons.length > 0 ? (
-              <div className="pt-3 border-t border-hairline space-y-1.5">
-                <p className="text-xs font-medium text-ink">Why you match</p>
-                <p className="text-xs text-muted leading-relaxed">
-                  {otherProfile.compatibility.reasons.join(' · ')}
-                </p>
-              </div>
-            ) : null}
-          </Surface>
-        </div>
-      )}
+          </div>
+        }
+      />
 
       {/* Own Profile Edit & Highlight Modals */}
       {isOwnProfile ? (

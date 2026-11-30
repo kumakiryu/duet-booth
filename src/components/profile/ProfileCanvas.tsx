@@ -56,6 +56,7 @@ export interface ProfileCanvasProps {
   bannerPreviewDataUrl?: string | null;
   headerActions?: ReactNode;
   onAvatarClick?: () => void;
+  onStatClick?: (stat: 'strips' | 'connections' | 'sparks') => void;
   onOpenPhoto?: (photoId: string) => void;
   onOpenAlbum?: (albumName: string) => void;
   interactiveDecorations?: {
@@ -63,6 +64,8 @@ export interface ProfileCanvasProps {
     onSelect: (id: string) => void;
     onMove: (id: string, posX: number, posY: number) => void;
   };
+  highlightsSlot?: ReactNode;
+  gallerySlot?: ReactNode;
   extraContent?: ReactNode;
 }
 
@@ -266,9 +269,12 @@ export function ProfileCanvas({
   bannerPreviewDataUrl = null,
   headerActions,
   onAvatarClick,
+  onStatClick,
   onOpenPhoto,
   onOpenAlbum,
   interactiveDecorations,
+  highlightsSlot,
+  gallerySlot,
   extraContent,
 }: ProfileCanvasProps) {
   const theme = resolveProfileTheme(customization.themeId);
@@ -280,6 +286,7 @@ export function ProfileCanvas({
       ? resolvePresetBanner(customization.bannerPresetId)
       : null;
 
+  const isStudioPreview = Boolean(previewMode);
   const isMobilePreview = previewMode === 'mobile';
   const hasBanner =
     (customization.bannerType === 'custom' &&
@@ -296,12 +303,36 @@ export function ProfileCanvas({
   const bannerDecorations = customization.decorations.filter((d) => d.placement === 'banner');
   const headerDecorations = customization.decorations.filter((d) => d.placement === 'header');
 
-  const enabledWidgets = customization.widgets
-    .filter((w) => w.enabled)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-
   const earnedBadges = customization.badges.filter((b) => b.earned);
   const displayedBadges = isOwnProfile ? customization.badges : earnedBadges;
+
+  // Inside Customization Studio preview, show all enabled widgets so the owner can arrange them.
+  // On live Instagram-style profiles, avoid duplicating header bio/stats and hide empty placeholder widgets.
+  const enabledWidgets = customization.widgets
+    .filter((w) => {
+      if (!w.enabled) return false;
+      if (isStudioPreview) return true;
+      switch (w.widgetType) {
+        case 'about_me':
+        case 'profile_stats':
+          return false;
+        case 'interests':
+          return layout.id !== 'classic' && profile.interests.length > 0;
+        case 'featured_photos':
+          return customization.featuredPhotos.length > 0;
+        case 'featured_albums':
+          return customization.featuredAlbums.length > 0;
+        case 'favorite_memories':
+          return customization.favoriteMemories.length > 0;
+        case 'achievement_badges':
+          return customization.showBadges && earnedBadges.length > 0;
+        case 'custom_text':
+          return Boolean(w.config.body?.trim());
+        default:
+          return true;
+      }
+    })
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   const cardRadiusClass =
     theme.cardStyle === 'hairline'
@@ -1087,17 +1118,14 @@ export function ProfileCanvas({
             interactive={interactiveDecorations}
           />
 
-          <div
-            className={[
-              'relative z-10 flex gap-5',
-              isMobilePreview
-                ? 'flex-col items-start'
-                : introStyle === 'editorial'
-                  ? 'flex-col sm:flex-row sm:items-end justify-between'
-                  : 'flex-col sm:flex-row items-start sm:items-center',
-            ].join(' ')}
-          >
-            <div className="flex items-start sm:items-center gap-4 sm:gap-6 min-w-0 flex-1">
+          {/* Instagram-Style Responsive Profile Header */}
+          <div className="relative z-10 space-y-4">
+            <div
+              className={[
+                'flex items-center gap-5 sm:gap-9',
+                isMobilePreview ? 'items-center gap-4' : '',
+              ].join(' ')}
+            >
               {/* Avatar */}
               <div className="shrink-0">
                 {onAvatarClick ? (
@@ -1112,8 +1140,12 @@ export function ProfileCanvas({
                     className={[
                       'group relative overflow-hidden border-2 transition-transform hover:scale-[1.02] cursor-pointer block',
                       introStyle === 'polaroid'
-                        ? 'w-20 h-20 sm:w-24 sm:h-24 rounded-lg p-1 bg-white'
-                        : 'w-20 h-20 sm:w-28 sm:h-28 rounded-full p-0.5',
+                        ? isMobilePreview
+                          ? 'w-20 h-20 rounded-lg p-1 bg-white'
+                          : 'w-20 h-20 sm:w-28 sm:h-28 rounded-lg p-1 bg-white'
+                        : isMobilePreview
+                          ? 'w-20 h-20 rounded-full p-0.5'
+                          : 'w-20 h-20 sm:w-32 sm:h-32 rounded-full p-0.5',
                     ].join(' ')}
                   >
                     {profile.avatarUrl && profile.avatarUrl.startsWith('https://') ? (
@@ -1148,8 +1180,12 @@ export function ProfileCanvas({
                     className={[
                       'overflow-hidden border-2',
                       introStyle === 'polaroid'
-                        ? 'w-20 h-20 sm:w-24 sm:h-24 rounded-lg p-1 bg-white'
-                        : 'w-20 h-20 sm:w-28 sm:h-28 rounded-full p-0.5',
+                        ? isMobilePreview
+                          ? 'w-20 h-20 rounded-lg p-1 bg-white'
+                          : 'w-20 h-20 sm:w-28 sm:h-28 rounded-lg p-1 bg-white'
+                        : isMobilePreview
+                          ? 'w-20 h-20 rounded-full p-0.5'
+                          : 'w-20 h-20 sm:w-32 sm:h-32 rounded-full p-0.5',
                     ].join(' ')}
                   >
                     {profile.avatarUrl && profile.avatarUrl.startsWith('https://') ? (
@@ -1178,16 +1214,159 @@ export function ProfileCanvas({
                 )}
               </div>
 
-              {/* Identity Typography */}
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              {/* Right Side: Mobile Stats (Instagram mobile) + Desktop Full Identity & Actions */}
+              <div className="min-w-0 flex-1 space-y-3">
+                {/* Mobile-only Instagram 3-column Stats Row beside Avatar */}
+                <div
+                  className={[
+                    'grid grid-cols-3 gap-2 text-center',
+                    isMobilePreview ? '' : 'sm:hidden',
+                  ].join(' ')}
+                >
+                  {(
+                    [
+                      { key: 'strips', label: 'Strips', value: customization.stats.stripsCount },
+                      {
+                        key: 'connections',
+                        label: 'Connections',
+                        value: customization.stats.connectionsCount,
+                      },
+                      { key: 'sparks', label: 'Sparks', value: customization.stats.interestsCount },
+                    ] as const
+                  ).map((stat) => (
+                    <button
+                      key={stat.key}
+                      type="button"
+                      disabled={!onStatClick}
+                      onClick={() => onStatClick?.(stat.key)}
+                      className="flex flex-col items-center justify-center py-1 rounded-lg disabled:cursor-default cursor-pointer"
+                    >
+                      <span
+                        className="font-mono text-base font-semibold tabular-nums leading-tight"
+                        style={{ color: theme.ink }}
+                      >
+                        {formatProfileStatCount(stat.value)}
+                      </span>
+                      <span className="text-[11px] leading-tight" style={{ color: theme.muted }}>
+                        {stat.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Desktop Row 1: Username / Display Name + Actions */}
+                <div
+                  className={[
+                    isMobilePreview ? 'hidden' : 'hidden sm:flex flex-wrap items-center gap-x-4 gap-y-2.5',
+                  ].join(' ')}
+                >
+                  <div className="flex items-baseline gap-2.5 min-w-0">
+                    <h1
+                      className={[
+                        'font-display font-semibold tracking-tight truncate',
+                        introStyle === 'editorial' ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl',
+                      ].join(' ')}
+                      style={{ color: theme.ink }}
+                    >
+                      {profile.displayName}
+                    </h1>
+                    <span className="font-mono text-xs truncate" style={{ color: theme.muted }}>
+                      @{profile.username}
+                    </span>
+                  </div>
+                  {headerActions ? (
+                    <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
+                  ) : null}
+                </div>
+
+                {/* Desktop Row 2: Instagram Horizontal Stats */}
+                <div
+                  className={[
+                    isMobilePreview ? 'hidden' : 'hidden sm:flex items-center gap-7 text-sm',
+                  ].join(' ')}
+                >
+                  {(
+                    [
+                      { key: 'strips', label: 'strips', value: customization.stats.stripsCount },
+                      {
+                        key: 'connections',
+                        label: 'connections',
+                        value: customization.stats.connectionsCount,
+                      },
+                      { key: 'sparks', label: 'sparks', value: customization.stats.interestsCount },
+                    ] as const
+                  ).map((stat) => (
+                    <button
+                      key={stat.key}
+                      type="button"
+                      disabled={!onStatClick}
+                      onClick={() => onStatClick?.(stat.key)}
+                      className="inline-flex items-baseline gap-1.5 hover:opacity-80 transition-opacity disabled:cursor-default cursor-pointer"
+                    >
+                      <span
+                        className="font-mono font-semibold tabular-nums"
+                        style={{ color: theme.ink }}
+                      >
+                        {formatProfileStatCount(stat.value)}
+                      </span>
+                      <span style={{ color: theme.muted }}>{stat.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Desktop Row 3: Bio & Compact Metadata */}
+                <div className={[isMobilePreview ? 'hidden' : 'hidden sm:block space-y-1.5'].join(' ')}>
+                  {profile.bio ? (
+                    <p
+                      className="text-sm leading-relaxed max-w-xl whitespace-pre-line"
+                      style={{ color: theme.inkSecondary }}
+                    >
+                      {profile.bio}
+                    </p>
+                  ) : null}
+
+                  <p className="text-xs leading-relaxed" style={{ color: theme.muted }}>
+                    {intentLabel}
+                    {availabilityLabel ? ` · ${availabilityLabel}` : ''}
+                    {formattedVisibilityLabel ? ` · ${formattedVisibilityLabel}` : ''}
+                    {compatibilityScore !== null && !isOwnProfile ? (
+                      <>
+                        {' · '}
+                        <span className="font-mono font-semibold" style={{ color: theme.accent }}>
+                          {compatibilityScore}% match
+                        </span>
+                      </>
+                    ) : null}
+                  </p>
+
+                  {!isOwnProfile && sharedInterests.length > 0 ? (
+                    <p className="text-xs flex items-center gap-1.5" style={{ color: theme.muted }}>
+                      <Sparkles
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: theme.accent }}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Shared sparks:{' '}
+                        <strong style={{ color: theme.ink }}>
+                          {sharedInterests
+                            .slice(0, 4)
+                            .map((i) => i.label)
+                            .join(', ')}
+                        </strong>
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            {/* Mobile-only Instagram Identity, Bio & Action Buttons below Avatar+Stats */}
+            <div className={[isMobilePreview ? 'space-y-3' : 'sm:hidden space-y-3'].join(' ')}>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <h1
-                    className={[
-                      'font-display font-semibold tracking-tight truncate',
-                      introStyle === 'editorial'
-                        ? 'text-2xl sm:text-3xl'
-                        : 'text-xl sm:text-2xl',
-                    ].join(' ')}
+                    className="font-display text-lg font-semibold tracking-tight"
                     style={{ color: theme.ink }}
                   >
                     {profile.displayName}
@@ -1196,7 +1375,6 @@ export function ProfileCanvas({
                     @{profile.username}
                   </span>
                 </div>
-
                 <p className="text-xs leading-relaxed" style={{ color: theme.muted }}>
                   {intentLabel}
                   {availabilityLabel ? ` · ${availabilityLabel}` : ''}
@@ -1210,16 +1388,14 @@ export function ProfileCanvas({
                     </>
                   ) : null}
                 </p>
-
                 {profile.bio ? (
                   <p
-                    className="text-sm leading-relaxed max-w-xl whitespace-pre-line pt-0.5"
+                    className="text-sm leading-relaxed whitespace-pre-line pt-0.5"
                     style={{ color: theme.inkSecondary }}
                   >
                     {profile.bio}
                   </p>
                 ) : null}
-
                 {!isOwnProfile && sharedInterests.length > 0 ? (
                   <p className="text-xs pt-0.5 flex items-center gap-1.5" style={{ color: theme.muted }}>
                     <Sparkles
@@ -1239,11 +1415,11 @@ export function ProfileCanvas({
                   </p>
                 ) : null}
               </div>
-            </div>
 
-            {headerActions ? (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">{headerActions}</div>
-            ) : null}
+              {headerActions ? (
+                <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
+              ) : null}
+            </div>
           </div>
 
           {introAccent === 'spark_rule' ? (
@@ -1255,10 +1431,16 @@ export function ProfileCanvas({
           ) : null}
         </header>
 
-        {/* Layout-Driven Widgets */}
+        {/* Instagram Photo Highlights Strip (directly under profile header, inside themed canvas) */}
+        {highlightsSlot ? <div>{highlightsSlot}</div> : null}
+
+        {/* Layout-Driven Custom Showcase Widgets */}
         {renderWidgetsForLayout()}
 
-        {/* Optional Extra Profile Section (Gallery Grid / Highlights on full ProfilePage) */}
+        {/* Integrated Instagram Tab Bar & 3-Column Photo Grid (inside themed canvas) */}
+        {gallerySlot ? <div>{gallerySlot}</div> : null}
+
+        {/* Optional Extra Profile Section */}
         {extraContent ? (
           <div className="pt-2 border-t" style={{ borderColor: theme.border }}>
             {extraContent}
