@@ -149,6 +149,42 @@ const API_FETCH_TIMEOUT_MS = 15_000;
 const ACCOUNT_SYNC_TIMEOUT_MS = 25_000;
 const ACCOUNT_SYNC_MAX_ATTEMPTS = 3;
 const AUTH_INIT_WATCHDOG_MS = 10_000;
+const ACCOUNT_BUNDLE_CACHE_KEY = 'duetbooth_account_cache_v1';
+
+function readCachedAccountBundle(uid: string): AccountBundle | null {
+  try {
+    const raw = window.sessionStorage.getItem(ACCOUNT_BUNDLE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { uid?: string; bundle?: AccountBundle; cachedAt?: number };
+    if (parsed?.uid !== uid || !parsed.bundle?.account?.id) return null;
+    // Expire client cache after 30 minutes
+    if (typeof parsed.cachedAt === 'number' && Date.now() - parsed.cachedAt > 30 * 60 * 1000) {
+      return null;
+    }
+    return parsed.bundle;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAccountBundle(uid: string, bundle: AccountBundle): void {
+  try {
+    window.sessionStorage.setItem(
+      ACCOUNT_BUNDLE_CACHE_KEY,
+      JSON.stringify({ uid, bundle, cachedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota or sandbox restrictions
+  }
+}
+
+function clearCachedAccountBundle(): void {
+  try {
+    window.sessionStorage.removeItem(ACCOUNT_BUNDLE_CACHE_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -306,6 +342,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((bundle) => {
         if (mountedRef.current && (!auth.currentUser || auth.currentUser.uid === user.uid)) {
           setAccountBundle(bundle);
+          writeCachedAccountBundle(user.uid, bundle);
           setSyncError(null);
           setSyncStatusMessage(null);
         }
@@ -372,6 +409,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!user) {
         inFlightSyncRef.current = null;
+        clearCachedAccountBundle();
         clearMediaCache();
         clearQueryCache();
         setAccountBundle(null);
@@ -381,16 +419,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      // Instant stale-while-revalidate hydration for returning users / reloads
+      const cachedBundle = readCachedAccountBundle(user.uid);
+      if (cachedBundle) {
+        setAccountBundle(cachedBundle);
+        setSyncError(null);
+        markInitialized();
+      }
+
       try {
         await syncWithBackend(user);
       } catch (err) {
         if (!active) return;
         setSyncStatusMessage(null);
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Unable to synchronize your account with the server.';
-        setSyncError(message);
+        if (!cachedBundle) {
+          const message =
+            err instanceof Error
+              ? err.message
+              : 'Unable to synchronize your account with the server.';
+          setSyncError(message);
+        }
       } finally {
         markInitialized();
       }

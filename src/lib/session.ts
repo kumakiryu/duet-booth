@@ -53,7 +53,7 @@ export type ParticipantJoinStatus = (typeof PARTICIPANT_JOIN_STATUSES)[number];
 
 export const INVITATION_TTL_MS = 60_000; // 60 seconds
 export const SESSION_MAX_DURATION_MS = 60 * 60 * 1000; // 60 minutes
-export const RECONNECT_GRACE_MS = 15_000; // 15 seconds
+export const RECONNECT_GRACE_MS = 45_000; // 45 seconds
 export const MAX_WS_PAYLOAD_BYTES = 64 * 1024; // 64 KB
 export const MAX_SESSION_INVITE_NOTE_LEN = 160;
 

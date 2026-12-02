@@ -843,7 +843,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
       const current = sessionRef.current;
       cleanupHardwareAndTransport();
       if (current && !isTerminalSessionStatus(current.status)) {
-        const user = auth.currentUser ?? firebaseUser;
+        const user = auth.currentUser;
         if (user) {
           void user.getIdToken().then((token) => {
             try {
@@ -872,7 +872,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
       cleanupHardwareAndTransport();
       cameraManagerRef.current?.stopDeviceMonitoring();
     };
-  }, [cleanupHardwareAndTransport, firebaseUser]);
+  }, [cleanupHardwareAndTransport]);
 
   // Monitor camera hot-plug / unplug events via CameraDeviceManager (never auto-activates camera)
   useEffect(() => {
@@ -1988,9 +1988,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   style={{ filter: buildBoothFilterCss(selectedFilterId, filterIntensity) }}
                   className={
                     mediaSnap.cameraEnabled
-                      ? `w-full h-full object-cover ${mirrorLocalPreview ? '-scale-x-100' : ''} ${
-                          selectedEffectId !== 'none' ? 'opacity-0' : ''
-                        }`
+                      ? `w-full h-full object-cover ${mirrorLocalPreview ? '-scale-x-100' : ''}`
                       : 'hidden'
                   }
                 />
@@ -2000,6 +1998,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   active={mediaSnap.cameraEnabled}
                   mirrored={mirrorLocalPreview}
                   cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
+                  maxPreviewWidth={280}
+                  targetFps={18}
                 />
                 {mediaSnap.cameraEnabled && showFramingGuide && captureSnap ? (
                   <CameraFramingGuide
@@ -2066,9 +2066,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   autoPlay
                   style={{ filter: buildBoothFilterCss(selectedFilterId, filterIntensity) }}
                   className={
-                    remoteVideoTrackCount > 0
-                      ? `w-full h-full object-cover ${selectedEffectId !== 'none' ? 'opacity-0' : ''}`
-                      : 'hidden'
+                    remoteVideoTrackCount > 0 ? 'w-full h-full object-cover' : 'hidden'
                   }
                 />
                 <LiveCameraEffectCanvas
@@ -2077,6 +2075,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   active={remoteVideoTrackCount > 0}
                   mirrored={false}
                   cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
+                  maxPreviewWidth={280}
+                  targetFps={18}
                 />
                 <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
                 {remoteVideoTrackCount === 0 ? (

@@ -38,10 +38,12 @@ export class SignalingClient {
     this.getToken = options.getToken;
     this.onEvent = options.onEvent;
     this.onStatusChange = options.onStatusChange;
-    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 12_000;
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
 
     this.wsUrl = options.wsUrl ?? resolveWsUrl();
   }
+
+  private visibilityHandler: (() => void) | null = null;
 
   private setStatus(next: SignalingConnectionState) {
     this.status = next;
@@ -164,12 +166,29 @@ export class SignalingClient {
         this.sendRaw({ type: 'ping', clientTime: Date.now() });
       }
     }, this.heartbeatIntervalMs);
+    if (typeof document !== 'undefined' && !this.visibilityHandler) {
+      this.visibilityHandler = () => {
+        if (
+          document.visibilityState === 'visible' &&
+          this.ws &&
+          this.ws.readyState === WebSocket.OPEN &&
+          this.status === 'connected'
+        ) {
+          this.sendRaw({ type: 'ping', clientTime: Date.now() });
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
   }
 
   private clearHeartbeat() {
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (typeof document !== 'undefined' && this.visibilityHandler) {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
     }
   }
 

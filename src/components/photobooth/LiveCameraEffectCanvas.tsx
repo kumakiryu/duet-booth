@@ -1,5 +1,9 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { applyCameraEffectToCanvas, type CameraEffectId } from '../../lib/photobooth/camera-effects';
+import {
+  applyCameraEffectToCanvas,
+  type CameraEffectId,
+  type CameraEffectScratchBuffers,
+} from '../../lib/photobooth/camera-effects';
 
 interface LiveCameraEffectCanvasProps {
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -7,11 +11,17 @@ interface LiveCameraEffectCanvasProps {
   active: boolean;
   mirrored?: boolean;
   cssFilter?: string;
+  /** Cap internal preview canvas width (lower for dual online sessions to keep WebRTC silky smooth) */
+  maxPreviewWidth?: number;
+  /** Target live preview FPS (automatically adapts downward if main-thread frame time rises) */
+  targetFps?: number;
 }
 
 /**
  * Real-time WebcamToy-style live preview canvas layered seamlessly over the live `<video>` stream.
- * Only activates when `effectId !== 'none'` and `active` is true (zero CPU overhead in Normal mode).
+ * - Zero CPU overhead when `effectId === 'none'` or `active === false`.
+ * - Reuses scratch canvas & typed-array buffers across frames (zero per-frame GC spikes).
+ * - Uses adaptive frame pacing so heavy pixel effects never starve WebRTC or WebSocket heartbeats.
  */
 export function LiveCameraEffectCanvas({
   videoRef,
@@ -19,8 +29,14 @@ export function LiveCameraEffectCanvas({
   active,
   mirrored = false,
   cssFilter = 'none',
+  maxPreviewWidth = 360,
+  targetFps = 24,
 }: LiveCameraEffectCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scratchRef = useRef<CameraEffectScratchBuffers>({
+    scratchCanvas: null,
+    srcBuffer: null,
+  });
 
   useEffect(() => {
     if (!active || effectId === 'none') {
@@ -30,13 +46,19 @@ export function LiveCameraEffectCanvas({
     let rafId = 0;
     let lastRenderMs = 0;
     let cancelled = false;
-    const targetFrameIntervalMs = 33; // ~30fps smooth live effect preview
+    const baseIntervalMs = Math.max(33, Math.round(1000 / Math.max(10, targetFps)));
+    let dynamicIntervalMs = baseIntervalMs;
 
     const renderFrame = (now: number) => {
       if (cancelled) return;
       rafId = window.requestAnimationFrame(renderFrame);
 
-      if (now - lastRenderMs < targetFrameIntervalMs) {
+      // Pause effect rendering while tab is hidden so background WebRTC/WS stays lightweight
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+
+      if (now - lastRenderMs < dynamicIntervalMs) {
         return;
       }
 
@@ -47,10 +69,9 @@ export function LiveCameraEffectCanvas({
       }
 
       lastRenderMs = now;
+      const frameStart = performance.now();
 
-      // Cap internal preview buffer to 480px wide so fisheye/swirl/thermal run smoothly at 30fps
-      const maxPreviewW = 480;
-      const scale = Math.min(1, maxPreviewW / Math.max(video.videoWidth, video.videoHeight));
+      const scale = Math.min(1, maxPreviewWidth / Math.max(video.videoWidth, video.videoHeight));
       const w = Math.max(2, Math.round(video.videoWidth * scale));
       const h = Math.max(2, Math.round(video.videoHeight * scale));
 
@@ -70,7 +91,15 @@ export function LiveCameraEffectCanvas({
       ctx.drawImage(video, 0, 0, w, h);
       ctx.restore();
 
-      applyCameraEffectToCanvas(ctx, w, h, effectId);
+      applyCameraEffectToCanvas(ctx, w, h, effectId, scratchRef.current);
+
+      // Adaptive pacing: if this frame took >14ms on CPU, back off slightly so main thread stays responsive
+      const elapsed = performance.now() - frameStart;
+      if (elapsed > 14) {
+        dynamicIntervalMs = Math.min(110, Math.round(elapsed * 3.2));
+      } else {
+        dynamicIntervalMs = baseIntervalMs;
+      }
     };
 
     rafId = window.requestAnimationFrame(renderFrame);
@@ -80,7 +109,19 @@ export function LiveCameraEffectCanvas({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [active, effectId, mirrored, videoRef]);
+  }, [active, effectId, mirrored, videoRef, maxPreviewWidth, targetFps]);
+
+  useEffect(() => {
+    const scratch = scratchRef.current;
+    return () => {
+      if (scratch.scratchCanvas) {
+        scratch.scratchCanvas.width = 0;
+        scratch.scratchCanvas.height = 0;
+        scratch.scratchCanvas = null;
+      }
+      scratch.srcBuffer = null;
+    };
+  }, []);
 
   if (!active || effectId === 'none') {
     return null;
@@ -92,7 +133,7 @@ export function LiveCameraEffectCanvas({
       aria-hidden="true"
       data-testid="booth-effect-canvas"
       style={{ filter: cssFilter }}
-      className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none z-10"
+      className="absolute inset-0 w-full h-full object-cover bg-black pointer-events-none select-none z-10"
     />
   );
 }

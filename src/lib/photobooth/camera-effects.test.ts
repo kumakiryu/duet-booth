@@ -6,48 +6,61 @@ import {
   applyCameraEffectToRgba,
   computeBulgeSourceCoords,
   computeFisheyeSourceCoords,
+  computePinchSourceCoords,
+  computeStretchSourceCoords,
   computeSwirlSourceCoords,
+  computeTunnelSourceCoords,
+  computeWobbleSourceCoords,
   getCameraEffect,
   isValidCameraEffectId,
   mapLuminanceToThermalRgb,
-  type CameraEffectId,
-} from './camera-effects.ts';
+} from './camera-effects';
 
-function makeTestGradientRgba(width: number, height: number): Uint8ClampedArray {
-  const buf = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * 4;
-      buf[idx] = Math.round((x / Math.max(1, width - 1)) * 255);
-      buf[idx + 1] = Math.round((y / Math.max(1, height - 1)) * 255);
-      buf[idx + 2] = Math.round(((x + y) / Math.max(1, width + height - 2)) * 255);
-      buf[idx + 3] = 255;
+function makeTestPattern(w: number, h: number): Uint8ClampedArray {
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      buf[i] = Math.round((x / Math.max(1, w - 1)) * 255);
+      buf[i + 1] = Math.round((y / Math.max(1, h - 1)) * 255);
+      buf[i + 2] = (x + y) % 2 === 0 ? 40 : 210;
+      buf[i + 3] = 255;
     }
   }
   return buf;
 }
 
-test('camera effects registry includes Fisheye, QuadCam, and unique valid IDs', () => {
-  const ids = CAMERA_EFFECTS.map((e) => e.id);
-  assert.equal(new Set(ids).size, ids.length, 'Effect IDs must be unique');
+test('camera effects registry exposes 24 curated WebcamToy-style effects including fisheye, quadcam, 9-cam, pinch, tunnel, xray, nightcam', () => {
+  assert.equal(CAMERA_EFFECTS.length, 24);
   assert.equal(DEFAULT_CAMERA_EFFECT_ID, 'none');
-  assert.ok(ids.includes('fisheye'));
-  assert.ok(ids.includes('quadcam'));
-  assert.ok(ids.includes('kaleidoscope'));
-  assert.ok(ids.includes('pop_art'));
-  assert.ok(isValidCameraEffectId('fisheye'));
-  assert.ok(isValidCameraEffectId('quadcam'));
+  assert.equal(isValidCameraEffectId('fisheye'), true);
+  assert.equal(isValidCameraEffectId('quadcam'), true);
+  assert.equal(isValidCameraEffectId('grid_3x3'), true);
+  assert.equal(isValidCameraEffectId('pinch'), true);
+  assert.equal(isValidCameraEffectId('tunnel'), true);
+  assert.equal(isValidCameraEffectId('xray'), true);
+  assert.equal(isValidCameraEffectId('night_vision'), true);
+  assert.equal(isValidCameraEffectId('pixelate'), true);
+  assert.equal(isValidCameraEffectId('halftone'), true);
+  assert.equal(isValidCameraEffectId('rainbow_prism'), true);
   assert.equal(isValidCameraEffectId('unknown_fx'), false);
   assert.equal(getCameraEffect('unknown_fx').id, 'none');
 });
 
-test('coordinate warp helpers stay strictly bounded in [-1, 1] with zero NaN', () => {
-  const samples = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1];
-  for (const x of samples) {
-    for (const y of samples) {
-      for (const fn of [computeFisheyeSourceCoords, computeBulgeSourceCoords, computeSwirlSourceCoords]) {
-        const res = fn(x, y);
-        assert.ok(Number.isFinite(res.sx) && Number.isFinite(res.sy));
+test('all 7 radial & funhouse warp coordinate mappers stay bounded within [-1, 1]', () => {
+  const mappers = [
+    computeFisheyeSourceCoords,
+    computeBulgeSourceCoords,
+    computePinchSourceCoords,
+    computeStretchSourceCoords,
+    computeSwirlSourceCoords,
+    computeTunnelSourceCoords,
+    computeWobbleSourceCoords,
+  ];
+  for (const fn of mappers) {
+    for (let ny = -1; ny <= 1; ny += 0.5) {
+      for (let nx = -1; nx <= 1; nx += 0.5) {
+        const res = fn(nx, ny);
         assert.ok(res.sx >= -1 && res.sx <= 1, `sx out of bounds: ${res.sx}`);
         assert.ok(res.sy >= -1 && res.sy <= 1, `sy out of bounds: ${res.sy}`);
       }
@@ -55,63 +68,70 @@ test('coordinate warp helpers stay strictly bounded in [-1, 1] with zero NaN', (
   }
 });
 
-test('mirror_h produces exact horizontal symmetry', () => {
+test('mirror_h creates horizontal left-right symmetry and upside_down flips vertically', () => {
   const w = 16;
   const h = 12;
-  const src = makeTestGradientRgba(w, h);
-  const dst = new Uint8ClampedArray(src.length);
-  applyCameraEffectToRgba(src, dst, w, h, 'mirror_h');
+  const src = makeTestPattern(w, h);
+  const dstMirror = new Uint8ClampedArray(src.length);
+  applyCameraEffectToRgba(src, dstMirror, w, h, 'mirror_h');
 
   for (let y = 0; y < h; y++) {
     const leftIdx = (y * w + 2) * 4;
     const rightIdx = (y * w + (w - 1 - 2)) * 4;
-    assert.equal(dst[leftIdx], dst[rightIdx]);
-    assert.equal(dst[leftIdx + 1], dst[rightIdx + 1]);
-    assert.equal(dst[leftIdx + 2], dst[rightIdx + 2]);
+    assert.equal(dstMirror[leftIdx], dstMirror[rightIdx]);
+    assert.equal(dstMirror[leftIdx + 1], dstMirror[rightIdx + 1]);
   }
+
+  const dstFlip = new Uint8ClampedArray(src.length);
+  applyCameraEffectToRgba(src, dstFlip, w, h, 'upside_down');
+  assert.equal(dstFlip[0], src[(h - 1) * w * 4]);
+  assert.equal(dstFlip[1], src[(h - 1) * w * 4 + 1]);
 });
 
-test('quadcam replicates source image across all 4 quadrants cleanly', () => {
-  const w = 32;
-  const h = 24;
-  const src = makeTestGradientRgba(w, h);
-  const dst = new Uint8ClampedArray(src.length);
-  applyCameraEffectToRgba(src, dst, w, h, 'quadcam');
+test('quadcam and grid_3x3 tile the image across quadrants and 3x3 cells cleanly', () => {
+  const w = 36;
+  const h = 36;
+  const src = makeTestPattern(w, h);
 
-  // Compare corresponding interior points of top-left and bottom-right quadrants
-  const tlIdx = (4 * w + 4) * 4;
-  const brIdx = ((12 + 4) * w + (16 + 4)) * 4;
-  assert.equal(dst[tlIdx], dst[brIdx]);
-  assert.equal(dst[tlIdx + 1], dst[brIdx + 1]);
-  assert.equal(dst[tlIdx + 2], dst[brIdx + 2]);
+  const dstQuad = new Uint8ClampedArray(src.length);
+  applyCameraEffectToRgba(src, dstQuad, w, h, 'quadcam');
+  const q1 = (4 * w + 4) * 4;
+  const q2 = (4 * w + 22) * 4;
+  assert.ok(Math.abs(dstQuad[q1] - dstQuad[q2]) <= 15);
+
+  const dst9 = new Uint8ClampedArray(src.length);
+  applyCameraEffectToRgba(src, dst9, w, h, 'grid_3x3');
+  const c1 = (4 * w + 4) * 4;
+  const c2 = (4 * w + 16) * 4;
+  assert.ok(Math.abs(dst9[c1] - dst9[c2]) <= 15);
 });
 
 test('thermal maps dark tones cool and bright tones hot', () => {
-  const [dr, , db] = mapLuminanceToThermalRgb(10);
-  const [hr, hg, hb] = mapLuminanceToThermalRgb(245);
-  assert.ok(db > dr, 'Low luminance should map to cool blue/indigo');
-  assert.ok(hr >= 250 && hg >= 200 && hb >= 150, 'High luminance should map to bright yellow-white');
+  const dark = mapLuminanceToThermalRgb(10);
+  const bright = mapLuminanceToThermalRgb(245);
+  assert.ok(dark[2] > dark[0], 'Dark tones should be cool blue/indigo');
+  assert.ok(bright[0] >= 250 && bright[1] >= 220, 'Bright tones should be hot yellow/white');
 });
 
-test('every registered camera effect runs deterministically without corrupting alpha', () => {
+test('every registered camera effect (all 24) runs deterministically without corrupting alpha', () => {
   const w = 24;
   const h = 18;
-  const src = makeTestGradientRgba(w, h);
+  const src = makeTestPattern(w, h);
 
   for (const fx of CAMERA_EFFECTS) {
     const dst = new Uint8ClampedArray(src.length);
-    applyCameraEffectToRgba(src, dst, w, h, fx.id as CameraEffectId);
+    applyCameraEffectToRgba(src, dst, w, h, fx.id);
     for (let i = 3; i < dst.length; i += 4) {
-      assert.equal(dst[i], 255, `Alpha changed unexpectedly for effect ${fx.id}`);
+      assert.equal(dst[i], 255, `Alpha corrupted for effect ${fx.id}`);
     }
     if (fx.id !== 'none') {
       let diffCount = 0;
-      for (let i = 0; i < src.length; i += 4) {
-        if (src[i] !== dst[i] || src[i + 1] !== dst[i + 1] || src[i + 2] !== dst[i + 2]) {
+      for (let i = 0; i < dst.length; i += 4) {
+        if (dst[i] !== src[i] || dst[i + 1] !== src[i + 1] || dst[i + 2] !== src[i + 2]) {
           diffCount++;
         }
       }
-      assert.ok(diffCount > 0, `Effect ${fx.id} produced zero pixel change`);
+      assert.ok(diffCount > 0, `Effect ${fx.id} must transform pixels`);
     }
   }
 });

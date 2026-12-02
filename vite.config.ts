@@ -33,25 +33,33 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('node_modules/lucide-react')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
-      // Pre-transform core navigation routes once on startup so clicking tabs is instant
+      // Warm only the lightweight shell entry files so initial route boot is never starved by 9 heavy pages
       warmup: {
-        clientFiles: [
-          './src/App.tsx',
-          './src/pages/HomePage.tsx',
-          './src/pages/DiscoverPage.tsx',
-          './src/pages/ConnectionsPages.tsx',
-          './src/pages/GalleryPage.tsx',
-          './src/pages/ProfilePage.tsx',
-          './src/pages/PhotoboothPages.tsx',
-          './src/pages/SettingsPages.tsx',
-          './src/pages/RandomMatchPage.tsx',
-        ],
+        clientFiles: ['./src/main.tsx', './src/App.tsx'],
       },
     },
   };

@@ -4,7 +4,7 @@ import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeDatabasePool } from './src/db/index.ts';
+import { closeDatabasePool, pingDatabase } from './src/db/index.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
   buildSecurityHeaders,
@@ -58,7 +58,7 @@ async function startServer() {
     string,
     { claims: { uid: string; email?: string; emailVerified: boolean }; validUntilMs: number }
   >();
-  const TOKEN_CACHE_TTL_MS = 30_000;
+  const TOKEN_CACHE_TTL_MS = 300_000;
   const TOKEN_CACHE_MAX = 500;
 
   const verifyToken = async (token: string) => {
@@ -104,17 +104,23 @@ async function startServer() {
   const mediaStorage = createMediaStorageAdapter(process.env);
 
   if (typeof mediaStorage.verifyBucketPrivacy === 'function') {
-    const privacy = await mediaStorage.verifyBucketPrivacy();
-    if (!privacy.bucketExists || !privacy.isPrivate) {
-      console.error(`[DuetBooth Storage] ${privacy.error}`);
-      if (privacy.remediation) {
-        console.error(`[DuetBooth Storage Remediation] ${privacy.remediation}`);
-      }
-    } else {
-      console.log(
-        `[DuetBooth Storage] Verified private bucket "${privacy.bucketName}" via ${mediaStorage.provider} (TTL ${storageConfig.signedUrlTtlSeconds}s, max ${(storageConfig.maxUploadBytes / (1024 * 1024)).toFixed(0)}MB).`
-      );
-    }
+    void mediaStorage
+      .verifyBucketPrivacy()
+      .then((privacy) => {
+        if (!privacy.bucketExists || !privacy.isPrivate) {
+          console.error(`[DuetBooth Storage] ${privacy.error}`);
+          if (privacy.remediation) {
+            console.error(`[DuetBooth Storage Remediation] ${privacy.remediation}`);
+          }
+        } else {
+          console.log(
+            `[DuetBooth Storage] Verified private bucket "${privacy.bucketName}" via ${mediaStorage.provider} (TTL ${storageConfig.signedUrlTtlSeconds}s, max ${(storageConfig.maxUploadBytes / (1024 * 1024)).toFixed(0)}MB).`
+          );
+        }
+      })
+      .catch((err) => {
+        console.error(JSON.stringify(sanitizeErrorForLog(err, { route: 'startup:storage' })));
+      });
   } else {
     const health = mediaStorage.healthStatus();
     console.log(
@@ -177,6 +183,8 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`DuetBooth server listening on http://0.0.0.0:${PORT} (REST + WS /ws)`);
+    // Wake Cloud SQL scale-to-zero pool in the background so first /api/auth/sync is fast
+    void pingDatabase().catch(() => {});
   });
 
   let shuttingDown = false;

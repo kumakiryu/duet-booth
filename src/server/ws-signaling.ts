@@ -47,6 +47,7 @@ interface AuthenticatedClient {
   authUid: string;
   sessionIds: Set<string>;
   isAlive: boolean;
+  missedHeartbeats: number;
   connectedAt: number;
 }
 
@@ -98,7 +99,7 @@ export class SignalingGateway {
   constructor(options: SignalingGatewayOptions) {
     this.verifyToken = options.verifyToken;
     this.wsPath = options.wsPath ?? '/ws';
-    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000;
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 25_000;
     this.authTimeoutMs = options.authTimeoutMs ?? 5_000;
     this.reconnectGraceMs = options.reconnectGraceMs ?? RECONNECT_GRACE_MS;
     this.allowMissingOrigin = options.allowMissingOrigin ?? false;
@@ -463,6 +464,7 @@ export class SignalingGateway {
       const client = this.clientBySocket.get(socket);
       if (client) {
         client.isAlive = true;
+        client.missedHeartbeats = 0;
       }
     });
 
@@ -507,6 +509,7 @@ export class SignalingGateway {
       const client = this.clientBySocket.get(socket);
       if (!client) return;
       client.isAlive = true;
+      client.missedHeartbeats = 0;
 
       if (
         parsed.message.type !== 'ping' &&
@@ -608,6 +611,7 @@ export class SignalingGateway {
         authUid: dbUser.authUid,
         sessionIds: new Set<string>(),
         isAlive: true,
+        missedHeartbeats: 0,
         connectedAt: Date.now(),
       };
 
@@ -1262,13 +1266,18 @@ export class SignalingGateway {
   private runHeartbeatSweep() {
     for (const [socket, client] of this.clientBySocket.entries()) {
       if (!client.isAlive) {
-        try {
-          socket.terminate();
-        } catch {
-          // Ignore
+        client.missedHeartbeats += 1;
+        if (client.missedHeartbeats >= 2) {
+          try {
+            socket.terminate();
+          } catch {
+            // Ignore
+          }
+          this.handleSocketClose(socket);
+          continue;
         }
-        this.handleSocketClose(socket);
-        continue;
+      } else {
+        client.missedHeartbeats = 0;
       }
       client.isAlive = false;
       try {

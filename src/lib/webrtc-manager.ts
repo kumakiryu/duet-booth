@@ -63,6 +63,8 @@ export class WebRTCPeerManager {
   private closed = false;
   private statsTimer: number | null = null;
   private disconnectRestartTimer: number | null = null;
+  private failedRecoveryTimer: number | null = null;
+  private failedRetryTimer: number | null = null;
   private diagnostics: WebRtcDiagnostics;
 
   constructor(options: WebRtcManagerOptions) {
@@ -158,6 +160,7 @@ export class WebRTCPeerManager {
         pc.iceConnectionState === 'completed'
       ) {
         this.clearDisconnectTimer();
+        this.clearFailedRecoveryTimers();
         void this.pollStats();
       }
     };
@@ -171,12 +174,31 @@ export class WebRTCPeerManager {
         this.callbacks.onConnectionStateReport?.('connecting');
       } else if (state === 'connected') {
         this.clearDisconnectTimer();
+        this.clearFailedRecoveryTimers();
         this.callbacks.onConnectionStateReport?.('connected');
         void this.pollStats();
       } else if (state === 'disconnected') {
         this.callbacks.onConnectionStateReport?.('disconnected');
       } else if (state === 'failed') {
-        this.callbacks.onConnectionStateReport?.('failed');
+        // Attempt graceful ICE restart recovery first instead of terminating the live session immediately
+        this.callbacks.onConnectionStateReport?.('disconnected');
+        this.triggerIceRestart();
+        if (this.failedRetryTimer === null) {
+          this.failedRetryTimer = window.setTimeout(() => {
+            this.failedRetryTimer = null;
+            if (!this.closed && this.pc && this.pc.connectionState === 'failed') {
+              this.triggerIceRestart();
+            }
+          }, 5_000);
+        }
+        if (this.failedRecoveryTimer === null) {
+          this.failedRecoveryTimer = window.setTimeout(() => {
+            this.failedRecoveryTimer = null;
+            if (!this.closed && this.pc && this.pc.connectionState === 'failed') {
+              this.callbacks.onConnectionStateReport?.('failed');
+            }
+          }, 15_000);
+        }
       }
     };
 
@@ -486,9 +508,21 @@ export class WebRTCPeerManager {
     }
   }
 
+  private clearFailedRecoveryTimers() {
+    if (this.failedRetryTimer !== null) {
+      window.clearTimeout(this.failedRetryTimer);
+      this.failedRetryTimer = null;
+    }
+    if (this.failedRecoveryTimer !== null) {
+      window.clearTimeout(this.failedRecoveryTimer);
+      this.failedRecoveryTimer = null;
+    }
+  }
+
   public close() {
     this.closed = true;
     this.clearDisconnectTimer();
+    this.clearFailedRecoveryTimers();
     if (this.statsTimer !== null) {
       window.clearInterval(this.statsTimer);
       this.statsTimer = null;

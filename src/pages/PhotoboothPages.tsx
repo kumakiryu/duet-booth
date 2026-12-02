@@ -894,9 +894,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
                 data-testid="booth-live-video"
                 className={
                   cameraSnap.media.cameraEnabled
-                    ? `w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''} ${
-                        selectedEffectId !== 'none' ? 'opacity-0' : ''
-                      }`
+                    ? `w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''}`
                     : 'hidden'
                 }
               />
