@@ -84,8 +84,8 @@ import { SyncCaptureCoordinator } from '../lib/photobooth/sync-coordinator';
 import type { CaptureSequenceSnapshot } from '../lib/photobooth/types';
 import { PhotoboothCapturePanel } from '../components/photobooth/PhotoboothCapturePanel';
 import { BoothFilterStrip } from '../components/photobooth/BoothFilterStrip';
-import { BoothFrameStrip } from '../components/photobooth/BoothFrameStrip';
-import { BoothFrameOverlay } from '../components/photobooth/BoothFrameOverlay';
+import { BoothEffectStrip } from '../components/photobooth/BoothEffectStrip';
+import { LiveCameraEffectCanvas } from '../components/photobooth/LiveCameraEffectCanvas';
 import {
   DEFAULT_BOOTH_FILTER_ID,
   DEFAULT_BOOTH_FILTER_INTENSITY,
@@ -94,11 +94,10 @@ import {
   type BoothFilterId,
 } from '../lib/photobooth/booth-filters';
 import {
-  DEFAULT_BOOTH_FRAME_ID,
-  FrameAssetCache,
-  getBoothFrame,
-  type BoothFrameId,
-} from '../lib/photobooth/booth-frames';
+  DEFAULT_CAMERA_EFFECT_ID,
+  getCameraEffect,
+  type CameraEffectId,
+} from '../lib/photobooth/camera-effects';
 import { CameraFramingGuide } from '../components/photobooth/CameraFramingGuide';
 import {
   buildStudioPayloadFromCapture,
@@ -697,15 +696,15 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const [dualSplit, setDualSplit] = useState<DualSplitOrientation>('auto');
   const [shutterFlash, setShutterFlash] = useState(false);
 
-  // Filter-First Photobooth filter & optional cute frame selection (live preview + baked capture)
+  // Filter-First Photobooth filter & WebcamToy-style live camera effect selection
   const [selectedFilterId, setSelectedFilterId] = useState<BoothFilterId>(DEFAULT_BOOTH_FILTER_ID);
   const [filterIntensity, setFilterIntensity] = useState<number>(DEFAULT_BOOTH_FILTER_INTENSITY);
-  const [selectedFrameId, setSelectedFrameId] = useState<BoothFrameId>(DEFAULT_BOOTH_FRAME_ID);
-  const [deckMode, setDeckMode] = useState<'filters' | 'frames'>('filters');
+  const [selectedEffectId, setSelectedEffectId] = useState<CameraEffectId>(DEFAULT_CAMERA_EFFECT_ID);
+  const [deckMode, setDeckMode] = useState<'filters' | 'effects'>('filters');
   const filterSelectionRef = useRef({ id: selectedFilterId, intensity: filterIntensity });
   filterSelectionRef.current = { id: selectedFilterId, intensity: filterIntensity };
-  const selectedFrameIdRef = useRef<BoothFrameId>(selectedFrameId);
-  selectedFrameIdRef.current = selectedFrameId;
+  const selectedEffectIdRef = useRef<CameraEffectId>(selectedEffectId);
+  selectedEffectIdRef.current = selectedEffectId;
 
   // Local media permission controller + Phase 5 CameraDeviceManager (single permission & track system)
   const mediaControllerRef = useRef<LocalMediaController | null>(null);
@@ -727,10 +726,6 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const photoRegistryRef = useRef<PhotoResourceRegistry | null>(null);
   if (!photoRegistryRef.current) {
     photoRegistryRef.current = new PhotoResourceRegistry();
-  }
-  const frameAssetCacheRef = useRef<FrameAssetCache | null>(null);
-  if (!frameAssetCacheRef.current) {
-    frameAssetCacheRef.current = new FrameAssetCache(8);
   }
   const photoCaptureRef = useRef<PhotoCaptureService | null>(null);
   if (!photoCaptureRef.current) {
@@ -783,7 +778,6 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const cleanupHardwareAndTransport = useCallback(() => {
     captureCoordinatorRef.current?.handleSessionTerminated();
     photoRegistryRef.current?.revokeAll();
-    frameAssetCacheRef.current?.dispose();
     const snap = mediaControllerRef.current?.stopAllTracks();
     if (snap) {
       setMediaSnap(snap);
@@ -933,8 +927,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
             mirrored: mirrorLocalRef.current,
             permissionGranted: controller.getSnapshot().cameraPermission === 'granted',
             boothFilter: filterSelectionRef.current,
-            boothFrameId: selectedFrameIdRef.current,
-            frameAssetCache: frameAssetCacheRef.current ?? undefined,
+            cameraEffectId: selectedEffectIdRef.current,
           });
           if (!localRes.ok) {
             return { ok: false, localFrame: null, error: localRes.error };
@@ -948,8 +941,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               source: 'remote_stream',
               mirrored: false,
               boothFilter: filterSelectionRef.current,
-              boothFrameId: selectedFrameIdRef.current,
-              frameAssetCache: frameAssetCacheRef.current ?? undefined,
+              cameraEffectId: selectedEffectIdRef.current,
             });
             if (remoteRes.ok) {
               remotePreviewFrame = remoteRes.frame;
@@ -1996,13 +1988,18 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   style={{ filter: buildBoothFilterCss(selectedFilterId, filterIntensity) }}
                   className={
                     mediaSnap.cameraEnabled
-                      ? `w-full h-full object-cover ${mirrorLocalPreview ? '-scale-x-100' : ''}`
+                      ? `w-full h-full object-cover ${mirrorLocalPreview ? '-scale-x-100' : ''} ${
+                          selectedEffectId !== 'none' ? 'opacity-0' : ''
+                        }`
                       : 'hidden'
                   }
                 />
-                <BoothFrameOverlay
-                  frameId={selectedFrameId}
-                  assetCache={frameAssetCacheRef.current ?? undefined}
+                <LiveCameraEffectCanvas
+                  videoRef={localVideoRef}
+                  effectId={selectedEffectId}
+                  active={mediaSnap.cameraEnabled}
+                  mirrored={mirrorLocalPreview}
+                  cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
                 />
                 {mediaSnap.cameraEnabled && showFramingGuide && captureSnap ? (
                   <CameraFramingGuide
@@ -2068,11 +2065,18 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   playsInline
                   autoPlay
                   style={{ filter: buildBoothFilterCss(selectedFilterId, filterIntensity) }}
-                  className={remoteVideoTrackCount > 0 ? 'w-full h-full object-cover' : 'hidden'}
+                  className={
+                    remoteVideoTrackCount > 0
+                      ? `w-full h-full object-cover ${selectedEffectId !== 'none' ? 'opacity-0' : ''}`
+                      : 'hidden'
+                  }
                 />
-                <BoothFrameOverlay
-                  frameId={selectedFrameId}
-                  assetCache={frameAssetCacheRef.current ?? undefined}
+                <LiveCameraEffectCanvas
+                  videoRef={remoteVideoRef}
+                  effectId={selectedEffectId}
+                  active={remoteVideoTrackCount > 0}
+                  mirrored={false}
+                  cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
                 />
                 <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
                 {remoteVideoTrackCount === 0 ? (
@@ -2213,7 +2217,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
             </Button>
           </Surface>
 
-          {/* Compact Filters & Frames Selector for Dual Photobooth */}
+          {/* Compact Filters & Effects Selector for Dual Photobooth */}
           <Surface padding="sm" className="space-y-2">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <div
@@ -2238,23 +2242,23 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={deckMode === 'frames'}
-                  onClick={() => setDeckMode('frames')}
+                  aria-selected={deckMode === 'effects'}
+                  onClick={() => setDeckMode('effects')}
                   className={[
                     'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    deckMode === 'frames'
+                    deckMode === 'effects'
                       ? 'bg-surface text-ink shadow-xs'
                       : 'text-muted hover:text-ink',
                   ].join(' ')}
                 >
-                  Frames{selectedFrameId !== 'none' ? ` · ${getBoothFrame(selectedFrameId).shortName}` : ''}
+                  Effects{selectedEffectId !== 'none' ? ` · ${getCameraEffect(selectedEffectId).shortName}` : ''}
                 </button>
               </div>
-              {deckMode === 'frames' ? (
-                <span className="text-[11px] text-muted truncate">
-                  Optional · Sanrio frames
-                </span>
-              ) : null}
+              <span className="text-[11px] text-muted truncate">
+                {deckMode === 'effects'
+                  ? 'Live lens FX · Add frames in Studio'
+                  : 'Add Sanrio frames & stickers in Studio'}
+              </span>
             </div>
             {deckMode === 'filters' ? (
               <BoothFilterStrip
@@ -2265,10 +2269,10 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                 onIntensityChange={setFilterIntensity}
               />
             ) : (
-              <BoothFrameStrip
+              <BoothEffectStrip
                 compact
-                selectedFrameId={selectedFrameId}
-                onSelectFrame={setSelectedFrameId}
+                selectedEffectId={selectedEffectId}
+                onSelectEffect={setSelectedEffectId}
               />
             )}
           </Surface>
@@ -2302,9 +2306,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               isDarkroom={isDarkroom}
               dualSplit={dualSplit}
               onDualSplitChange={setDualSplit}
-              boothFrameId={selectedFrameId}
+              boothFrameId="none"
               boothFilterId={selectedFilterId}
-              frameAssetCache={frameAssetCacheRef.current ?? undefined}
               onEnableCameraClick={() => void handleToggleCamera()}
               onOpenInStudio={() => {
                 const payload = buildStudioPayloadFromCapture({
@@ -2317,7 +2320,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   coParticipantUserId: session.peer.userId,
                   darkroomDefault: isDarkroom,
                   boothFilterId: selectedFilterId,
-                  boothFrameId: selectedFrameId,
+                  boothFrameId: 'none',
                 });
                 if (payload) {
                   const id = saveStudioHandoffSession(payload);

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -22,6 +23,7 @@ import {
   signOut,
 } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/runtime-config';
+import { isRetryableSyncError, withRetry } from '../lib/resilience';
 import { clearMediaCache } from '../lib/media-cache';
 import { clearQueryCache } from '../lib/query-cache';
 import type { BoothModeId, ConnectionIntent } from '../lib/validation';
@@ -129,6 +131,7 @@ interface AuthContextValue {
   accountBundle: AccountBundle | null;
   authLoading: boolean;
   syncError: string | null;
+  syncStatusMessage: string | null;
   signInWithGoogle: () => Promise<AccountBundle | null>;
   signInWithEmail: (email: string, password: string) => Promise<AccountBundle>;
   registerWithEmail: (email: string, password: string) => Promise<AccountBundle>;
@@ -141,9 +144,11 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const TOKEN_FETCH_TIMEOUT_MS = 10_000;
+const TOKEN_FETCH_TIMEOUT_MS = 12_000;
 const API_FETCH_TIMEOUT_MS = 15_000;
-const AUTH_INIT_WATCHDOG_MS = 8_000;
+const ACCOUNT_SYNC_TIMEOUT_MS = 25_000;
+const ACCOUNT_SYNC_MAX_ATTEMPTS = 3;
+const AUTH_INIT_WATCHDOG_MS = 10_000;
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -166,7 +171,8 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: st
 async function performAuthorizedFetch<T>(
   user: FirebaseUser | null,
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  options?: { timeoutMs?: number }
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (user) {
@@ -194,10 +200,11 @@ async function performAuthorizedFetch<T>(
     }
   }
 
+  const timeoutMs = options?.timeoutMs ?? API_FETCH_TIMEOUT_MS;
   const timeoutId = window.setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, API_FETCH_TIMEOUT_MS);
+  }, timeoutMs);
 
   let response: Response;
   try {
@@ -247,14 +254,71 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accountBundle, setAccountBundle] = useState<AccountBundle | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncStatusMessage, setSyncStatusMessage] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const inFlightSyncRef = useRef<{ uid: string; promise: Promise<AccountBundle> } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  /**
+   * Synchronizes the authenticated Firebase user with the backend database.
+   * - Deduplicates concurrent sync calls for the same user (e.g. signIn + onIdTokenChanged).
+   * - Automatically retries transient cold-start timeouts / 502 / 503 / 504 responses so
+   *   scale-to-zero database or server wake-ups recover smoothly without flashing an error.
+   */
   const syncWithBackend = useCallback(async (user: FirebaseUser): Promise<AccountBundle> => {
-    const bundle = await performAuthorizedFetch<AccountBundle>(user, '/api/auth/sync', {
-      method: 'POST',
-    });
-    setAccountBundle(bundle);
-    setSyncError(null);
-    return bundle;
+    const existing = inFlightSyncRef.current;
+    if (existing && existing.uid === user.uid) {
+      return existing.promise;
+    }
+
+    const runSync = withRetry(
+      () =>
+        performAuthorizedFetch<AccountBundle>(
+          user,
+          '/api/auth/sync',
+          { method: 'POST' },
+          { timeoutMs: ACCOUNT_SYNC_TIMEOUT_MS }
+        ),
+      {
+        maxAttempts: ACCOUNT_SYNC_MAX_ATTEMPTS,
+        baseDelayMs: 1_000,
+        maxDelayMs: 3_000,
+        shouldRetry: (err) => isRetryableSyncError(err),
+        isCancelled: () =>
+          !mountedRef.current || (auth.currentUser !== null && auth.currentUser.uid !== user.uid),
+        onRetry: (_err, nextAttempt) => {
+          if (!mountedRef.current) return;
+          setSyncStatusMessage(
+            nextAttempt === 2
+              ? 'Waking up the server… retrying sync automatically.'
+              : 'Still connecting to the server… one more moment.'
+          );
+        },
+      }
+    )
+      .then((bundle) => {
+        if (mountedRef.current && (!auth.currentUser || auth.currentUser.uid === user.uid)) {
+          setAccountBundle(bundle);
+          setSyncError(null);
+          setSyncStatusMessage(null);
+        }
+        return bundle;
+      })
+      .finally(() => {
+        if (inFlightSyncRef.current?.promise === runSync) {
+          inFlightSyncRef.current = null;
+        }
+      });
+
+    inFlightSyncRef.current = { uid: user.uid, promise: runSync };
+    return runSync;
   }, []);
 
   useEffect(() => {
@@ -285,8 +349,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
     }
 
-    // Watchdog guarantees the UI never stays permanently stuck on the loading screen
-    // if browser storage or Firebase Auth initialization stalls in a restricted iframe.
+    // Watchdog guards ONLY against Firebase Auth never firing onIdTokenChanged inside
+    // restricted iframes—it is cancelled immediately once onIdTokenChanged fires so cold-start
+    // backend syncs are never prematurely interrupted.
     const watchdogTimer = window.setTimeout(() => {
       if (!active || initialResolved) return;
       const fallbackUser = auth.currentUser;
@@ -301,35 +366,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, AUTH_INIT_WATCHDOG_MS);
 
     const unsubscribe = onIdTokenChanged(auth, async (user) => {
+      window.clearTimeout(watchdogTimer);
       if (!active) return;
       setFirebaseUser(user);
 
       if (!user) {
+        inFlightSyncRef.current = null;
         clearMediaCache();
         clearQueryCache();
         setAccountBundle(null);
         setSyncError(null);
-        window.clearTimeout(watchdogTimer);
+        setSyncStatusMessage(null);
         markInitialized();
         return;
       }
 
       try {
-        const bundle = await performAuthorizedFetch<AccountBundle>(user, '/api/auth/sync', {
-          method: 'POST',
-        });
-        if (!active) return;
-        setAccountBundle(bundle);
-        setSyncError(null);
+        await syncWithBackend(user);
       } catch (err) {
         if (!active) return;
+        setSyncStatusMessage(null);
         const message =
           err instanceof Error
             ? err.message
             : 'Unable to synchronize your account with the server.';
         setSyncError(message);
       } finally {
-        window.clearTimeout(watchdogTimer);
         markInitialized();
       }
     });
@@ -339,7 +401,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(watchdogTimer);
       unsubscribe();
     };
-  }, []);
+  }, [syncWithBackend]);
 
   const apiFetch = useCallback(
     async <T,>(path: string, init?: RequestInit): Promise<T> => {
@@ -352,24 +414,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshAccount = useCallback(async (): Promise<AccountBundle | null> => {
     const currentUser = auth.currentUser ?? firebaseUser;
     if (!currentUser) {
+      inFlightSyncRef.current = null;
       setAccountBundle(null);
       setSyncError(null);
+      setSyncStatusMessage(null);
       return null;
     }
+    setSyncError(null);
     try {
-      const bundle = await performAuthorizedFetch<AccountBundle>(currentUser, '/api/auth/sync', {
-        method: 'POST',
-      });
-      setAccountBundle(bundle);
-      setSyncError(null);
-      return bundle;
+      return await syncWithBackend(currentUser);
     } catch (err) {
+      setSyncStatusMessage(null);
       const message =
         err instanceof Error ? err.message : 'Unable to synchronize your account with the server.';
       setSyncError(message);
       return null;
     }
-  }, [firebaseUser]);
+  }, [firebaseUser, syncWithBackend]);
 
   const signInWithGoogle = useCallback(async (): Promise<AccountBundle | null> => {
     try {
@@ -434,11 +495,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async (): Promise<void> => {
+    inFlightSyncRef.current = null;
     clearMediaCache();
     clearQueryCache();
     await signOut(auth);
     setAccountBundle(null);
     setSyncError(null);
+    setSyncStatusMessage(null);
   }, []);
 
   const value = useMemo<AuthContextValue>(
@@ -447,6 +510,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accountBundle,
       authLoading,
       syncError,
+      syncStatusMessage,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
@@ -461,6 +525,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accountBundle,
       authLoading,
       syncError,
+      syncStatusMessage,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,

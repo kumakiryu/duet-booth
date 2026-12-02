@@ -10,6 +10,11 @@ import {
   type BoothFrameId,
   type FrameAssetCache,
 } from './booth-frames';
+import {
+  applyCameraEffectToCanvas,
+  getCameraEffect,
+  type CameraEffectId,
+} from './camera-effects';
 import { renderVirtualStudioFrame } from '../virtual-studio/renderer';
 import type { VirtualStudioConfig } from '../virtual-studio/types';
 
@@ -30,6 +35,7 @@ export interface CaptureFrameOptions {
   readonly maxDimension?: number;
   readonly boothFilter?: BoothFilterSelection | null;
   readonly boothFrameId?: BoothFrameId | null;
+  readonly cameraEffectId?: CameraEffectId | null;
   readonly frameAssetCache?: FrameAssetCache;
   readonly virtualStudio?: VirtualStudioConfig | null;
 }
@@ -248,6 +254,11 @@ export class PhotoCaptureService {
         config: options.virtualStudio ?? null,
       });
 
+      const activeEffect = getCameraEffect(options.cameraEffectId);
+      if (activeEffect.id !== 'none') {
+        applyCameraEffectToCanvas(ctx, targetW, targetH, activeEffect.id);
+      }
+
       if (
         options.boothFilter &&
         options.boothFilter.id !== 'original' &&
@@ -303,6 +314,7 @@ export class PhotoCaptureService {
           mirrored: Boolean(options.mirrored),
           unframedBlob,
           boothFrameId: activeFrame.id,
+          cameraEffectId: activeEffect.id,
         },
       };
     } catch (err) {

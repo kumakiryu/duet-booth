@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, withDbRetry } from './index.ts';
 import {
   blocks,
   interests,
@@ -125,22 +125,23 @@ export async function upsertUserFromAuth(
   options?: { emailVerified?: boolean }
 ) {
   try {
-    const normalizedEmail = email.trim().toLowerCase();
-    const bootstrapAdmins = parseBootstrapAdminEmails(process.env.ADMIN_BOOTSTRAP_EMAILS);
-    const emailVerified = options?.emailVerified === true;
-    const shouldBootstrapAdmin = emailVerified && bootstrapAdmins.has(normalizedEmail);
+    return await withDbRetry(async () => {
+      const normalizedEmail = email.trim().toLowerCase();
+      const bootstrapAdmins = parseBootstrapAdminEmails(process.env.ADMIN_BOOTSTRAP_EMAILS);
+      const emailVerified = options?.emailVerified === true;
+      const shouldBootstrapAdmin = emailVerified && bootstrapAdmins.has(normalizedEmail);
 
-    const now = new Date();
-    const [existing] = await db
-      .select()
-      .from(users)
-      .where(eq(users.authUid, authUid))
-      .limit(1);
+      const now = new Date();
+      const [existing] = await db
+        .select()
+        .from(users)
+        .where(eq(users.authUid, authUid))
+        .limit(1);
 
-    let user = existing;
-    let bootstrappedReason: 'initial_insert' | 'promoted_from_member' | null = null;
+      let user = existing;
+      let bootstrappedReason: 'initial_insert' | 'promoted_from_member' | null = null;
 
-    if (!existing) {
+      if (!existing) {
       const inserted = await db
         .insert(users)
         .values({
@@ -231,12 +232,17 @@ export async function upsertUserFromAuth(
       }
     }
 
-    await db
-      .insert(privacyPreferences)
-      .values({ userId: user.id })
-      .onConflictDoNothing({ target: privacyPreferences.userId });
+      // Ensure default privacy row only when creating a new user; getAccountBundle self-heals
+      // if a legacy row is ever missing, avoiding an unnecessary write on every API request.
+      if (!existing) {
+        await db
+          .insert(privacyPreferences)
+          .values({ userId: user.id })
+          .onConflictDoNothing({ target: privacyPreferences.userId });
+      }
 
-    return user;
+      return user;
+    });
   } catch (error) {
     wrapDbError('Failed to upsert authenticated user:', error);
   }
@@ -253,8 +259,9 @@ export async function getUserById(userId: string) {
 
 export async function getAccountBundle(userId: string): Promise<AccountBundle> {
   try {
-    const [[userRow], [profileRow], [existingPrivacyRow], selectedInterests, blockedRows] =
-      await Promise.all([
+    return await withDbRetry(async () => {
+      const [[userRow], [profileRow], [existingPrivacyRow], selectedInterests, blockedRows] =
+        await Promise.all([
         db.select().from(users).where(eq(users.id, userId)).limit(1),
         db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1),
         db
@@ -341,8 +348,9 @@ export async function getAccountBundle(userId: string): Promise<AccountBundle> {
         activityNotificationsEnabled: privacyRow.activityNotificationsEnabled,
         updatedAt: privacyRow.updatedAt.toISOString(),
       },
-      blockedCount: blockedRows.length,
-    };
+        blockedCount: blockedRows.length,
+      };
+    });
   } catch (error) {
     wrapDbError('Failed to load account bundle:', error);
   }

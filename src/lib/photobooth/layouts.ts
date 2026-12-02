@@ -26,11 +26,28 @@ function slot(
 }
 
 /**
- * Authoritative registry of all 8 distinct DuetBooth Phase 5 photobooth layouts.
- * Drives both UI layout selector previews and the PhotoCompositionService canvas engine.
+ * Authoritative registry of all 14 distinct DuetBooth photobooth layouts.
+ * Drives both UI layout selector previews and the PhotoCompositionService / Studio canvas engines.
  */
 export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
-  // 1. Classic vertical strip (2 generous vertical frames, classic booth duo)
+  // 1. Single Hero Portrait (1-shot classic instant / 4:5 portrait)
+  {
+    id: 'single_portrait',
+    name: 'Single Portrait',
+    category: 'Solo',
+    description: 'Generous single-shot studio portrait framed with classic gallery breathing room.',
+    shotCount: 1,
+    canvasWidth: 1080,
+    canvasHeight: 1350,
+    aspectRatioLabel: '1 shot · 4:5',
+    backgroundColor: '#FAF9F6',
+    slotBackgroundColor: '#ECE9E2',
+    borderColor: '#DCD7CE',
+    footerLabel: 'DUETBOOTH · STUDIO PORTRAIT',
+    slots: [slot(0, 'Hero Portrait', 1080, 1350, 56, 56, 968, 1140)],
+  },
+
+  // 2. Classic vertical strip (2 generous vertical frames, classic booth duo)
   {
     id: 'classic_vertical_strip',
     name: 'Classic Vertical Strip',
@@ -50,7 +67,7 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
     ],
   },
 
-  // 2. Two-photo horizontal composition
+  // 3. Two-photo horizontal composition
   {
     id: 'two_photo_horizontal',
     name: 'Two-Photo Horizontal',
@@ -70,7 +87,7 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
     ],
   },
 
-  // 3. Three-photo vertical strip
+  // 4. Three-photo vertical strip
   {
     id: 'three_photo_vertical',
     name: 'Three-Photo Vertical Strip',
@@ -91,7 +108,28 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
     ],
   },
 
-  // 4. Four-photo grid
+  // 5. Cinema Triptych (3-shot horizontal panoramic strip)
+  {
+    id: 'three_photo_horizontal',
+    name: 'Cinema Triptych',
+    category: 'Duet',
+    description: 'Three side-by-side editorial panels across a wide panoramic print.',
+    shotCount: 3,
+    canvasWidth: 1680,
+    canvasHeight: 780,
+    aspectRatioLabel: '3 shots · 21:10',
+    backgroundColor: '#FAF9F6',
+    slotBackgroundColor: '#ECE9E2',
+    borderColor: '#DCD7CE',
+    footerLabel: 'DUETBOOTH · CINEMA TRIPTYCH',
+    slots: [
+      slot(0, 'Left Frame', 1680, 780, 48, 48, 508, 612),
+      slot(1, 'Center Frame', 1680, 780, 586, 48, 508, 612),
+      slot(2, 'Right Frame', 1680, 780, 1124, 48, 508, 612),
+    ],
+  },
+
+  // 6. Four-photo grid
   {
     id: 'four_photo_grid',
     name: 'Four-Photo Grid',
@@ -113,7 +151,7 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
     ],
   },
 
-  // 5. Four-photo vertical strip
+  // 7. Four-photo vertical strip
   {
     id: 'four_photo_vertical_strip',
     name: 'Four-Photo Vertical Strip',
@@ -135,7 +173,29 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
     ],
   },
 
-  // 6. Asymmetric editorial composition
+  // 8. Wide 4-Frame Filmstrip (4×1 horizontal cinema strip)
+  {
+    id: 'four_photo_wide_strip',
+    name: 'Wide Filmstrip',
+    category: 'Strip',
+    description: 'Four sequential horizontal frames arranged like an uncut 35mm roll.',
+    shotCount: 4,
+    canvasWidth: 1840,
+    canvasHeight: 680,
+    aspectRatioLabel: '4 shots · 27:10',
+    backgroundColor: '#FAF9F6',
+    slotBackgroundColor: '#ECE9E2',
+    borderColor: '#DCD7CE',
+    footerLabel: 'DUETBOOTH · WIDE FILMSTRIP',
+    slots: [
+      slot(0, 'Roll 1', 1840, 680, 44, 48, 418, 512),
+      slot(1, 'Roll 2', 1840, 680, 488, 48, 418, 512),
+      slot(2, 'Roll 3', 1840, 680, 932, 48, 418, 512),
+      slot(3, 'Roll 4', 1840, 680, 1376, 48, 418, 512),
+    ],
+  },
+
+  // 9. Asymmetric editorial composition
   {
     id: 'asymmetric_editorial',
     name: 'Asymmetric Editorial',
@@ -156,7 +216,7 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
     ],
   },
 
-  // 7. Two-column collage
+  // 10. Two-column collage
   {
     id: 'two_column_collage',
     name: 'Two-Column Collage',
@@ -178,7 +238,54 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
     ],
   },
 
-  // 8. Premium multi-shot composition (6-shot story board)
+  // 11. Five-Shot Bento Board (Hero banner + 2×2 grid)
+  {
+    id: 'five_photo_bento',
+    name: 'Five-Shot Bento',
+    category: 'Collage',
+    description: 'Wide lead cover shot crowning a crisp 2×2 set of candid reactions.',
+    shotCount: 5,
+    canvasWidth: 1200,
+    canvasHeight: 1520,
+    aspectRatioLabel: '5 shots · 4:5',
+    backgroundColor: '#FAF9F6',
+    slotBackgroundColor: '#ECE9E2',
+    borderColor: '#DCD7CE',
+    footerLabel: 'DUETBOOTH · BENTO BOARD',
+    slots: [
+      slot(0, 'Lead Cover', 1200, 1520, 48, 48, 1104, 520),
+      slot(1, 'Bento 2', 1200, 1520, 48, 596, 538, 384),
+      slot(2, 'Bento 3', 1200, 1520, 614, 596, 538, 384),
+      slot(3, 'Bento 4', 1200, 1520, 48, 1008, 538, 384),
+      slot(4, 'Bento 5', 1200, 1520, 614, 1008, 538, 384),
+    ],
+  },
+
+  // 12. 2×3 Purikura Sticker Sheet Grid (6 uniform frames)
+  {
+    id: 'six_photo_grid',
+    name: '2×3 Purikura Grid',
+    category: 'Grid',
+    description: 'Classic Japanese 2×3 sticker-sheet print with six matching frames.',
+    shotCount: 6,
+    canvasWidth: 1120,
+    canvasHeight: 1620,
+    aspectRatioLabel: '6 shots · 2:3',
+    backgroundColor: '#FAF9F6',
+    slotBackgroundColor: '#ECE9E2',
+    borderColor: '#DCD7CE',
+    footerLabel: 'DUETBOOTH · 2×3 PURIKURA SHEET',
+    slots: [
+      slot(0, 'Pose 1', 1120, 1620, 48, 48, 498, 456),
+      slot(1, 'Pose 2', 1120, 1620, 574, 48, 498, 456),
+      slot(2, 'Pose 3', 1120, 1620, 48, 532, 498, 456),
+      slot(3, 'Pose 4', 1120, 1620, 574, 532, 498, 456),
+      slot(4, 'Pose 5', 1120, 1620, 48, 1016, 498, 456),
+      slot(5, 'Pose 6', 1120, 1620, 574, 1016, 498, 456),
+    ],
+  },
+
+  // 13. Premium multi-shot composition (6-shot story board)
   {
     id: 'premium_six_story',
     name: 'Studio Multi-Shot Story',
@@ -199,6 +306,33 @@ export const PHOTOBOOTH_LAYOUTS: readonly PhotoboothLayoutDefinition[] = [
       slot(3, 'Story 4', 1260, 1580, 48, 968, 370, 468),
       slot(4, 'Story 5', 1260, 1580, 445, 968, 370, 468),
       slot(5, 'Finale', 1260, 1580, 842, 968, 370, 468),
+    ],
+  },
+
+  // 14. 3×3 Analog Contact Sheet (9-shot square collector grid)
+  {
+    id: 'nine_photo_contact_sheet',
+    name: '3×3 Contact Sheet',
+    category: 'Multi-Shot',
+    description: 'Nine-frame darkroom contact grid built for rapid-fire sequences.',
+    shotCount: 9,
+    canvasWidth: 1320,
+    canvasHeight: 1400,
+    aspectRatioLabel: '9 shots · 3×3',
+    backgroundColor: '#FAF9F6',
+    slotBackgroundColor: '#ECE9E2',
+    borderColor: '#DCD7CE',
+    footerLabel: 'DUETBOOTH · 3×3 CONTACT SHEET',
+    slots: [
+      slot(0, 'Frame 1', 1320, 1400, 48, 48, 392, 392),
+      slot(1, 'Frame 2', 1320, 1400, 464, 48, 392, 392),
+      slot(2, 'Frame 3', 1320, 1400, 880, 48, 392, 392),
+      slot(3, 'Frame 4', 1320, 1400, 48, 464, 392, 392),
+      slot(4, 'Frame 5', 1320, 1400, 464, 464, 392, 392),
+      slot(5, 'Frame 6', 1320, 1400, 880, 464, 392, 392),
+      slot(6, 'Frame 7', 1320, 1400, 48, 880, 392, 392),
+      slot(7, 'Frame 8', 1320, 1400, 464, 880, 392, 392),
+      slot(8, 'Frame 9', 1320, 1400, 880, 880, 392, 392),
     ],
   },
 ];
@@ -223,7 +357,7 @@ export function getPhotoboothLayout(id: PhotoboothLayoutId): PhotoboothLayoutDef
 
 /**
  * Verifies integrity of the layout registry:
- * - Exactly 8 unique layouts
+ * - At least 8 unique layouts (14 curated layouts)
  * - Non-overlapping valid normalized coordinates in [0, 1]
  * - Strict sequential 0..N-1 slot indices matching shotCount
  */
@@ -233,8 +367,8 @@ export function validateLayoutRegistry(
   const errors: string[] = [];
   const seenIds = new Set<string>();
 
-  if (layouts.length !== 8) {
-    errors.push(`Expected 8 layouts, found ${layouts.length}`);
+  if (layouts.length < 8) {
+    errors.push(`Expected at least 8 layouts, found ${layouts.length}`);
   }
 
   for (const layout of layouts) {

@@ -166,19 +166,26 @@ test('computeNonStretchingOverlayRect and computeAspectSafeFramePlacement preser
   assert.equal(r2.sx, 0);
   assert.ok(r2.sy > 0);
 
-  // Normal aspect match (450x300 Hello Kitty on 536x536 square slot): fills whole slot without clipping characters
-  const pSquare = computeAspectSafeFramePlacement(450, 300, 20, 30, 536, 536);
-  assert.equal(pSquare.dx, 20);
-  assert.equal(pSquare.dy, 30);
-  assert.equal(pSquare.dw, 536);
-  assert.equal(pSquare.dh, 536);
-  assert.equal(pSquare.hasOuterMargins, false);
+  // Close aspect match (450x300 3:2 Hello Kitty on 600x420 1.43:1 slot): fills slot cleanly
+  const pMatch = computeAspectSafeFramePlacement(450, 300, 20, 30, 600, 420);
+  assert.equal(pMatch.dx, 20);
+  assert.equal(pMatch.dy, 30);
+  assert.equal(pMatch.dw, 600);
+  assert.equal(pMatch.dh, 420);
+  assert.equal(pMatch.hasOuterMargins, false);
 
-  // Extreme aspect mismatch (236x360 portrait Kuromi on 1280x720 wide 16:9 webcam): caps stretch & centers
+  // Mismatched aspect (450x300 landscape Hello Kitty on 536x536 square slot): preserves proportions with clean mat margins
+  const pSquare = computeAspectSafeFramePlacement(450, 300, 20, 30, 536, 536);
+  assert.equal(pSquare.hasOuterMargins, true);
+  assert.equal(pSquare.dw, 536);
+  assert.ok(pSquare.dh < 536 && pSquare.dh > 340);
+  assert.ok(pSquare.dy > 30);
+
+  // Extreme aspect mismatch (236x360 portrait Kuromi on 1280x720 wide 16:9 slot): preserves portrait proportions & centers
   const pWide = computeAspectSafeFramePlacement(236, 360, 0, 0, 1280, 720);
   assert.equal(pWide.hasOuterMargins, true);
   assert.equal(pWide.dh, 720);
-  assert.ok(pWide.dw < 1280 && pWide.dw > 600);
+  assert.ok(pWide.dw < 600 && pWide.dw > 450);
   assert.ok(pWide.dx > 0);
 });
 

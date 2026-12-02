@@ -113,21 +113,27 @@ describe('Capture State Machine', () => {
 // 2. Layout Registry & Composition Math Tests
 // ============================================================================
 describe('Photobooth Layout Registry & Composition Planning', () => {
-  it('validates all 8 layouts with exact slot counts, bounds, and explicit ordering', () => {
-    assert.equal(PHOTOBOOTH_LAYOUTS.length, 8);
+  it('validates all 14 layouts with exact slot counts, bounds, and explicit ordering', () => {
+    assert.equal(PHOTOBOOTH_LAYOUTS.length, 14);
     const validation = validateLayoutRegistry();
     assert.equal(validation.valid, true);
     assert.deepEqual(validation.errors, []);
 
     const expectedCounts: Record<string, number> = {
+      single_portrait: 1,
       classic_vertical_strip: 2,
       two_photo_horizontal: 2,
       three_photo_vertical: 3,
+      three_photo_horizontal: 3,
       four_photo_grid: 4,
       four_photo_vertical_strip: 4,
+      four_photo_wide_strip: 4,
       asymmetric_editorial: 3,
       two_column_collage: 4,
+      five_photo_bento: 5,
+      six_photo_grid: 6,
       premium_six_story: 6,
+      nine_photo_contact_sheet: 9,
     };
 
     for (const [id, count] of Object.entries(expectedCounts)) {

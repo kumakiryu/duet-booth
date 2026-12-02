@@ -53,17 +53,16 @@ import {
   type BoothFilterId,
 } from '../lib/photobooth/booth-filters';
 import {
-  DEFAULT_BOOTH_FRAME_ID,
-  FrameAssetCache,
-  getBoothFrame,
-  type BoothFrameId,
-} from '../lib/photobooth/booth-frames';
+  DEFAULT_CAMERA_EFFECT_ID,
+  getCameraEffect,
+  type CameraEffectId,
+} from '../lib/photobooth/camera-effects';
 import { LayoutPreviewGraphic } from '../components/photobooth/LayoutPreviewGraphic';
 import { PhotoboothCapturePanel } from '../components/photobooth/PhotoboothCapturePanel';
 import { CameraFramingGuide } from '../components/photobooth/CameraFramingGuide';
 import { BoothFilterStrip } from '../components/photobooth/BoothFilterStrip';
-import { BoothFrameStrip } from '../components/photobooth/BoothFrameStrip';
-import { BoothFrameOverlay } from '../components/photobooth/BoothFrameOverlay';
+import { BoothEffectStrip } from '../components/photobooth/BoothEffectStrip';
+import { LiveCameraEffectCanvas } from '../components/photobooth/LiveCameraEffectCanvas';
 import {
   BoothLayoutPicker,
   getShortLayoutName,
@@ -522,18 +521,13 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
     photoCompositionRef.current = new PhotoCompositionService(photoRegistryRef.current);
   }
 
-  const frameAssetCacheRef = useRef<FrameAssetCache | null>(null);
-  if (!frameAssetCacheRef.current) {
-    frameAssetCacheRef.current = new FrameAssetCache(8);
-  }
-
   const [cameraSnap, setCameraSnap] = useState<CameraDeviceSnapshot>(() =>
     cameraManagerRef.current!.getSnapshot()
   );
   const [selectedFilterId, setSelectedFilterId] = useState<BoothFilterId>(DEFAULT_BOOTH_FILTER_ID);
   const [filterIntensity, setFilterIntensity] = useState<number>(DEFAULT_BOOTH_FILTER_INTENSITY);
-  const [selectedFrameId, setSelectedFrameId] = useState<BoothFrameId>(DEFAULT_BOOTH_FRAME_ID);
-  const [deckMode, setDeckMode] = useState<'filters' | 'frames'>('filters');
+  const [selectedEffectId, setSelectedEffectId] = useState<CameraEffectId>(DEFAULT_CAMERA_EFFECT_ID);
+  const [deckMode, setDeckMode] = useState<'filters' | 'effects'>('filters');
   const [mirrored, setMirrored] = useState(true);
   const [showFramingGuide, setShowFramingGuide] = useState(false);
   const [busyCamera, setBusyCamera] = useState(false);
@@ -545,8 +539,8 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
   const filterSelectionRef = useRef({ id: selectedFilterId, intensity: filterIntensity });
   filterSelectionRef.current = { id: selectedFilterId, intensity: filterIntensity };
 
-  const selectedFrameIdRef = useRef<BoothFrameId>(selectedFrameId);
-  selectedFrameIdRef.current = selectedFrameId;
+  const selectedEffectIdRef = useRef<CameraEffectId>(selectedEffectId);
+  selectedEffectIdRef.current = selectedEffectId;
 
   const coordinatorRef = useRef<SyncCaptureCoordinator | null>(null);
   if (!coordinatorRef.current) {
@@ -567,8 +561,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
           mirrored: mirroredRef.current,
           permissionGranted: ctrl.getSnapshot().cameraPermission === 'granted',
           boothFilter: filterSelectionRef.current,
-          boothFrameId: selectedFrameIdRef.current,
-          frameAssetCache: frameAssetCacheRef.current ?? undefined,
+          cameraEffectId: selectedEffectIdRef.current,
         });
         if (!res.ok) {
           return { ok: false, localFrame: null, error: res.error };
@@ -621,7 +614,6 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
       mgr.stopDeviceMonitoring();
       coord.restartSequence();
       registry.revokeAll();
-      frameAssetCacheRef.current?.dispose();
       ctrl.stopAllTracks();
     };
   }, []);
@@ -747,7 +739,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
   };
 
   const activeFilter = getBoothFilter(selectedFilterId);
-  const activeFrame = getBoothFrame(selectedFrameId);
+  const activeEffect = getCameraEffect(selectedEffectId);
   const liveFilterCss = buildBoothFilterCss(selectedFilterId, filterIntensity);
   const activeLayout = getPhotoboothLayout(captureSnap.layoutId);
 
@@ -760,7 +752,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
     }
     const parts = [getShortLayoutName(captureSnap.layoutId)];
     if (selectedFilterId !== 'original') parts.push(activeFilter.shortName);
-    if (selectedFrameId !== 'none') parts.push(activeFrame.shortName);
+    if (selectedEffectId !== 'none') parts.push(activeEffect.shortName);
     return parts.join(' · ');
   })();
 
@@ -902,15 +894,20 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
                 data-testid="booth-live-video"
                 className={
                   cameraSnap.media.cameraEnabled
-                    ? `w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''}`
+                    ? `w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''} ${
+                        selectedEffectId !== 'none' ? 'opacity-0' : ''
+                      }`
                     : 'hidden'
                 }
               />
 
-              {/* Live Cute Photo Frame Overlay (Matches Final Export 1:1) */}
-              <BoothFrameOverlay
-                frameId={selectedFrameId}
-                assetCache={frameAssetCacheRef.current ?? undefined}
+              {/* Real-Time WebcamToy-Style Live Camera Effect Renderer */}
+              <LiveCameraEffectCanvas
+                videoRef={videoRef}
+                effectId={selectedEffectId}
+                active={cameraSnap.media.cameraEnabled}
+                mirrored={mirrored}
+                cssFilter={liveFilterCss}
               />
 
               {cameraSnap.media.cameraEnabled && showFramingGuide ? (
@@ -921,21 +918,16 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
                 />
               ) : null}
 
-              {/* Subtle active filter/frame readout on live video (centered inside frame when framed so corner ornaments stay unobstructed) */}
+              {/* Subtle active filter/effect readout on live video */}
               {cameraSnap.media.cameraEnabled &&
-              (selectedFilterId !== 'original' || selectedFrameId !== 'none') ? (
+              (selectedFilterId !== 'original' || selectedEffectId !== 'none') ? (
                 <div
-                  className={[
-                    'absolute z-15 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-xs text-white text-xs font-medium pointer-events-none whitespace-nowrap',
-                    selectedFrameId !== 'none'
-                      ? 'top-[8%] left-1/2 -translate-x-1/2'
-                      : 'top-3 left-3',
-                  ].join(' ')}
+                  className="absolute top-3 left-3 z-15 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-xs text-white text-xs font-medium pointer-events-none whitespace-nowrap"
                   data-testid="booth-active-filter-indicator"
                 >
                   {[
                     selectedFilterId !== 'original' ? activeFilter.name : null,
-                    selectedFrameId !== 'none' ? activeFrame.name : null,
+                    selectedEffectId !== 'none' ? activeEffect.name : null,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -979,11 +971,11 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
                   <div className="space-y-0.5">
                     <p className="text-sm font-semibold text-ink">Camera is off</p>
                     <p className="text-xs text-muted">
-                      {selectedFilterId === 'original' && selectedFrameId === 'none'
-                        ? 'Pick a filter or frame, then turn on your camera.'
+                      {selectedFilterId === 'original' && selectedEffectId === 'none'
+                        ? 'Pick a filter or lens effect, then turn on your camera.'
                         : `${[
                             selectedFilterId !== 'original' ? activeFilter.name : null,
-                            selectedFrameId !== 'none' ? activeFrame.name : null,
+                            selectedEffectId !== 'none' ? activeEffect.name : null,
                           ]
                             .filter(Boolean)
                             .join(' · ')} ready — turn on your camera.`}
@@ -1008,7 +1000,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
               className="shrink-0 bg-surface border border-hairline rounded-2xl p-2 sm:p-2.5 space-y-1.5"
               data-testid="booth-capture-deck"
             >
-              {/* Compact Filters / Frames Switcher Row */}
+              {/* Compact Filters / Effects Switcher Row */}
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <div
                   role="tablist"
@@ -1033,28 +1025,32 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={deckMode === 'frames'}
-                    data-testid="booth-tab-frames"
-                    onClick={() => setDeckMode('frames')}
+                    aria-selected={deckMode === 'effects'}
+                    data-testid="booth-tab-effects"
+                    onClick={() => setDeckMode('effects')}
                     className={[
                       'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                      deckMode === 'frames'
+                      deckMode === 'effects'
                         ? 'bg-surface text-ink shadow-xs'
                         : 'text-muted hover:text-ink',
                     ].join(' ')}
                   >
-                    Frames{selectedFrameId !== 'none' ? ` · ${activeFrame.shortName}` : ''}
+                    Effects{selectedEffectId !== 'none' ? ` · ${activeEffect.shortName}` : ''}
                   </button>
                 </div>
 
-                {deckMode === 'frames' ? (
+                {deckMode === 'effects' ? (
                   <span className="text-[11px] text-muted truncate">
-                    Optional · Sanrio frames
+                    Live lens FX · Add frames in Studio
                   </span>
-                ) : null}
+                ) : (
+                  <span className="text-[11px] text-muted truncate hidden sm:inline">
+                    Add Sanrio frames &amp; stickers in Studio
+                  </span>
+                )}
               </div>
 
-              {/* 1. Active Horizontal Carousel (Filters OR Frames) */}
+              {/* 1. Active Horizontal Carousel (Filters OR WebcamToy-style Effects) */}
               {deckMode === 'filters' ? (
                 <BoothFilterStrip
                   compact
@@ -1065,10 +1061,10 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
                   disabled={isCapturingNow}
                 />
               ) : (
-                <BoothFrameStrip
+                <BoothEffectStrip
                   compact
-                  selectedFrameId={selectedFrameId}
-                  onSelectFrame={setSelectedFrameId}
+                  selectedEffectId={selectedEffectId}
+                  onSelectEffect={setSelectedEffectId}
                   disabled={isCapturingNow}
                 />
               )}
@@ -1256,9 +1252,8 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
           localCameraEnabled={cameraSnap.media.cameraEnabled}
           remoteCameraLive={false}
           isDarkroom={isDarkroom}
-          boothFrameId={selectedFrameId}
+          boothFrameId="none"
           boothFilterId={selectedFilterId}
-          frameAssetCache={frameAssetCacheRef.current ?? undefined}
           onEnableCameraClick={() => void handleToggleCamera()}
           onOpenInStudio={() => {
             const payload = buildStudioPayloadFromCapture({
@@ -1268,7 +1263,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
               shots: captureSnap.shots,
               darkroomDefault: isDarkroom,
               boothFilterId: selectedFilterId,
-              boothFrameId: selectedFrameId,
+              boothFrameId: 'none',
             });
             if (payload) {
               const id = saveStudioHandoffSession(payload);

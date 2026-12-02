@@ -14,14 +14,20 @@ interface BoothLayoutPickerProps {
 }
 
 const SHORT_LAYOUT_NAMES: Record<PhotoboothLayoutId, string> = {
+  single_portrait: '1 Portrait',
   classic_vertical_strip: '2 Strip',
   two_photo_horizontal: '2 Side',
   three_photo_vertical: '3 Strip',
+  three_photo_horizontal: '3 Cinema',
   four_photo_grid: '2×2 Grid',
   four_photo_vertical_strip: '4 Strip',
+  four_photo_wide_strip: '4 Wide',
   asymmetric_editorial: '3 Editorial',
   two_column_collage: '4 Collage',
+  five_photo_bento: '5 Bento',
+  six_photo_grid: '2×3 Grid',
   premium_six_story: '6 Story',
+  nine_photo_contact_sheet: '3×3 Sheet',
 };
 
 export function getShortLayoutName(layoutId: PhotoboothLayoutId): string {
@@ -29,7 +35,7 @@ export function getShortLayoutName(layoutId: PhotoboothLayoutId): string {
 }
 
 /**
- * Compact visual layout picker for all 8 photobooth layouts.
+ * Compact visual layout picker for all 14 photobooth layouts.
  * Zero long descriptions: miniature frame geometry + crisp short name + selected ring.
  */
 export function BoothLayoutPicker({
@@ -156,11 +162,13 @@ export function BoothLayoutPicker({
             role="dialog"
             aria-modal="true"
             aria-label="Choose a layout"
-            className="w-full sm:max-w-md bg-surface border-t sm:border border-hairline rounded-t-3xl sm:rounded-2xl p-4 pb-6 space-y-3 shadow-overlay"
+            className="w-full sm:max-w-lg max-h-[82dvh] overflow-y-auto bg-surface border-t sm:border border-hairline rounded-t-3xl sm:rounded-2xl p-4 pb-6 space-y-3 shadow-overlay"
           >
             <div className="w-10 h-1 rounded-full bg-hairline-strong mx-auto sm:hidden" aria-hidden="true" />
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-ink">Choose a layout</h2>
+              <h2 className="font-display text-base font-semibold text-ink">
+                Choose a layout ({PHOTOBOOTH_LAYOUTS.length})
+              </h2>
               <button
                 type="button"
                 aria-label="Close layouts"

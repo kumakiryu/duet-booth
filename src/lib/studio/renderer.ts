@@ -1,6 +1,10 @@
 import { getPhotoboothLayout } from '../photobooth/layouts';
 import { resolveDualSlotSplit } from '../photobooth/composition';
-import { FrameAssetCache, renderBoothFrameOnCanvas } from '../photobooth/booth-frames';
+import {
+  FrameAssetCache,
+  renderBoothFrameOnCanvas,
+  resolveSanrioFramedSlotLayout,
+} from '../photobooth/booth-frames';
 import { computeFrameInsets, getFramePreset } from './frames';
 import { applyColorAndFilterPipeline } from './pixel-processor';
 import { DEFAULT_CROP_TRANSFORM, clampCropTransform } from './recipe';
@@ -232,6 +236,132 @@ function drawFrameBackground(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'strawberry_polka') {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, '#FFF5F8');
+    grad.addColorStop(1, '#FFE8F0');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    const step = Math.max(18, Math.round(34 * scale));
+    const r = Math.max(2.6, 5 * scale);
+    ctx.fillStyle = 'rgba(235, 108, 146, 0.38)';
+    for (let row = 0; row * step < height + step; row++) {
+      const offsetX = row % 2 === 0 ? 0 : step * 0.5;
+      for (let col = -1; col * step < width + step; col++) {
+        ctx.beginPath();
+        ctx.arc(col * step + offsetX, row * step, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'matcha_grid') {
+    ctx.save();
+    ctx.fillStyle = '#F2F8ED';
+    ctx.fillRect(0, 0, width, height);
+    const step = Math.max(14, Math.round(24 * scale));
+    ctx.strokeStyle = 'rgba(122, 166, 106, 0.28)';
+    ctx.lineWidth = Math.max(1, 1.2 * scale);
+    ctx.beginPath();
+    for (let x = 0; x <= width; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+    }
+    for (let y = 0; y <= height; y += step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'dreamy_cloud') {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, '#D4ECFF');
+    grad.addColorStop(0.5, '#EDF7FF');
+    grad.addColorStop(1, '#DCEEFF');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'prism_foil') {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, '#FFD4EA');
+    grad.addColorStop(0.24, '#FFF2C2');
+    grad.addColorStop(0.5, '#CCF7E8');
+    grad.addColorStop(0.75, '#CFE5FF');
+    grad.addColorStop(1, '#EAD1FF');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    // Subtle diagonal iridescent shimmer band
+    const sheen = ctx.createLinearGradient(0, height * 0.15, width, height * 0.85);
+    sheen.addColorStop(0, 'rgba(255,255,255,0)');
+    sheen.addColorStop(0.46, 'rgba(255,255,255,0.42)');
+    sheen.addColorStop(0.54, 'rgba(255,255,255,0.42)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'vintage_postcard') {
+    ctx.save();
+    ctx.fillStyle = '#FAF3E6';
+    ctx.fillRect(0, 0, width, height);
+    // Classic par-avion red & navy diagonal airmail stripes along outer border edge
+    const band = Math.max(8, Math.round(14 * scale));
+    const stripeW = Math.max(12, Math.round(22 * scale));
+    ctx.save();
+    // Clip to outer band ring only
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.rect(band, band, Math.max(0, width - band * 2), Math.max(0, height - band * 2));
+    ctx.clip('evenodd');
+    for (let i = -height; i < width + height; i += stripeW * 2) {
+      ctx.fillStyle = '#C84B47';
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + stripeW * 0.65, 0);
+      ctx.lineTo(i - height + stripeW * 0.65, height);
+      ctx.lineTo(i - height, height);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#2B4872';
+      ctx.beginPath();
+      ctx.moveTo(i + stripeW, 0);
+      ctx.lineTo(i + stripeW * 1.65, 0);
+      ctx.lineTo(i - height + stripeW * 1.65, height);
+      ctx.lineTo(i - height + stripeW, height);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'velvet_burgundy') {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, '#441827');
+    grad.addColorStop(0.5, '#2B0E18');
+    grad.addColorStop(1, '#3D1523');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
   }
 }
 
@@ -398,6 +528,102 @@ function drawFrameChrome(
       ctx.arc(width - insets.right * 0.52, height * frac, dotR, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+  } else if (recipe.frameId === 'strawberry_polka') {
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.42);
+    ctx.save();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(2, 3 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    ctx.strokeStyle = 'rgba(222, 92, 132, 0.65)';
+    ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+    ctx.setLineDash([6 * scale, 4 * scale]);
+    ctx.strokeRect(m + 4 * scale, m + 4 * scale, width - (m + 4 * scale) * 2, height - (m + 4 * scale) * 2);
+    ctx.setLineDash([]);
+    ctx.restore();
+  } else if (recipe.frameId === 'matcha_grid') {
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.4);
+    ctx.save();
+    ctx.strokeStyle = '#6A9459';
+    ctx.lineWidth = Math.max(1.4, 2 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    // Corner botanical dots
+    ctx.fillStyle = '#6A9459';
+    const r = Math.max(2.5, 4 * scale);
+    for (const [cx, cy] of [
+      [m, m],
+      [width - m, m],
+      [m, height - m],
+      [width - m, height - m],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (recipe.frameId === 'dreamy_cloud') {
+    const drawMiniCloud = (cx: number, cy: number, r: number) => {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      ctx.strokeStyle = 'rgba(124, 182, 232, 0.55)';
+      ctx.lineWidth = Math.max(1, 1.3 * scale);
+      ctx.beginPath();
+      ctx.arc(cx - r * 0.65, cy + r * 0.15, r * 0.55, 0, Math.PI * 2);
+      ctx.arc(cx, cy - r * 0.12, r * 0.72, 0, Math.PI * 2);
+      ctx.arc(cx + r * 0.68, cy + r * 0.15, r * 0.52, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+    const r = Math.max(7, Math.min(insets.left, insets.top) * 0.42);
+    drawMiniCloud(insets.left * 0.58, insets.top * 0.55, r);
+    drawMiniCloud(width - insets.right * 0.58, insets.top * 0.55, r * 0.9);
+    drawMiniCloud(insets.left * 0.58, height - insets.bottom * 0.52, r * 0.9);
+    drawMiniCloud(width - insets.right * 0.58, height - insets.bottom * 0.52, r);
+    drawFourPointStar(ctx, width * 0.5, insets.top * 0.48, r * 0.68, '#FFFFFF', '#7CB6E8');
+  } else if (recipe.frameId === 'prism_foil') {
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.38);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = Math.max(1.8, 2.6 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    ctx.strokeStyle = 'rgba(164, 128, 224, 0.45)';
+    ctx.lineWidth = Math.max(1, 1.4 * scale);
+    ctx.strokeRect(m + 4 * scale, m + 4 * scale, width - (m + 4 * scale) * 2, height - (m + 4 * scale) * 2);
+    const starR = Math.max(8, Math.min(insets.left, insets.top) * 0.42);
+    drawFourPointStar(ctx, insets.left * 0.54, insets.top * 0.54, starR, '#FFFFFF', '#B292E6');
+    drawFourPointStar(ctx, width - insets.right * 0.54, height - insets.bottom * 0.48, starR, '#FFFFFF', '#B292E6');
+    ctx.restore();
+  } else if (recipe.frameId === 'vintage_postcard') {
+    const m = Math.max(12, Math.round(18 * scale));
+    ctx.save();
+    ctx.strokeStyle = 'rgba(43, 72, 114, 0.45)';
+    ctx.lineWidth = Math.max(1, 1.4 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    ctx.restore();
+  } else if (recipe.frameId === 'velvet_burgundy') {
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.36);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226, 195, 130, 0.72)';
+    ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    ctx.strokeStyle = 'rgba(226, 195, 130, 0.34)';
+    ctx.lineWidth = Math.max(1, 1.1 * scale);
+    ctx.strokeRect(m + 5 * scale, m + 5 * scale, width - (m + 5 * scale) * 2, height - (m + 5 * scale) * 2);
+    ctx.restore();
+  } else if (
+    recipe.frameId === 'classic_matte' ||
+    recipe.frameId === 'blush_paper' ||
+    recipe.frameId === 'sage_gallery' ||
+    recipe.frameId === 'darkroom_obsidian'
+  ) {
+    // Crisp museum fillet rule along the outer mount for genuine gallery-print finish
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.35);
+    ctx.save();
+    ctx.strokeStyle = frame.accentHex;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = Math.max(1, 1.2 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
     ctx.restore();
   }
 
@@ -633,10 +859,31 @@ export class StudioCanvasRenderer {
       const dw = Math.max(8, Math.round(slot.w * innerW));
       const dh = Math.max(8, Math.round(slot.h * innerH));
 
+      let renderedSanrioPhotocard = false;
+
       if (decoded && (decoded.localImage || decoded.remoteImage) && slotWorkCtx) {
-        slotWorkCanvas.width = dw;
-        slotWorkCanvas.height = dh;
-        slotWorkCtx.clearRect(0, 0, dw, dh);
+        const wantsSanrioFrame =
+          Boolean(recipe.boothFrameId && recipe.boothFrameId !== 'none') &&
+          !session.sourceHasBakedBoothFrame;
+        const sanrioLayout = wantsSanrioFrame
+          ? await resolveSanrioFramedSlotLayout(
+              recipe.boothFrameId,
+              dx,
+              dy,
+              dw,
+              dh,
+              this.frameAssetCache
+            )
+          : null;
+
+        const targetX = sanrioLayout ? sanrioLayout.photoRect.dx : dx;
+        const targetY = sanrioLayout ? sanrioLayout.photoRect.dy : dy;
+        const targetW = sanrioLayout ? sanrioLayout.photoRect.dw : dw;
+        const targetH = sanrioLayout ? sanrioLayout.photoRect.dh : dh;
+
+        slotWorkCanvas.width = targetW;
+        slotWorkCanvas.height = targetH;
+        slotWorkCtx.clearRect(0, 0, targetW, targetH);
 
         if (decoded.localImage && decoded.remoteImage) {
           const localAspect =
@@ -645,78 +892,123 @@ export class StudioCanvasRenderer {
           const remoteAspect =
             (decoded.remoteImage.naturalWidth || decoded.remoteImage.width || 16) /
             Math.max(1, decoded.remoteImage.naturalHeight || decoded.remoteImage.height || 9);
-          const splitDir = resolveDualSlotSplit(dw, dh, localAspect, remoteAspect, 'auto');
+          const splitDir = resolveDualSlotSplit(targetW, targetH, localAspect, remoteAspect, 'auto');
           if (splitDir === 'stacked') {
-            const halfH = Math.floor(dh / 2);
-            drawCroppedRotatedCover(slotWorkCtx, decoded.localImage, 0, 0, dw, halfH, slotCrop);
+            const halfH = Math.floor(targetH / 2);
+            drawCroppedRotatedCover(slotWorkCtx, decoded.localImage, 0, 0, targetW, halfH, slotCrop);
             drawCroppedRotatedCover(
               slotWorkCtx,
               decoded.remoteImage,
               0,
               halfH,
-              dw,
-              dh - halfH,
+              targetW,
+              targetH - halfH,
               slotCrop
             );
             slotWorkCtx.fillStyle = frame.backgroundHex;
-            slotWorkCtx.fillRect(0, halfH - 1, dw, 2);
+            slotWorkCtx.fillRect(0, halfH - 1, targetW, 2);
           } else {
-            const halfW = Math.floor(dw / 2);
-            drawCroppedRotatedCover(slotWorkCtx, decoded.localImage, 0, 0, halfW, dh, slotCrop);
+            const halfW = Math.floor(targetW / 2);
+            drawCroppedRotatedCover(slotWorkCtx, decoded.localImage, 0, 0, halfW, targetH, slotCrop);
             drawCroppedRotatedCover(
               slotWorkCtx,
               decoded.remoteImage,
               halfW,
               0,
-              dw - halfW,
-              dh,
+              targetW - halfW,
+              targetH,
               slotCrop
             );
             // Crisp 2px center seam between dual participants
             slotWorkCtx.fillStyle = frame.backgroundHex;
-            slotWorkCtx.fillRect(halfW - 1, 0, 2, dh);
+            slotWorkCtx.fillRect(halfW - 1, 0, 2, targetH);
           }
         } else {
           const onlyImg = decoded.localImage ?? decoded.remoteImage!;
-          drawCroppedRotatedCover(slotWorkCtx, onlyImg, 0, 0, dw, dh, slotCrop);
+          drawCroppedRotatedCover(slotWorkCtx, onlyImg, 0, 0, targetW, targetH, slotCrop);
         }
 
         // Apply real deterministic 8-slider adjustments + 10-preset filter pipeline to slot pixels
-        const imageData = slotWorkCtx.getImageData(0, 0, dw, dh);
+        const imageData = slotWorkCtx.getImageData(0, 0, targetW, targetH);
         applyColorAndFilterPipeline(
           imageData.data,
-          dw,
-          dh,
+          targetW,
+          targetH,
           recipe.adjustments,
           recipe.filterId,
           recipe.filterIntensity
         );
         slotWorkCtx.putImageData(imageData, 0, 0);
 
-        sheetCtx.drawImage(slotWorkCanvas, dx, dy);
+        if (sanrioLayout) {
+          const { frameRect, frame: sanrioDef, image, natW, natH } = sanrioLayout;
+          const minCardSide = Math.min(frameRect.dw, frameRect.dh);
 
-        // Non-destructively overlay optional Sanrio character photo frame on each photo slot
-        if (
-          recipe.boothFrameId &&
-          recipe.boothFrameId !== 'none' &&
-          !session.sourceHasBakedBoothFrame
-        ) {
-          await renderBoothFrameOnCanvas(
-            sheetCtx,
-            recipe.boothFrameId,
-            dx,
-            dy,
-            dw,
-            dh,
-            this.frameAssetCache
+          // Soft photocard drop shadow so the aspect-true Sanrio card floats cleanly on any Output Border
+          sheetCtx.save();
+          sheetCtx.shadowColor = 'rgba(20, 18, 28, 0.14)';
+          sheetCtx.shadowBlur = Math.max(4, Math.round(minCardSide * 0.028));
+          sheetCtx.shadowOffsetX = 0;
+          sheetCtx.shadowOffsetY = Math.max(2, Math.round(minCardSide * 0.01));
+          // Crisp white backing for borderless doodle frames (e.g., Pochacco) so ink outlines stay legible on dark borders
+          sheetCtx.fillStyle = sanrioDef.hasSolidOuterBorder ? sanrioDef.palette.stripBg : '#FFFFFF';
+          sheetCtx.fillRect(targetX, targetY, targetW, targetH);
+          sheetCtx.restore();
+
+          // Draw filtered photo cleanly inside the calibrated inner aperture
+          sheetCtx.drawImage(slotWorkCanvas, targetX, targetY);
+
+          // Draw crisp, unstretched licensed Sanrio transparent-center PNG on top
+          sheetCtx.save();
+          sheetCtx.imageSmoothingEnabled = true;
+          sheetCtx.imageSmoothingQuality = 'high';
+          sheetCtx.drawImage(
+            image,
+            0,
+            0,
+            natW,
+            natH,
+            frameRect.dx,
+            frameRect.dy,
+            frameRect.dw,
+            frameRect.dh
           );
+          sheetCtx.restore();
+
+          // Subtle crisp outer card rule for borderless doodle frames (Pochacco)
+          if (!sanrioDef.hasSolidOuterBorder) {
+            sheetCtx.save();
+            sheetCtx.strokeStyle = sanrioDef.palette.stripBorder;
+            sheetCtx.globalAlpha = 0.65;
+            sheetCtx.lineWidth = Math.max(1.2, minCardSide * 0.005);
+            sheetCtx.strokeRect(targetX, targetY, targetW, targetH);
+            sheetCtx.restore();
+          }
+
+          renderedSanrioPhotocard = true;
+        } else {
+          sheetCtx.drawImage(slotWorkCanvas, dx, dy);
+
+          // Fallback vector frame rendering if licensed image could not load
+          if (wantsSanrioFrame) {
+            await renderBoothFrameOnCanvas(
+              sheetCtx,
+              recipe.boothFrameId,
+              dx,
+              dy,
+              dw,
+              dh,
+              this.frameAssetCache
+            );
+          }
         }
       } else {
         // Graceful empty slot placeholder when switching to a layout requiring more shots
         sheetCtx.fillStyle =
           recipe.frameId === 'darkroom_obsidian' ||
           recipe.frameId === 'film_sprocket' ||
-          recipe.frameId === 'starry_midnight'
+          recipe.frameId === 'starry_midnight' ||
+          recipe.frameId === 'velvet_burgundy'
             ? '#1E1D22'
             : '#EAE4DA';
         sheetCtx.fillRect(dx, dy, dw, dh);
@@ -734,10 +1026,12 @@ export class StudioCanvasRenderer {
         sheetCtx.fillText(`OPEN SLOT ${i + 1}`, dx + dw / 2, dy + dh / 2);
       }
 
-      // Crisp inner hairline border around each photo slot
-      sheetCtx.strokeStyle = frame.slotBorderHex;
-      sheetCtx.lineWidth = Math.max(1, baseWidth / 900);
-      sheetCtx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+      // Crisp inner hairline border around standard unframed photo slots
+      if (!renderedSanrioPhotocard) {
+        sheetCtx.strokeStyle = frame.slotBorderHex;
+        sheetCtx.lineWidth = Math.max(1, baseWidth / 900);
+        sheetCtx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+      }
     }
 
     // 3. Draw frame artwork (35mm sprockets, editorial hairlines, caption line)

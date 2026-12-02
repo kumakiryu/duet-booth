@@ -60,6 +60,13 @@ export interface BoothFrameDefinition {
   readonly licensedAssetUrls: LicensedFrameAssetSet | null;
   /** Whether the frame has a continuous colored outer border band (false for floating-sticker frames like Pochacco). */
   readonly hasSolidOuterBorder?: boolean;
+  /** Fractional inset from the outer PNG rect to the photo window so photos never peek past outer character edges or margins. */
+  readonly photoInset?: {
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+    readonly left: number;
+  };
   readonly palette: BoothFramePalette;
   readonly footerTag: string;
 }
@@ -99,6 +106,7 @@ export const BOOTH_FRAMES: readonly BoothFrameDefinition[] = [
     licensedAssetUrl: '/assets/frames/licensed/hello-kitty.png',
     licensedAssetUrls: null,
     hasSolidOuterBorder: true,
+    photoInset: { top: 0.015, right: 0.015, bottom: 0.015, left: 0.015 },
     palette: {
       outerBorder: '#F48FB1',
       innerTrim: '#FFFDF9',
@@ -121,6 +129,7 @@ export const BOOTH_FRAMES: readonly BoothFrameDefinition[] = [
     licensedAssetUrl: '/assets/frames/licensed/my-melody.png',
     licensedAssetUrls: null,
     hasSolidOuterBorder: true,
+    photoInset: { top: 0.012, right: 0.012, bottom: 0.025, left: 0.012 },
     palette: {
       outerBorder: '#F9B9C3',
       innerTrim: '#FFF9FB',
@@ -143,15 +152,16 @@ export const BOOTH_FRAMES: readonly BoothFrameDefinition[] = [
     licensedAssetUrl: '/assets/frames/licensed/kuromi.png',
     licensedAssetUrls: null,
     hasSolidOuterBorder: true,
+    photoInset: { top: 0.068, right: 0.02, bottom: 0.068, left: 0.02 },
     palette: {
       outerBorder: '#C8B6F6',
-      innerTrim: '#E7D8FF',
-      accent: '#9C6ADE',
-      secondary: '#45355B',
+      innerTrim: '#FBF8FF',
+      accent: '#8E5FD4',
+      secondary: '#EFE7FF',
       highlight: '#FAF5FF',
-      stripBg: '#231B2E',
-      stripBorder: '#7B61A6',
-      stripInk: '#E8D9FF',
+      stripBg: '#F4EEFF',
+      stripBorder: '#C7B2EA',
+      stripInk: '#5B3A8A',
     },
     footerTag: 'KUROMI',
   },
@@ -165,6 +175,7 @@ export const BOOTH_FRAMES: readonly BoothFrameDefinition[] = [
     licensedAssetUrl: '/assets/frames/licensed/cinnamoroll.png',
     licensedAssetUrls: null,
     hasSolidOuterBorder: true,
+    photoInset: { top: 0.012, right: 0.012, bottom: 0.012, left: 0.012 },
     palette: {
       outerBorder: '#9AD6F8',
       innerTrim: '#FFFFFF',
@@ -187,6 +198,7 @@ export const BOOTH_FRAMES: readonly BoothFrameDefinition[] = [
     licensedAssetUrl: '/assets/frames/licensed/pompompurin.png',
     licensedAssetUrls: null,
     hasSolidOuterBorder: true,
+    photoInset: { top: 0.034, right: 0.056, bottom: 0.048, left: 0.056 },
     palette: {
       outerBorder: '#F5B056',
       innerTrim: '#FFFDF5',
@@ -209,6 +221,7 @@ export const BOOTH_FRAMES: readonly BoothFrameDefinition[] = [
     licensedAssetUrl: '/assets/frames/licensed/pochacco.png',
     licensedAssetUrls: null,
     hasSolidOuterBorder: false,
+    photoInset: { top: 0.014, right: 0.014, bottom: 0.014, left: 0.014 },
     palette: {
       outerBorder: '#6FD0B8',
       innerTrim: '#FFFFFF',
@@ -1174,7 +1187,8 @@ export function computeAspectSafeFramePlacement(
   const targetRatio = safeTW / safeTH;
   const ratioDiff = Math.max(assetRatio / targetRatio, targetRatio / assetRatio);
 
-  if (ratioDiff <= 1.65) {
+  // Strict aspect fidelity: allow only gentle <=1.14x flex so Sanrio characters never look warped
+  if (ratioDiff <= 1.14) {
     return {
       dx: targetX,
       dy: targetY,
@@ -1184,27 +1198,27 @@ export function computeAspectSafeFramePlacement(
     };
   }
 
-  // Cap aspect ratio stretch to 1.45x so characters never look squished or cropped
-  const maxStretch = 1.45;
+  // Fit inside the target slot with crisp <=1.08x tolerance and balanced studio matting around edges
+  const maxStretch = 1.08;
   if (targetRatio > assetRatio) {
-    // Target is much wider than the frame asset -> full height, capped width centered horizontally
-    const cappedW = Math.min(safeTW, safeTH * assetRatio * maxStretch);
+    // Target is wider than the character frame (e.g. portrait Kuromi/Pochacco on square/landscape slot)
+    const fittedW = Math.min(safeTW, safeTH * assetRatio * maxStretch);
     return {
-      dx: targetX + (safeTW - cappedW) / 2,
+      dx: targetX + (safeTW - fittedW) / 2,
       dy: targetY,
-      dw: cappedW,
+      dw: fittedW,
       dh: safeTH,
-      hasOuterMargins: cappedW < safeTW - 1,
+      hasOuterMargins: fittedW < safeTW - 1,
     };
   } else {
-    // Target is much taller than the frame asset -> full width, capped height centered vertically
-    const cappedH = Math.min(safeTH, (safeTW / assetRatio) * maxStretch);
+    // Target is taller than the character frame (e.g. landscape Hello Kitty on tall portrait slot)
+    const fittedH = Math.min(safeTH, (safeTW / assetRatio) * maxStretch);
     return {
       dx: targetX,
-      dy: targetY + (safeTH - cappedH) / 2,
+      dy: targetY + (safeTH - fittedH) / 2,
       dw: safeTW,
-      dh: cappedH,
-      hasOuterMargins: cappedH < safeTH - 1,
+      dh: fittedH,
+      hasOuterMargins: fittedH < safeTH - 1,
     };
   }
 }
@@ -1221,12 +1235,89 @@ function getDefaultBrowserFrameCache(): FrameAssetCache | null {
   return sharedBrowserFrameCache;
 }
 
+export interface SanrioFramedSlotLayout {
+  readonly frame: BoothFrameDefinition;
+  readonly image: HTMLImageElement;
+  readonly natW: number;
+  readonly natH: number;
+  /** Exact aspect-true rectangle where the licensed transparent-center PNG frame renders. */
+  readonly frameRect: {
+    readonly dx: number;
+    readonly dy: number;
+    readonly dw: number;
+    readonly dh: number;
+  };
+  /** Exact photo window inside the character frame so photos never bleed outside borders or ears. */
+  readonly photoRect: {
+    readonly dx: number;
+    readonly dy: number;
+    readonly dw: number;
+    readonly dh: number;
+  };
+}
+
 /**
- * Renders the selected frame onto a 2D canvas rectangle `(dx, dy, dw, dh)`.
- * - If the frame has verified licensed transparent PNG artwork (`licensingStatus === 'licensed'`),
- *   loads it through `FrameAssetCache` and draws the full frame aspect-safely without slicing off
- *   corner characters.
- * - Otherwise (or in non-DOM test environments) draws the vector decorative frame fallback cleanly.
+ * Resolves the aspect-true placement of a licensed Sanrio frame AND its inner photo aperture
+ * inside a layout slot `(dx, dy, dw, dh)`. Fitting the photo inside `photoRect` eliminates
+ * letterbox/pillarbox bars and outer photo bleed while keeping every character 100% unstretched.
+ */
+export async function resolveSanrioFramedSlotLayout(
+  frameId: BoothFrameId | string | null | undefined,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  assetCache?: FrameAssetCache
+): Promise<SanrioFramedSlotLayout | null> {
+  const frame = getBoothFrame(frameId);
+  if (frame.id === 'none' || dw <= 0 || dh <= 0) {
+    return null;
+  }
+  const licensedUrl = resolveLicensedFrameAssetUrl(frame, dw, dh);
+  const resolvedCache = assetCache ?? getDefaultBrowserFrameCache();
+  if (!licensedUrl || !resolvedCache) {
+    return null;
+  }
+  const img = await resolvedCache.load(licensedUrl);
+  if (!img || !(img.naturalWidth > 0 || img.width > 0)) {
+    return null;
+  }
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  const placement = computeAspectSafeFramePlacement(natW, natH, dx, dy, dw, dh);
+  const inset = frame.photoInset ?? { top: 0.012, right: 0.012, bottom: 0.012, left: 0.012 };
+
+  const fDx = Math.round(placement.dx);
+  const fDy = Math.round(placement.dy);
+  const fDw = Math.max(8, Math.round(placement.dw));
+  const fDh = Math.max(8, Math.round(placement.dh));
+
+  const pLeft = Math.round(fDw * inset.left);
+  const pRight = Math.round(fDw * inset.right);
+  const pTop = Math.round(fDh * inset.top);
+  const pBottom = Math.round(fDh * inset.bottom);
+
+  return {
+    frame,
+    image: img,
+    natW,
+    natH,
+    frameRect: { dx: fDx, dy: fDy, dw: fDw, dh: fDh },
+    photoRect: {
+      dx: fDx + pLeft,
+      dy: fDy + pTop,
+      dw: Math.max(8, fDw - pLeft - pRight),
+      dh: Math.max(8, fDh - pTop - pBottom),
+    },
+  };
+}
+
+/**
+ * Renders the selected Sanrio character frame onto a 2D canvas rectangle `(dx, dy, dw, dh)`.
+ * - Preserves true character proportions (no squishing/warping) across all 14 layouts.
+ * - When a slot's aspect ratio differs from the frame artwork, fills the outer letterbox/pillarbox
+ *   regions with a cohesive character-matched pastel studio mat and hairline trim so zero raw
+ *   photo pixels bleed awkwardly past the frame border.
  */
 export async function renderBoothFrameOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -1250,25 +1341,58 @@ export async function renderBoothFrameOnCanvas(
       const natW = img.naturalWidth || img.width;
       const natH = img.naturalHeight || img.height;
       const placement = computeAspectSafeFramePlacement(natW, natH, dx, dy, dw, dh);
+      const minSide = Math.min(dw, dh);
+      const hair = Math.max(1, minSide * 0.004);
 
       ctx.save();
       ctx.beginPath();
       ctx.rect(dx, dy, dw, dh);
       ctx.clip();
 
-      // For solid-border frames with extreme aspect mismatch, paint a matching outer trim band
-      // only along the very outer perimeter outside the fitted PNG so edges stay cohesive.
-      if (placement.hasOuterMargins && frame.hasSolidOuterBorder) {
-        const edgeBand = Math.max(4, Math.round(Math.min(dw, dh) * 0.035));
+      // Cohesive pastel collector mat covering ONLY the exterior margins outside the unstretched PNG
+      if (placement.hasOuterMargins) {
+        const leftGap = Math.max(0, placement.dx - dx);
+        const rightGap = Math.max(0, dx + dw - (placement.dx + placement.dw));
+        const topGap = Math.max(0, placement.dy - dy);
+        const bottomGap = Math.max(0, dy + dh - (placement.dy + placement.dh));
+
+        // Base soft pastel paper mat matching the character palette
+        ctx.fillStyle = frame.palette.stripBg;
+        if (leftGap > 0) ctx.fillRect(dx, dy, leftGap + 1, dh);
+        if (rightGap > 0) ctx.fillRect(placement.dx + placement.dw - 1, dy, rightGap + 1, dh);
+        if (topGap > 0) ctx.fillRect(dx, dy, dw, topGap + 1);
+        if (bottomGap > 0) ctx.fillRect(dx, placement.dy + placement.dh - 1, dw, bottomGap + 1);
+
+        // Subtle matching accent tint band along the very outside edge of the slot
+        const trimW = Math.max(3, Math.round(minSide * 0.022));
         ctx.fillStyle = frame.palette.outerBorder;
-        // Top & bottom outer strips
-        ctx.fillRect(dx, dy, dw, edgeBand);
-        ctx.fillRect(dx, dy + dh - edgeBand, dw, edgeBand);
-        // Left & right outer strips
-        ctx.fillRect(dx, dy, edgeBand, dh);
-        ctx.fillRect(dx + dw - edgeBand, dy, edgeBand, dh);
+        ctx.globalAlpha = 0.85;
+        ctx.fillRect(dx, dy, dw, trimW);
+        ctx.fillRect(dx, dy + dh - trimW, dw, trimW);
+        ctx.fillRect(dx, dy, trimW, dh);
+        ctx.fillRect(dx + dw - trimW, dy, trimW, dh);
+        ctx.globalAlpha = 1;
+
+        // Crisp hairline divider framing the character print window inside the mat
+        ctx.strokeStyle = frame.palette.outerBorder;
+        ctx.lineWidth = hair * 1.3;
+        ctx.strokeRect(placement.dx, placement.dy, placement.dw, placement.dh);
+      } else if (!frame.hasSolidOuterBorder) {
+        // Subtle crisp studio trim for borderless doodle frames (e.g., Pochacco)
+        ctx.strokeStyle = frame.palette.stripBorder;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = Math.max(2, minSide * 0.012);
+        ctx.strokeRect(
+          dx + ctx.lineWidth / 2,
+          dy + ctx.lineWidth / 2,
+          dw - ctx.lineWidth,
+          dh - ctx.lineWidth
+        );
+        ctx.globalAlpha = 1;
       }
 
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(
         img,
         0,

@@ -263,13 +263,13 @@ function SyncRecoveryGate({ message }: { message: string | null }) {
 
 function ActiveScreen() {
   const { route } = useRouter();
-  const { firebaseUser, accountBundle, authLoading, syncError } = useAuth();
+  const { firebaseUser, accountBundle, authLoading, syncError, syncStatusMessage } = useAuth();
 
   const requiresAuth = !PUBLIC_SCREENS.has(route.screen);
 
   if (requiresAuth) {
     if (authLoading) {
-      return <PageLoadingFallback />;
+      return <PageLoadingFallback message={syncStatusMessage} />;
     }
     if (!firebaseUser) {
       return <AuthGateView />;

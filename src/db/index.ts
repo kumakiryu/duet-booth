@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { resolveDbSslOption } from './connection-config.ts';
+import { isTransientPgError, withRetry } from '../lib/resilience.ts';
 import * as schema from './schema.ts';
 
 declare global {
@@ -10,7 +11,8 @@ declare global {
 
 /**
  * Lazy Cloud SQL PostgreSQL connection pool using the mandatory Object Method.
- * Never runs eager startup probes or reconnect loops.
+ * Configured with TCP keepalive, idle recycling, and generous cold-start timeout
+ * so Cloud SQL scale-to-zero wake-ups never hang indefinitely on stale sockets.
  */
 export const createPool = () => {
   if (!global._postgresPool) {
@@ -26,7 +28,11 @@ export const createPool = () => {
       database: process.env.SQL_DB_NAME,
       ...(ssl ? { ssl } : {}),
       max: 10,
-      connectionTimeoutMillis: 15000,
+      connectionTimeoutMillis: 25_000,
+      idleTimeoutMillis: 20_000,
+      query_timeout: 25_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
     });
 
     global._postgresPool.on('error', (err) => {
@@ -38,14 +44,32 @@ export const createPool = () => {
 
 const pool = createPool();
 
+/**
+ * Runs a database operation with bounded transparent retry on transient
+ * PostgreSQL wake-up or dropped-connection errors (e.g. Cloud SQL scale-to-zero).
+ */
+export async function withDbRetry<T>(
+  operation: () => Promise<T>,
+  maxAttempts = 2
+): Promise<T> {
+  return withRetry(() => operation(), {
+    maxAttempts,
+    baseDelayMs: 400,
+    maxDelayMs: 1_500,
+    shouldRetry: (err) => isTransientPgError(err),
+  });
+}
+
 export async function pingDatabase(): Promise<boolean> {
-  const client = await pool.connect();
-  try {
-    await client.query('SELECT 1');
-    return true;
-  } finally {
-    client.release();
-  }
+  return withDbRetry(async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('SELECT 1');
+      return true;
+    } finally {
+      client.release();
+    }
+  });
 }
 
 export async function closeDatabasePool(): Promise<void> {

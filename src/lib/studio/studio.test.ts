@@ -183,8 +183,9 @@ describe('Phase 6 — Creative Studio Filter & Adjustment Registries', () => {
 });
 
 describe('Phase 6 — Frames, Stickers, Text, Date Stamps & Non-Destructive Recipe', () => {
-  it('computes proportional frame insets across all 14 output frame presets and supports non-destructive Sanrio photo frames', () => {
-    assert.equal(FRAME_PRESETS.length, 14);
+  it('computes proportional frame insets across all 20 output frame presets and supports non-destructive Sanrio photo frames', () => {
+    assert.equal(FRAME_PRESETS.length, 20);
+    assert.ok(STICKER_CATALOG.length >= 50, 'Expanded sticker catalog should have 50+ items');
     for (const preset of FRAME_PRESETS) {
       const small = computeFrameInsets(600, 800, preset.id, preset.defaultThickness);
       const large = computeFrameInsets(1200, 1600, preset.id, preset.defaultThickness);

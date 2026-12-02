@@ -5,6 +5,7 @@
  */
 
 import type { BoothFrameId } from './booth-frames';
+import type { CameraEffectId } from './camera-effects';
 
 export const CAPTURE_STATES = [
   'idle',
@@ -42,14 +43,20 @@ export const SUPPORTED_COUNTDOWNS = [0, 3, 5, 10] as const;
 export type CountdownDuration = (typeof SUPPORTED_COUNTDOWNS)[number];
 
 export type PhotoboothLayoutId =
+  | 'single_portrait'
   | 'classic_vertical_strip'
   | 'two_photo_horizontal'
   | 'three_photo_vertical'
+  | 'three_photo_horizontal'
   | 'four_photo_grid'
   | 'four_photo_vertical_strip'
+  | 'four_photo_wide_strip'
   | 'asymmetric_editorial'
   | 'two_column_collage'
-  | 'premium_six_story';
+  | 'five_photo_bento'
+  | 'six_photo_grid'
+  | 'premium_six_story'
+  | 'nine_photo_contact_sheet';
 
 export interface LayoutSlotSpec {
   /** Zero-based explicit ordering in the capture sequence */
@@ -118,6 +125,8 @@ export interface CapturedFrame {
   readonly unframedBlob?: Blob;
   /** Selected decorative photo frame baked into `blob` (v1.3.2) */
   readonly boothFrameId?: BoothFrameId;
+  /** Selected WebcamToy-style live camera effect baked into `blob` */
+  readonly cameraEffectId?: CameraEffectId;
 }
 
 export type ShotSlotStatus = 'pending' | 'countdown' | 'capturing' | 'captured' | 'failed';

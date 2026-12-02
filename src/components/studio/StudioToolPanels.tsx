@@ -30,7 +30,12 @@ import {
   FILTER_PRESETS,
   hasNonDefaultAdjustments,
 } from '../../lib/studio/filters';
-import { FRAME_PRESETS, getFramePreset } from '../../lib/studio/frames';
+import {
+  FRAME_CATEGORIES,
+  FRAME_PRESETS,
+  getFramePreset,
+  type FrameCategory,
+} from '../../lib/studio/frames';
 import {
   DATE_STAMP_FORMATS,
   STICKER_CATALOG,
@@ -152,8 +157,9 @@ export function StudioToolPanels({
   onResetCrop,
   onSwitchLayout,
 }: StudioToolPanelsProps) {
+  const [frameCategory, setFrameCategory] = useState<'all' | FrameCategory>('all');
   const [stickerCategory, setStickerCategory] =
-    useState<StickerCatalogItem['category']>('studio');
+    useState<StickerCatalogItem['category']>('cute');
   const [dateStampFormat, setDateStampFormat] = useState<DateStampFormat>('film_quartz');
   const [dragBaseline, setDragBaseline] = useState<StudioEditRecipe | null>(null);
 
@@ -333,31 +339,37 @@ export function StudioToolPanels({
     );
   }
 
-  /* 3. FRAMES & BORDERS PANEL (6 Licensed Sanrio Photo Frames + 14 Output Strip Frames) */
+  /* 3. FRAMES & BORDERS PANEL (Polished Sanrio Collection + 20 Output & Strip Borders) */
   if (activeTab === 'frames') {
     const activeBoothFrameId: BoothFrameId = recipe.boothFrameId ?? 'none';
     const bakedLegacyPhoto = Boolean(session.sourceHasBakedBoothFrame);
+    const sanrioFrames = BOOTH_FRAMES.filter((bf) => bf.id !== 'none');
+    const filteredOutputFrames =
+      frameCategory === 'all'
+        ? FRAME_PRESETS
+        : FRAME_PRESETS.filter((f) => f.category === frameCategory);
 
     return (
       <div className="space-y-6" data-testid="studio-panel-frames">
-        {/* Section A: Non-Destructive Character Photo Frames (overlay each photo slot) */}
+        {/* Section A: Polished Licensed Sanrio Collection (aspect-true showcase, zero distortion) */}
         <div className="space-y-2.5" data-testid="studio-sanrio-frames-section">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-sm font-semibold text-ink">
-                Character Photo Frames (6)
+                Sanrio Collection ({sanrioFrames.length})
               </h3>
               <p className="text-xs text-muted">
-                Overlays each photo slot non-destructively · Sanrio collection.
+                Licensed character photo frames fitted aspect-true to every shot.
               </p>
             </div>
             {activeBoothFrameId !== 'none' && !bakedLegacyPhoto ? (
               <button
                 type="button"
+                data-testid="studio-booth-frame-none"
                 onClick={() => onSelectBoothFrame('none')}
-                className="text-xs font-medium text-shutter hover:underline cursor-pointer shrink-0"
+                className="text-xs font-semibold text-shutter hover:underline cursor-pointer shrink-0"
               >
-                Clear
+                Remove
               </button>
             ) : null}
           </div>
@@ -367,8 +379,8 @@ export function StudioToolPanels({
               This saved image already includes its original baked frame. You can still customize the outer output border below.
             </p>
           ) : (
-            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-3 gap-2">
-              {BOOTH_FRAMES.map((bf) => {
+            <div className="grid grid-cols-2 gap-2.5">
+              {sanrioFrames.map((bf) => {
                 const active = activeBoothFrameId === bf.id;
                 return (
                   <button
@@ -376,60 +388,56 @@ export function StudioToolPanels({
                     type="button"
                     aria-pressed={active}
                     data-testid={`studio-booth-frame-${bf.id}`}
-                    onClick={() => onSelectBoothFrame(bf.id)}
+                    onClick={() => onSelectBoothFrame(active ? 'none' : bf.id)}
                     className={[
-                      'group rounded-xl border p-2 flex flex-col items-center gap-1.5 transition-colors cursor-pointer',
+                      'group rounded-xl border p-2 flex flex-col gap-2 transition-all cursor-pointer text-left',
                       active
-                        ? 'bg-surface border-shutter ring-1 ring-shutter/35'
+                        ? 'bg-surface border-shutter ring-1 ring-shutter/35 shadow-xs'
                         : 'bg-surface border-hairline hover:border-hairline-strong',
                     ].join(' ')}
                   >
-                    <span
+                    {/* Aspect-safe collector studio mat — never squishes portrait/square/landscape assets */}
+                    <div
                       aria-hidden="true"
-                      className="relative block w-full aspect-[4/3] rounded-lg overflow-hidden border border-black/10"
+                      className="relative w-full h-24 rounded-lg overflow-hidden border flex items-center justify-center p-1.5"
                       style={{
-                        background:
-                          'radial-gradient(circle at 35% 30%, rgba(255,248,238,0.85) 0%, rgba(255,248,238,0) 56%), linear-gradient(150deg, #E8C7AC 0%, #B8795B 58%, #415572 100%)',
+                        backgroundColor: bf.palette.stripBg,
+                        borderColor: active ? bf.palette.outerBorder : 'rgba(20, 20, 22, 0.08)',
                       }}
                     >
-                      {bf.id === 'none' ? (
-                        <svg viewBox="0 0 48 36" className="absolute inset-0 w-full h-full">
-                          <circle
-                            cx="24"
-                            cy="18"
-                            r="9"
-                            fill="rgba(0,0,0,0.34)"
-                            stroke="rgba(255,255,255,0.9)"
-                            strokeWidth="1.6"
-                          />
-                          <line
-                            x1="18"
-                            y1="24"
-                            x2="30"
-                            y2="12"
-                            stroke="rgba(255,255,255,0.92)"
-                            strokeWidth="1.8"
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                      ) : bf.licensedAssetUrl ? (
+                      {/* Subtle photo aperture behind transparent center */}
+                      <div
+                        className="absolute inset-3 rounded-sm opacity-35"
+                        style={{
+                          background:
+                            'linear-gradient(155deg, rgba(255,255,255,0.9) 0%, rgba(214,206,196,0.6) 100%)',
+                        }}
+                      />
+                      {bf.licensedAssetUrl ? (
                         <img
                           src={bf.licensedAssetUrl}
                           alt=""
                           loading="lazy"
                           draggable={false}
-                          className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none"
+                          className="relative z-10 max-w-full max-h-full w-auto h-auto object-contain pointer-events-none select-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
                         />
                       ) : null}
-                    </span>
-                    <span
-                      className={[
-                        'text-[11px] leading-tight text-center truncate w-full',
-                        active ? 'font-semibold text-shutter' : 'font-medium text-ink',
-                      ].join(' ')}
-                    >
-                      {bf.id === 'none' ? 'No Frame' : bf.shortName}
-                    </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 px-0.5">
+                      <span
+                        className={[
+                          'text-xs leading-tight truncate',
+                          active ? 'font-semibold text-shutter' : 'font-semibold text-ink',
+                        ].join(' ')}
+                      >
+                        {bf.name}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15"
+                        style={{ backgroundColor: bf.palette.outerBorder }}
+                      />
+                    </div>
                   </button>
                 );
               })}
@@ -439,19 +447,43 @@ export function StudioToolPanels({
 
         <hr className="border-hairline" />
 
-        {/* Section B: Output & Strip Border Frames (14 Canvas-rendered print mats) */}
+        {/* Section B: Enhanced Output & Strip Borders (20 Canvas-rendered print mats) */}
         <div className="space-y-3" data-testid="studio-output-frames-section">
           <div>
             <h3 className="font-display text-sm font-semibold text-ink">
               Output &amp; Strip Borders ({FRAME_PRESETS.length})
             </h3>
             <p className="text-xs text-muted">
-              Outer print paper and decorative borders rendered identically in preview and export.
+              Print paper stocks, patterns, and gallery mats rendered identically in export.
             </p>
           </div>
 
+          {/* Clean Border Category Tabs */}
+          <div className="grid grid-cols-2 gap-1.5" role="tablist" aria-label="Output border categories">
+            {FRAME_CATEGORIES.map((cat) => {
+              const active = frameCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFrameCategory(cat.id)}
+                  className={[
+                    'px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
+                    active
+                      ? 'bg-shutter text-shutter-ink border-shutter'
+                      : 'bg-surface text-ink border-hairline hover:border-hairline-strong',
+                  ].join(' ')}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="grid grid-cols-2 gap-2.5">
-            {FRAME_PRESETS.map((frame) => {
+            {filteredOutputFrames.map((frame) => {
               const active = recipe.frameId === frame.id;
               return (
                 <button
@@ -461,26 +493,38 @@ export function StudioToolPanels({
                   data-testid={`studio-frame-${frame.id}`}
                   onClick={() => onSelectFrame(frame.id)}
                   className={[
-                    'text-left rounded-xl border p-2.5 transition-colors cursor-pointer space-y-2',
+                    'text-left rounded-xl border p-2 transition-colors cursor-pointer space-y-2',
                     active
                       ? 'bg-surface border-shutter ring-1 ring-shutter/30'
                       : 'bg-surface border-hairline hover:border-hairline-strong',
                   ].join(' ')}
                 >
+                  {/* Miniature realistic 2-frame print mat swatch */}
                   <div
-                    className="h-10 w-full rounded-lg flex items-center justify-center p-1.5"
+                    className="h-14 w-full rounded-lg flex flex-col items-center justify-center p-2 gap-1"
                     style={{
                       backgroundColor: frame.previewBg,
                       backgroundImage: frame.previewPattern,
-                      backgroundSize: frame.id === 'kawaii_checker' ? '12px 12px' : undefined,
+                      backgroundSize: frame.previewPatternSize,
                       border: `2px solid ${frame.previewBorder}`,
                     }}
                   >
-                    <div className="w-full h-full rounded-xs bg-black/15 border border-black/10" />
+                    <div className="w-full flex-1 grid grid-cols-2 gap-1">
+                      <div className="rounded-[2px] bg-black/16 border border-white/25" />
+                      <div className="rounded-[2px] bg-black/16 border border-white/25" />
+                    </div>
+                    {frame.supportsCaption ? (
+                      <div
+                        className="w-8 h-[2px] rounded-full opacity-55"
+                        style={{ backgroundColor: frame.textHex }}
+                      />
+                    ) : null}
                   </div>
-                  <div>
-                    <p className="font-display text-xs font-semibold text-ink">{frame.name}</p>
-                    <p className="text-[11px] text-muted line-clamp-2 mt-0.5 leading-snug">
+                  <div className="px-0.5">
+                    <p className="font-display text-xs font-semibold text-ink leading-tight">
+                      {frame.name}
+                    </p>
+                    <p className="text-[11px] text-muted line-clamp-1 mt-0.5 leading-snug">
                       {frame.description}
                     </p>
                   </div>
@@ -543,7 +587,9 @@ export function StudioToolPanels({
     return (
       <div className="space-y-5" data-testid="studio-panel-stickers">
         <div>
-          <h3 className="font-display text-sm font-semibold text-ink">Stickers &amp; Emoji</h3>
+          <h3 className="font-display text-sm font-semibold text-ink">
+            Stickers &amp; Emoji ({STICKER_CATALOG.length})
+          </h3>
           <p className="text-xs text-muted">
             Click to add, then drag, resize, or rotate directly on the canvas.
           </p>
@@ -1110,12 +1156,12 @@ export function StudioToolPanels({
     );
   }
 
-  /* 7. NON-DESTRUCTIVE LAYOUT SWITCHING PANEL (All 8 Phase 5 Layouts) */
+  /* 7. NON-DESTRUCTIVE LAYOUT SWITCHING PANEL (All 14 Layouts) */
   return (
     <div className="space-y-4" data-testid="studio-panel-layout">
       <div>
         <h3 className="font-display text-sm font-semibold text-ink">
-          Switch Photobooth Layout (8)
+          Switch Photobooth Layout ({PHOTOBOOTH_LAYOUTS.length})
         </h3>
         <p className="text-xs text-muted">
           All {session.shots.length} original captured shots stay safely in memory when switching

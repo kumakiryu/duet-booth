@@ -1,7 +1,10 @@
 import type { FrameStyleId } from './types';
 
+export type FrameCategory = 'studio' | 'cute' | 'editorial';
+
 export interface FramePresetDefinition {
   id: FrameStyleId;
+  category: FrameCategory;
   name: string;
   description: string;
   backgroundHex: string;
@@ -14,13 +17,22 @@ export interface FramePresetDefinition {
   previewBg: string;
   previewBorder: string;
   previewPattern?: string;
+  previewPatternSize?: string;
 }
+
+export const FRAME_CATEGORIES: readonly { id: 'all' | FrameCategory; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'studio', label: 'Studio & Film' },
+  { id: 'cute', label: 'Cute & Pattern' },
+  { id: 'editorial', label: 'Editorial' },
+] as const;
 
 export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   {
     id: 'none',
+    category: 'studio',
     name: 'Clean Studio',
-    description: 'Minimal borderless presentation with crisp subtle gutters.',
+    description: 'Minimal borderless print with crisp subtle gutters.',
     backgroundHex: '#F7F5F0',
     accentHex: '#DCD6CB',
     textHex: '#5A5550',
@@ -32,8 +44,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'classic_matte',
+    category: 'studio',
     name: 'Paper Matte',
-    description: 'Archival warm cotton paper border with clean gallery spacing.',
+    description: 'Archival warm cotton paper border with gallery spacing.',
     backgroundHex: '#F9F6F0',
     accentHex: '#D8CFC2',
     textHex: '#635C53',
@@ -45,8 +58,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'darkroom_obsidian',
+    category: 'studio',
     name: 'Darkroom Mount',
-    description: 'Deep matte obsidian mount crafted for high-contrast portraits.',
+    description: 'Deep matte obsidian mount with subtle museum bevel.',
     backgroundHex: '#121114',
     accentHex: '#35323B',
     textHex: '#B7B2BE',
@@ -58,8 +72,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'polaroid_print',
+    category: 'studio',
     name: 'Instant Print',
-    description: 'Classic instant-photo frame with a generous lower caption margin.',
+    description: 'Classic instant-photo card with generous caption margin.',
     backgroundHex: '#FCFAF5',
     accentHex: '#E5DFD5',
     textHex: '#3D3935',
@@ -71,8 +86,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'film_sprocket',
+    category: 'studio',
     name: '35mm Film Strip',
-    description: 'Authentic black film border with sprocket perforations and frame marks.',
+    description: 'Black cinema film edge with sprocket perforations.',
     backgroundHex: '#101012',
     accentHex: '#E09A43',
     textHex: '#E09A43',
@@ -81,11 +97,14 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
     supportsCaption: false,
     previewBg: '#101012',
     previewBorder: '#E09A43',
+    previewPattern:
+      'repeating-linear-gradient(180deg, rgba(224,154,67,0.38) 0 4px, transparent 4px 10px)',
   },
   {
     id: 'editorial_hairline',
+    category: 'editorial',
     name: 'Editorial Rule',
-    description: 'Warm studio ivory border with precision double hairline registration.',
+    description: 'Warm ivory mount with double terracotta registration rules.',
     backgroundHex: '#F4EFE6',
     accentHex: '#C2593F',
     textHex: '#7A4234',
@@ -97,8 +116,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'blush_paper',
+    category: 'editorial',
     name: 'Terracotta Blush',
-    description: 'Soft studio blush paper stock with warm terracotta accent framing.',
+    description: 'Soft blush paper stock with warm terracotta fillet.',
     backgroundHex: '#F4E5DF',
     accentHex: '#C96F56',
     textHex: '#7C4334',
@@ -110,8 +130,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'sage_gallery',
+    category: 'editorial',
     name: 'Sage Archival',
-    description: 'Calm botanical sage gallery mat with deep pine hairline rules.',
+    description: 'Botanical sage museum mat with deep pine hairline.',
     backgroundHex: '#E5ECE6',
     accentHex: '#4F6E59',
     textHex: '#364F3E',
@@ -122,9 +143,42 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
     previewBorder: '#4F6E59',
   },
   {
+    id: 'vintage_postcard',
+    category: 'editorial',
+    name: 'Air Mail Card',
+    description: 'Cream par-avion postcard trim with red and navy stripes.',
+    backgroundHex: '#FAF4E8',
+    accentHex: '#C84B47',
+    textHex: '#2B4263',
+    slotBorderHex: 'rgba(43, 66, 99, 0.24)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#FAF4E8',
+    previewBorder: '#C84B47',
+    previewPattern:
+      'repeating-linear-gradient(135deg, rgba(200,75,71,0.32) 0 6px, transparent 6px 12px, rgba(43,66,99,0.28) 12px 18px, transparent 18px 24px)',
+  },
+  {
+    id: 'velvet_burgundy',
+    category: 'editorial',
+    name: 'Velvet Noir',
+    description: 'Deep museum burgundy mat with champagne gold double fillet.',
+    backgroundHex: '#34131E',
+    accentHex: '#E2C382',
+    textHex: '#F2DEC0',
+    slotBorderHex: 'rgba(226, 195, 130, 0.34)',
+    defaultThickness: 24,
+    supportsCaption: true,
+    previewBg: '#34131E',
+    previewBorder: '#E2C382',
+    previewPattern:
+      'linear-gradient(145deg, #431928 0%, #2B0F19 55%, #3B1522 100%)',
+  },
+  {
     id: 'pastel_gingham',
+    category: 'cute',
     name: 'Pastel Gingham',
-    description: 'Sweet woven strawberry-milk gingham picnic border with cream trim.',
+    description: 'Woven strawberry-milk gingham picnic border with cream trim.',
     backgroundHex: '#FFF5F8',
     accentHex: '#F39DB8',
     textHex: '#9C3B5C',
@@ -134,10 +188,45 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
     previewBg: '#FFF5F8',
     previewBorder: '#F39DB8',
     previewPattern:
-      'repeating-linear-gradient(0deg, rgba(243,157,184,0.34) 0 6px, transparent 6px 12px), repeating-linear-gradient(90deg, rgba(243,157,184,0.34) 0 6px, transparent 6px 12px)',
+      'repeating-linear-gradient(0deg, rgba(243,157,184,0.36) 0 6px, transparent 6px 12px), repeating-linear-gradient(90deg, rgba(243,157,184,0.36) 0 6px, transparent 6px 12px)',
+  },
+  {
+    id: 'strawberry_polka',
+    category: 'cute',
+    name: 'Strawberry Dots',
+    description: 'Creamy milk-pink border with berry polka dots and stitch.',
+    backgroundHex: '#FFF2F6',
+    accentHex: '#E7688E',
+    textHex: '#9A2E51',
+    slotBorderHex: 'rgba(231, 104, 142, 0.32)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#FFF2F6',
+    previewBorder: '#E7688E',
+    previewPattern:
+      'radial-gradient(circle, rgba(231,104,142,0.52) 2px, transparent 2.5px)',
+    previewPatternSize: '12px 12px',
+  },
+  {
+    id: 'matcha_grid',
+    category: 'cute',
+    name: 'Matcha Grid',
+    description: 'Soft Japanese matcha paper with crisp stationery graph grid.',
+    backgroundHex: '#F1F7EC',
+    accentHex: '#7DA86C',
+    textHex: '#3F6235',
+    slotBorderHex: 'rgba(92, 136, 77, 0.28)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#F1F7EC',
+    previewBorder: '#7DA86C',
+    previewPattern:
+      'linear-gradient(to right, rgba(125,168,108,0.28) 1px, transparent 1px), linear-gradient(to bottom, rgba(125,168,108,0.28) 1px, transparent 1px)',
+    previewPatternSize: '10px 10px',
   },
   {
     id: 'kawaii_checker',
+    category: 'cute',
     name: 'Lilac Checker',
     description: 'Playful lavender and vanilla checkerboard strip border.',
     backgroundHex: '#F6F1FF',
@@ -150,11 +239,45 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
     previewBorder: '#B695F5',
     previewPattern:
       'conic-gradient(#D9C7FC 90deg, #FBF8FF 90deg 180deg, #D9C7FC 180deg 270deg, #FBF8FF 270deg)',
+    previewPatternSize: '12px 12px',
+  },
+  {
+    id: 'dreamy_cloud',
+    category: 'cute',
+    name: 'Dreamy Sky',
+    description: 'Powder-blue sky mat dotted with fluffy clouds and stars.',
+    backgroundHex: '#EBF6FF',
+    accentHex: '#7CB6E8',
+    textHex: '#356691',
+    slotBorderHex: 'rgba(102, 161, 214, 0.34)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#EBF6FF',
+    previewBorder: '#7CB6E8',
+    previewPattern:
+      'linear-gradient(180deg, #D9EEFF 0%, #F2F9FF 60%, #E2F1FF 100%)',
+  },
+  {
+    id: 'prism_foil',
+    category: 'cute',
+    name: 'Prism Holo',
+    description: 'Iridescent holographic pastel foil sheen with glossy bevel.',
+    backgroundHex: '#F4F0FA',
+    accentHex: '#B292E6',
+    textHex: '#4E3E72',
+    slotBorderHex: 'rgba(146, 118, 204, 0.34)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#F4F0FA',
+    previewBorder: '#B292E6',
+    previewPattern:
+      'linear-gradient(125deg, #FFD6EA 0%, #FFF3C7 28%, #D3FAEA 55%, #D5E8FF 78%, #EED6FF 100%)',
   },
   {
     id: 'y2k_sparkle',
+    category: 'cute',
     name: 'Y2K Chrome',
-    description: 'Glossy silver metallic gradient mat accented with 4-point cyber stars.',
+    description: 'Glossy metallic silver mat accented with 4-point cyber stars.',
     backgroundHex: '#E6EAF2',
     accentHex: '#7A89A8',
     textHex: '#3A4660',
@@ -168,8 +291,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'scrapbook_lace',
+    category: 'cute',
     name: 'Scrapbook Lace',
-    description: 'Cozy cream paper mount with scalloped lace trim and stitched edge.',
+    description: 'Cozy cream paper mount with scalloped lace and stitched rule.',
     backgroundHex: '#FFF9F0',
     accentHex: '#D8A688',
     textHex: '#7B543E',
@@ -183,8 +307,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'cherry_blossom',
+    category: 'cute',
     name: 'Sakura Bloom',
-    description: 'Soft cherry-blossom blush border dusted with delicate spring petals.',
+    description: 'Cherry-blossom blush border dusted with spring petals.',
     backgroundHex: '#FFF0F5',
     accentHex: '#EA84A5',
     textHex: '#8E3856',
@@ -198,8 +323,9 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
   },
   {
     id: 'starry_midnight',
+    category: 'editorial',
     name: 'Starry Night',
-    description: 'Deep twilight indigo print mat illuminated with golden starlight.',
+    description: 'Deep twilight indigo print mat illuminated with gold starlight.',
     backgroundHex: '#151A30',
     accentHex: '#F3CF7A',
     textHex: '#F5DFAA',

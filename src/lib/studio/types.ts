@@ -41,7 +41,13 @@ export type FrameStyleId =
   | 'y2k_sparkle'
   | 'scrapbook_lace'
   | 'cherry_blossom'
-  | 'starry_midnight';
+  | 'starry_midnight'
+  | 'strawberry_polka'
+  | 'matcha_grid'
+  | 'dreamy_cloud'
+  | 'prism_foil'
+  | 'vintage_postcard'
+  | 'velvet_burgundy';
 
 export type CropAspectRatio = 'free' | 'original' | '1:1' | '4:5' | '4:3' | '16:9';
 
@@ -65,14 +71,30 @@ export type VectorStickerId =
   | 'film_frame'
   | 'rec_dot'
   | 'duet_spark'
+  | 'retro_camera'
+  | 'cinema_ticket'
   | 'four_point_star'
   | 'burst_sun'
   | 'heart_outline'
   | 'double_ring'
+  | 'star_cluster'
+  | 'glitter_halo'
   | 'washi_tape_warm'
   | 'washi_tape_sage'
+  | 'washi_tape_blush'
   | 'verified_moment'
-  | 'corner_bracket';
+  | 'corner_bracket'
+  | 'scallop_seal'
+  | 'ribbon_bow'
+  | 'puffy_cloud'
+  | 'daisy_blossom'
+  | 'sweet_strawberry'
+  | 'pastel_butterfly'
+  | 'pixel_heart'
+  | 'sparkle_crown'
+  | 'happy_smiley'
+  | 'paw_stamp'
+  | 'cherry_pair';
 
 export type StudioFontFamily = 'outfit' | 'jakarta' | 'mono' | 'serif';
 
