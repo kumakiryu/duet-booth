@@ -16,6 +16,7 @@ import {
   users,
 } from './schema.ts';
 import { DomainError } from './repository.ts';
+import { recordConnectionActivityEvent } from './feed-repository.ts';
 import {
   generatePrivateStorageKey,
   inspectAndValidateImageBuffer,
@@ -853,6 +854,19 @@ export async function saveOwnerProfileCustomization(
     if (staleBannerAssetToPurge) {
       await storage.deletePrivateObject(staleBannerAssetToPurge.storageKey).catch(() => {});
     }
+
+    const hasFeaturedAlbum = validatedFeatured.value.some((f) => f.itemType === 'album');
+    await recordConnectionActivityEvent(userId, {
+      eventType: hasFeaturedAlbum ? 'album_shared' : 'profile_updated',
+      audience: 'connections_only',
+      summaryText: hasFeaturedAlbum
+        ? 'featured a curated album on their profile'
+        : 'refreshed their studio profile look',
+      metadata: {
+        themeId,
+        layoutId,
+      },
+    });
 
     return getOwnerProfileCustomizationWorkspace(userId);
   } catch (error) {

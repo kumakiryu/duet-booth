@@ -68,6 +68,7 @@ import {
   setFilterIntensity,
   switchStudioLayout,
   updateAdjustment,
+  updateBoothFrame,
   updateCropTransform,
   updateFrameCaption,
   updateFrameStyle,
@@ -77,6 +78,7 @@ import {
 import { StudioCanvasRenderer } from '../lib/studio/renderer';
 import type { StickerCatalogItem } from '../lib/studio/stickers';
 import type { PhotoboothLayoutId } from '../lib/photobooth/types';
+import type { BoothFrameId } from '../lib/photobooth/booth-frames';
 import type {
   AdjustmentKey,
   CropTransform,
@@ -132,12 +134,17 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
     return null;
   });
 
-  const [baselineRecipe, setBaselineRecipe] = useState<StudioEditRecipe>(() =>
-    createInitialRecipe(
+  const [baselineRecipe, setBaselineRecipe] = useState<StudioEditRecipe>(() => {
+    const base = createInitialRecipe(
       session?.initialLayoutId ?? 'four_photo_grid',
       session?.darkroomDefault ?? isDarkroom
-    )
-  );
+    );
+    return {
+      ...base,
+      boothFilterId: session?.boothFilterId,
+      boothFrameId: session?.boothFrameId ?? 'none',
+    };
+  });
   const [history, setHistory] = useState<HistoryState<StudioEditRecipe>>(() =>
     createHistoryState(baselineRecipe, DEFAULT_MAX_HISTORY_STEPS)
   );
@@ -159,8 +166,14 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
       getStudioHandoffSession(photoSessionId) ??
       (photoSessionId === 'preview' ? getLatestStudioHandoffSession() : null);
     if (found && found.photoSessionId !== session?.photoSessionId) {
-      const nextBase =
-        found.savedRecipe ?? createInitialRecipe(found.initialLayoutId, found.darkroomDefault);
+      const defaultBase = createInitialRecipe(found.initialLayoutId, found.darkroomDefault);
+      const nextBase: StudioEditRecipe = found.savedRecipe
+        ? { ...defaultBase, ...found.savedRecipe }
+        : {
+            ...defaultBase,
+            boothFilterId: found.boothFilterId,
+            boothFrameId: found.boothFrameId ?? 'none',
+          };
       setSession(found);
       setBaselineRecipe(nextBase);
       setHistory(createHistoryState(nextBase, DEFAULT_MAX_HISTORY_STEPS));
@@ -229,10 +242,16 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
             savedRecipe,
             createdAt: photo.createdAt,
             darkroomDefault: isDarkroom,
+            sourceHasBakedBoothFrame:
+              photo.sourceAssets.length === 0 &&
+              Boolean(savedRecipe?.boothFrameId && savedRecipe.boothFrameId !== 'none'),
             shots: loadedBlobs,
           };
 
-          const nextBase = savedRecipe ?? createInitialRecipe(initialLayoutId, isDarkroom);
+          const defaultBase = createInitialRecipe(initialLayoutId, isDarkroom);
+          const nextBase: StudioEditRecipe = savedRecipe
+            ? { ...defaultBase, ...savedRecipe }
+            : defaultBase;
           setSession(hydrated);
           setBaselineRecipe(nextBase);
           setHistory(createHistoryState(nextBase, DEFAULT_MAX_HISTORY_STEPS));
@@ -415,6 +434,10 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
 
   const handleSelectFrame = (id: FrameStyleId) => {
     commitRecipe(updateFrameStyle(recipe, id));
+  };
+
+  const handleSelectBoothFrame = (id: BoothFrameId) => {
+    commitRecipe(updateBoothFrame(recipe, id));
   };
 
   const handleLiveFrameThickness = (thickness: number) => {
@@ -872,6 +895,7 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
               onResetSingleAdjustment={handleResetSingleAdjustment}
               onResetAllAdjustments={handleResetAllAdjustments}
               onSelectFrame={handleSelectFrame}
+              onSelectBoothFrame={handleSelectBoothFrame}
               onLiveFrameThickness={handleLiveFrameThickness}
               onUpdateFrameCaption={handleUpdateFrameCaption}
               onAddSticker={handleAddSticker}

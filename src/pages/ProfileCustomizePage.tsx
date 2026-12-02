@@ -32,9 +32,22 @@ import { Modal } from '../components/ui/Modal';
 import { Input, Textarea } from '../components/ui/Input';
 import { Switch } from '../components/ui/Switch';
 import { useToast } from '../components/ui/Toast';
-import { invalidateQueryPrefix } from '../lib/query-cache';
+import {
+  fetchCachedQuery,
+  getCachedQuery,
+  invalidateQueryPrefix,
+} from '../lib/query-cache';
 import { invalidateCachedMediaAsset } from '../lib/media-cache';
 import { resolveApiUrl } from '../lib/runtime-config';
+import type { OwnedPhotoListItem } from '../lib/gallery-client';
+import {
+  selectOwnHighlightPhotos,
+  type ProfileGridPhoto,
+} from '../lib/profile-view';
+import {
+  getRecommendedPreviewTabForStudioCategory,
+  type OwnProfileTabId,
+} from '../lib/profile-layout-engine';
 import {
   MAX_CUSTOM_TEXT_WIDGETS,
   MAX_CUSTOM_WIDGET_BODY_LENGTH,
@@ -66,7 +79,7 @@ import {
   type WidgetAppearance,
   type WidgetVisibility,
 } from '../lib/profile-customization';
-import { ProfileCanvas } from '../components/profile/ProfileCanvas';
+import { UnifiedProfileView } from '../components/profile/UnifiedProfileView';
 import { ProfileDecorationArt } from '../components/profile/ProfileDecorationArt';
 import { AuthenticatedMediaImage } from '../components/gallery/AuthenticatedMediaImage';
 import { EditProfileModal } from '../components/profile/EditProfileModal';
@@ -170,7 +183,16 @@ export function ProfileCustomizePage() {
   const { pushToast } = useToast();
   const { firebaseUser, accountBundle, apiFetch } = useAuth();
 
+  const uid = firebaseUser?.uid ?? null;
+  const initialCachedPhotos = getCachedQuery<{ items: OwnedPhotoListItem[] }>(
+    uid,
+    '/api/photos?limit=36',
+  );
+
   const [workspace, setWorkspace] = useState<WorkspaceResponse | null>(null);
+  const [studioOwnedPhotos, setStudioOwnedPhotos] = useState<OwnedPhotoListItem[]>(
+    () => initialCachedPhotos?.items ?? [],
+  );
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [savedSnapshotJson, setSavedSnapshotJson] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -179,6 +201,7 @@ export function ProfileCustomizePage() {
   const [saving, setSaving] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<StudioCategory>('theme');
+  const [previewTab, setPreviewTab] = useState<OwnProfileTabId>('strips');
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
 
@@ -193,12 +216,28 @@ export function ProfileCustomizePage() {
   const [discardModalOpen, setDiscardModalOpen] = useState(false);
   const [editIdentityOpen, setEditIdentityOpen] = useState(false);
 
+  const handleSelectCategory = useCallback((category: StudioCategory) => {
+    setActiveCategory(category);
+    setPreviewTab(getRecommendedPreviewTabForStudioCategory(category));
+  }, []);
+
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
-      const data = await apiFetch<WorkspaceResponse>('/api/me/profile-customization');
+      const photosKey = '/api/photos?limit=36';
+      const [data, photosRes] = await Promise.all([
+        apiFetch<WorkspaceResponse>('/api/me/profile-customization'),
+        fetchCachedQuery<{ items: OwnedPhotoListItem[] }>(
+          uid,
+          photosKey,
+          () => apiFetch<{ items: OwnedPhotoListItem[] }>(photosKey),
+        ).catch(() => ({ items: [] as OwnedPhotoListItem[] })),
+      ]);
       setWorkspace(data);
+      if (photosRes.items.length > 0) {
+        setStudioOwnedPhotos(photosRes.items);
+      }
       const initialDraft = buildDraftFromWorkspace(data);
       setDraft(initialDraft);
       setSavedSnapshotJson(JSON.stringify(initialDraft));
@@ -217,11 +256,63 @@ export function ProfileCustomizePage() {
     } finally {
       setLoading(false);
     }
-  }, [apiFetch]);
+  }, [apiFetch, uid]);
 
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  const previewHighlights = useMemo<ProfileGridPhoto[]>(() => {
+    if (studioOwnedPhotos.length > 0) {
+      return selectOwnHighlightPhotos(studioOwnedPhotos, 12);
+    }
+    if (!workspace) return [];
+    return workspace.eligiblePhotos
+      .filter((p) => (p.collectionName ?? '').trim().toLowerCase() === 'highlights')
+      .slice(0, 12)
+      .map((p) => ({
+        photoId: p.id,
+        assetId: p.thumbnailAssetId || p.primaryAssetId,
+        title: p.title ?? '',
+        caption: p.caption ?? '',
+        layoutId: p.layoutType,
+        captureMode: (p.captureMode as OwnedPhotoListItem['captureMode']) || 'solo',
+        isFavorite: p.isFavorite,
+        createdAt: p.createdAt,
+      }));
+  }, [studioOwnedPhotos, workspace]);
+
+  const previewGridPhotos = useMemo<ProfileGridPhoto[]>(() => {
+    if (studioOwnedPhotos.length > 0) {
+      return studioOwnedPhotos.map((photo) => ({
+        photoId: photo.id,
+        assetId: photo.thumbnailAssetId || photo.primaryAsset.id,
+        title: photo.title,
+        caption: photo.caption,
+        layoutId: photo.layoutId,
+        captureMode: photo.captureMode,
+        isFavorite: photo.isFavorite,
+        createdAt: photo.createdAt,
+        moderationStatus: photo.moderationStatus,
+      }));
+    }
+    if (!workspace) return [];
+    return workspace.eligiblePhotos.map((p) => ({
+      photoId: p.id,
+      assetId: p.thumbnailAssetId || p.primaryAssetId,
+      title: p.title ?? '',
+      caption: p.caption ?? '',
+      layoutId: p.layoutType,
+      captureMode: (p.captureMode as OwnedPhotoListItem['captureMode']) || 'solo',
+      isFavorite: p.isFavorite,
+      createdAt: p.createdAt,
+    }));
+  }, [studioOwnedPhotos, workspace]);
+
+  const previewFavoritePhotos = useMemo<ProfileGridPhoto[]>(
+    () => previewGridPhotos.filter((p) => p.isFavorite),
+    [previewGridPhotos],
+  );
 
   const isDirty = useMemo(() => {
     if (!draft) return false;
@@ -1831,7 +1922,7 @@ export function ProfileCustomizePage() {
                 key={cat.id}
                 type="button"
                 onClick={() => {
-                  setActiveCategory(cat.id);
+                  handleSelectCategory(cat.id);
                   setMobilePane('editor');
                 }}
                 className={[
@@ -1864,7 +1955,7 @@ export function ProfileCustomizePage() {
                 key={cat.id}
                 type="button"
                 aria-current={active ? 'page' : undefined}
-                onClick={() => setActiveCategory(cat.id)}
+                onClick={() => handleSelectCategory(cat.id)}
                 className={[
                   'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer text-left',
                   active
@@ -1882,7 +1973,7 @@ export function ProfileCustomizePage() {
           })}
         </Surface>
 
-        {/* Center: Live Profile Preview (Single Shared ProfileCanvas Renderer) */}
+        {/* Center: Live Profile Preview (Single Authoritative UnifiedProfileView Renderer) */}
         <div className={mobilePane === 'preview' ? 'block' : 'hidden lg:block'}>
           <div
             className={
@@ -1891,11 +1982,31 @@ export function ProfileCustomizePage() {
                 : 'w-full transition-all duration-200'
             }
           >
-            <ProfileCanvas
+            <UnifiedProfileView
               profile={activeProfileIdentity}
-              customization={livePreviewCustomization}
+              customization={{
+                ...livePreviewCustomization,
+                stats: {
+                  ...livePreviewCustomization.stats,
+                  stripsCount: Math.max(
+                    livePreviewCustomization.stats.stripsCount,
+                    previewGridPhotos.length,
+                  ),
+                  interestsCount: activeProfileIdentity.interests.length,
+                },
+              }}
               isOwnProfile
+              highlights={previewHighlights}
+              gridPhotos={previewGridPhotos}
+              favoritePhotos={previewFavoritePhotos}
+              activeTab={previewTab}
+              onTabChange={(tab) => {
+                if (tab === 'strips' || tab === 'favorites' || tab === 'about') {
+                  setPreviewTab(tab);
+                }
+              }}
               profileVisibilityLabel={workspace.profileVisibility.replace(/_/g, ' ')}
+              privateEmailNote={accountBundle?.account.email ?? null}
               previewMode={previewViewport}
               bannerPreviewDataUrl={bannerLocalPreviewUrl}
               interactiveDecorations={{

@@ -1,4 +1,6 @@
 import type { PhotoboothLayoutId } from '../photobooth/types';
+import type { BoothFilterId } from '../photobooth/booth-filters';
+import type { BoothFrameId } from '../photobooth/booth-frames';
 
 export type FilterPresetId =
   | 'original'
@@ -33,7 +35,13 @@ export type FrameStyleId =
   | 'film_sprocket'
   | 'editorial_hairline'
   | 'blush_paper'
-  | 'sage_gallery';
+  | 'sage_gallery'
+  | 'pastel_gingham'
+  | 'kawaii_checker'
+  | 'y2k_sparkle'
+  | 'scrapbook_lace'
+  | 'cherry_blossom'
+  | 'starry_midnight';
 
 export type CropAspectRatio = 'free' | 'original' | '1:1' | '4:5' | '4:3' | '16:9';
 
@@ -135,6 +143,9 @@ export interface StudioEditRecipe {
   slotTransforms: Record<number, CropTransform>;
   /** Ordered sticker, text, and date-stamp layers */
   layers: OverlayLayer[];
+  /** Optional v1.3.1/v1.3.2 booth capture filter/frame provenance metadata */
+  boothFilterId?: BoothFilterId;
+  boothFrameId?: BoothFrameId;
 }
 
 export interface StudioSourceShot {
@@ -168,6 +179,10 @@ export interface StudioSessionPayload {
   savedRecipe?: StudioEditRecipe | null;
   createdAt: string;
   darkroomDefault: boolean;
+  boothFilterId?: BoothFilterId;
+  boothFrameId?: BoothFrameId;
+  /** True only when reopening a flattened legacy saved photo that already has boothFrameId baked in. */
+  sourceHasBakedBoothFrame?: boolean;
   shots: StudioSourceShot[];
 }
 

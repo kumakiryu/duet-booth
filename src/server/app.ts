@@ -96,6 +96,31 @@ import {
   saveOwnerProfileCustomization,
   uploadOwnerProfileBanner,
 } from '../db/profile-customization-repository.ts';
+import {
+  VirtualStudioError,
+  createUserStudioPreset,
+  deleteUserStudioPreset,
+  getSessionVirtualStudioState,
+  listUserStudioPresets,
+  updateSessionVirtualStudioState,
+  updateUserStudioPreset,
+} from '../db/virtual-studio-repository.ts';
+import {
+  createFeedPost,
+  createPostComment,
+  deleteFeedPost,
+  deletePostComment,
+  getFeedNotificationSummary,
+  getFeedPostById,
+  listFeedNotifications,
+  listFeedPosts,
+  listPostComments,
+  markFeedNotificationsRead,
+  purgeFeedNotificationsBetweenUsers,
+  setPostLikeState,
+  updateFeedPost,
+  updatePostComment,
+} from '../db/feed-repository.ts';
 import { MAX_BANNER_BYTES } from '../lib/profile-customization.ts';
 import {
   SlidingWindowRateLimiter,
@@ -173,6 +198,11 @@ export interface ApiAppDependencies {
   moderationRateLimiter?: SlidingWindowRateLimiter;
   messageSendRateLimiter?: SlidingWindowRateLimiter;
   messageRequestRateLimiter?: SlidingWindowRateLimiter;
+  studioPresetRateLimiter?: SlidingWindowRateLimiter;
+  studioSyncRateLimiter?: SlidingWindowRateLimiter;
+  feedPostRateLimiter?: SlidingWindowRateLimiter;
+  feedCommentRateLimiter?: SlidingWindowRateLimiter;
+  feedReactionRateLimiter?: SlidingWindowRateLimiter;
 }
 
 const PROTECTED_ACCOUNT_FIELDS = new Set([
@@ -210,6 +240,12 @@ const UUID_PARAM_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 function handleApiError(res: Response, error: unknown) {
   if (error instanceof DomainError) {
     return res.status(error.statusCode).json({
+      error: error.message,
+      code: error.code,
+    });
+  }
+  if (error instanceof VirtualStudioError) {
+    return res.status(error.status).json({
       error: error.message,
       code: error.code,
     });
@@ -332,6 +368,10 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
     deps.signedUrlRateLimiter ?? new SlidingWindowRateLimiter(60, 15 * 60_000);
   const deleteRateLimiter = deps.deleteRateLimiter ?? new SlidingWindowRateLimiter(30, 15 * 60_000);
   const reportRateLimiter = deps.reportRateLimiter ?? new SlidingWindowRateLimiter(10, 15 * 60_000);
+  const studioPresetRateLimiter =
+    deps.studioPresetRateLimiter ?? new SlidingWindowRateLimiter(40, 15 * 60_000);
+  const studioSyncRateLimiter =
+    deps.studioSyncRateLimiter ?? new SlidingWindowRateLimiter(60, 60_000);
   const connectionRequestRateLimiter =
     deps.connectionRequestRateLimiter ?? new SlidingWindowRateLimiter(20, 15 * 60_000);
   const discoverRateLimiter = deps.discoverRateLimiter ?? new SlidingWindowRateLimiter(120, 60_000);
@@ -344,6 +384,12 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
     deps.messageSendRateLimiter ?? new SlidingWindowRateLimiter(60, 60_000);
   const messageRequestRateLimiter =
     deps.messageRequestRateLimiter ?? new SlidingWindowRateLimiter(15, 15 * 60_000);
+  const feedPostRateLimiter =
+    deps.feedPostRateLimiter ?? new SlidingWindowRateLimiter(20, 15 * 60_000);
+  const feedCommentRateLimiter =
+    deps.feedCommentRateLimiter ?? new SlidingWindowRateLimiter(60, 15 * 60_000);
+  const feedReactionRateLimiter =
+    deps.feedReactionRateLimiter ?? new SlidingWindowRateLimiter(120, 15 * 60_000);
   const mediaStorage = deps.mediaStorage ?? createMediaStorageAdapter();
   const maxUploadBytes = deps.maxUploadBytes ?? resolveMaxUploadBytes();
   const defaultSignedUrlTtlSeconds = deps.signedUrlTtlSeconds ?? resolveSignedUrlTtlSeconds();
@@ -1343,6 +1389,9 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
       const messagingCleanup = await cleanupMessagingOnBlock(
         req.authUser!.userId,
         result.blockedUserId
+      );
+      await purgeFeedNotificationsBetweenUsers(req.authUser!.userId, result.blockedUserId).catch(
+        () => {}
       );
       if (messagingCleanup.conversationId) {
         deps.signaling?.emitConversationUpdated(
@@ -2980,6 +3029,537 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
           requestId: result.requestId,
           status: result.status,
         });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  // --- PHASE 13: VIRTUAL PHOTO STUDIO PRESETS & SHARED SESSION SYNC ---
+
+  router.get(
+    '/studio-presets',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const presets = await listUserStudioPresets(req.authUser!.userId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ presets });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/studio-presets',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = studioPresetRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many studio preset updates. Please wait a moment.',
+            code: 'STUDIO_PRESET_RATE_LIMITED',
+          });
+        }
+        const preset = await createUserStudioPreset(req.authUser!.userId, req.body);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(201).json({ preset });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.patch(
+    '/studio-presets/:presetId',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = studioPresetRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many studio preset updates. Please wait a moment.',
+            code: 'STUDIO_PRESET_RATE_LIMITED',
+          });
+        }
+        const preset = await updateUserStudioPreset(
+          req.authUser!.userId,
+          req.params.presetId,
+          req.body
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ preset });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.delete(
+    '/studio-presets/:presetId',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = studioPresetRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many studio preset requests. Please wait a moment.',
+            code: 'STUDIO_PRESET_RATE_LIMITED',
+          });
+        }
+        const result = await deleteUserStudioPreset(req.authUser!.userId, req.params.presetId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/sessions/:sessionId/virtual-studio',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await getSessionVirtualStudioState(
+          req.authUser!.userId,
+          req.params.sessionId
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({
+          sessionId: result.sessionId,
+          state: result.state,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.put(
+    '/sessions/:sessionId/virtual-studio',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = studioSyncRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Virtual Studio changes are updating too fast. Please wait a moment.',
+            code: 'STUDIO_RATE_LIMITED',
+          });
+        }
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({
+            error: 'Virtual Studio update payload must be an object.',
+            code: 'BAD_REQUEST',
+          });
+        }
+        const expectedRevision =
+          typeof body.expectedRevision === 'number' && Number.isInteger(body.expectedRevision)
+            ? body.expectedRevision
+            : undefined;
+
+        const updated = await updateSessionVirtualStudioState({
+          userId: req.authUser!.userId,
+          sessionId: req.params.sessionId,
+          config: body.config,
+          expectedRevision,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        if (updated.conflict) {
+          return res.status(409).json({
+            error: 'A newer Virtual Studio update was applied by your partner. Synced to latest.',
+            code: 'STUDIO_REVISION_CONFLICT',
+            sessionId: updated.sessionId,
+            state: updated.state,
+            conflict: true,
+          });
+        }
+
+        deps.signaling?.emitSessionStudioState({
+          sessionId: updated.sessionId,
+          participantIds: [updated.initiatorId, updated.inviteeId],
+          state: updated.state,
+        });
+
+        return res.json({
+          sessionId: updated.sessionId,
+          state: updated.state,
+          conflict: false,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  // --- PHASE 14: ACTIVITY & SOCIAL FEED ---
+
+  router.get('/feed', requireAuth, requireAdultOnboarded, async (req: AuthRequest, res) => {
+    try {
+      const result = await listFeedPosts(req.authUser!.userId, {
+        filter: req.query.filter,
+        cursor: req.query.cursor,
+        limit: req.query.limit,
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(result);
+    } catch (error) {
+      return handleApiError(res, error);
+    }
+  });
+
+  router.post(
+    '/feed/posts',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = feedPostRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'You are posting too quickly. Please wait a moment and try again.',
+            code: 'FEED_POST_RATE_LIMITED',
+          });
+        }
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({
+            error: 'Post payload must be a JSON object.',
+            code: 'BAD_REQUEST',
+          });
+        }
+
+        const created = await createFeedPost(req.authUser!.userId, {
+          photoId: body.photoId,
+          caption: body.caption,
+          audience: body.audience,
+        });
+
+        for (const push of created.notificationsToEmit) {
+          deps.signaling?.emitFeedNotification(push.recipientUserId, {
+            notification: push.notification as unknown as Record<string, unknown>,
+            unreadCount: push.unreadCount,
+          });
+        }
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(201).json({ post: created.post });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/feed/posts/:postId',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const post = await getFeedPostById(req.authUser!.userId, req.params.postId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ post });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.patch(
+    '/feed/posts/:postId',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({
+            error: 'Post update payload must be a JSON object.',
+            code: 'BAD_REQUEST',
+          });
+        }
+        const post = await updateFeedPost(req.authUser!.userId, req.params.postId, {
+          ...('caption' in body ? { caption: body.caption } : {}),
+          ...('audience' in body ? { audience: body.audience } : {}),
+        });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ post });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.delete(
+    '/feed/posts/:postId',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await deleteFeedPost(
+          req.authUser!.userId,
+          req.authUser!.role,
+          req.params.postId
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/feed/posts/:postId/like',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = feedReactionRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many reactions in a short period. Please slow down.',
+            code: 'FEED_REACTION_RATE_LIMITED',
+          });
+        }
+        const result = await setPostLikeState(req.authUser!.userId, req.params.postId, true);
+        if (result.notificationToEmit) {
+          deps.signaling?.emitFeedNotification(result.notificationToEmit.recipientUserId, {
+            notification: result.notificationToEmit.notification as unknown as Record<string, unknown>,
+            unreadCount: result.notificationToEmit.unreadCount,
+          });
+        }
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({
+          postId: result.postId,
+          likeCount: result.likeCount,
+          viewerHasLiked: result.viewerHasLiked,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.delete(
+    '/feed/posts/:postId/like',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = feedReactionRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many reactions in a short period. Please slow down.',
+            code: 'FEED_REACTION_RATE_LIMITED',
+          });
+        }
+        const result = await setPostLikeState(req.authUser!.userId, req.params.postId, false);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({
+          postId: result.postId,
+          likeCount: result.likeCount,
+          viewerHasLiked: result.viewerHasLiked,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/feed/posts/:postId/comments',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await listPostComments(
+          req.authUser!.userId,
+          req.authUser!.role,
+          req.params.postId,
+          {
+            cursor: req.query.cursor,
+            limit: req.query.limit,
+          }
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/feed/posts/:postId/comments',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = feedCommentRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many comments recently. Please wait a moment and try again.',
+            code: 'FEED_COMMENT_RATE_LIMITED',
+          });
+        }
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({
+            error: 'Comment payload must be a JSON object.',
+            code: 'BAD_REQUEST',
+          });
+        }
+        const created = await createPostComment(
+          req.authUser!.userId,
+          req.authUser!.role,
+          req.params.postId,
+          {
+            bodyText: body.bodyText,
+            parentCommentId: body.parentCommentId,
+          }
+        );
+
+        for (const push of created.notificationsToEmit) {
+          deps.signaling?.emitFeedNotification(push.recipientUserId, {
+            notification: push.notification as unknown as Record<string, unknown>,
+            unreadCount: push.unreadCount,
+          });
+        }
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(201).json({
+          comment: created.comment,
+          commentCount: created.commentCount,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.patch(
+    '/feed/comments/:commentId',
+    requireAuth,
+    requireAdultOnboarded,
+    requireActiveUnrestricted,
+    async (req: AuthRequest, res) => {
+      try {
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return res.status(400).json({
+            error: 'Comment update payload must be a JSON object.',
+            code: 'BAD_REQUEST',
+          });
+        }
+        const comment = await updatePostComment(
+          req.authUser!.userId,
+          req.authUser!.role,
+          req.params.commentId,
+          body.bodyText
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json({ comment });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.delete(
+    '/feed/comments/:commentId',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await deletePostComment(
+          req.authUser!.userId,
+          req.authUser!.role,
+          req.params.commentId
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/notifications',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const result = await listFeedNotifications(req.authUser!.userId, {
+          cursor: req.query.cursor,
+          limit: req.query.limit,
+        });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/notifications/summary',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const summary = await getFeedNotificationSummary(req.authUser!.userId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(summary);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/notifications/read',
+    requireAuth,
+    requireAdultOnboarded,
+    async (req: AuthRequest, res) => {
+      try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const result = await markFeedNotificationsRead(
+          req.authUser!.userId,
+          (body as Record<string, unknown>).notificationIds
+        );
+        deps.signaling?.emitFeedUnreadUpdated(req.authUser!.userId, result.unreadCount);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(result);
       } catch (error) {
         return handleApiError(res, error);
       }

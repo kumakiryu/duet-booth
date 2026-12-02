@@ -1,7 +1,7 @@
 # DuetBooth — Security, Privacy & Safety Specification (Phase 0)
 
-**Version:** 1.1.0 (Phase 11 Social Messaging Security & Privacy Enforced & Verified)  
-**Status:** Approved — Phases 0–11 Security & Privacy Controls Live & Verified: Server-Side 18+ & Standing Enforcement on All Messaging REST/WS Endpoints, Strict Participant IDOR Isolation, WS Identity-Spoof Rejection, Message Request Inbox Protection, Reciprocal Read-Receipt & Typing Privacy, Private Photo Attachment Consent & Instant Revocation, Plain-Text XSS Prevention, and Dedicated Messaging Rate Limits (Phases 12–14 NOT Started)
+**Version:** 1.4.0 + v1.3.2 Cute Photo Frames (Licensed Sanrio Frames & Filter-First Photobooth Privacy Preserved & Verified)  
+**Status:** Approved — Phases 0–14 + v1.3.1 + v1.3.2 Security, Privacy & Asset Compliance Controls Live & Verified: Default-Off Camera Privacy, 100% Client-Side Filter & Frame Processing, User-Supplied Licensed Sanrio Transparent PNG Assets (`public/assets/frames/licensed/*.png`, Zero Scraped/Imitated Characters), Server-Side `boothFrameId`/`boothFilterId` Allowlist Validation, Server-Side 18+ & Standing Enforcement on All REST/WS Endpoints, Explicit-Only Photobooth Publishing, Dual-Capture Co-Participant Consent, Live `/api/media/:assetId` Re-Authorization, and Bidirectional Block Enforcement (Phase 15+ NOT Started)
 
 ---
 
@@ -12,7 +12,7 @@ Safety and privacy are foundational architectural constraints in DuetBooth — n
 1. **Zero Anonymous Stranger Video:** Every session requires two authenticated accounts, valid age-cohort eligibility, explicit invitation acceptance, and explicit media consent.
 2. **Zero Automatic Hardware Activation:** Cameras and microphones NEVER turn on automatically upon opening a screen, accepting an invite, or entering a lobby. Every `getUserMedia` call requires an explicit user gesture.
 3. **Zero Silent Recording or Biometrics:** DuetBooth NEVER records live video/audio streams, NEVER transmits camera frames without explicit capture consent, and NEVER performs facial recognition, face-print hashing, or biometric matching.
-4. **Private-by-Default Media:** Every captured photo is private to its owner/consented participants. No public photo feed exists, and no photo asset has an unauthenticated public URL.
+4. **Private-by-Default Media & Explicit Publishing:** Every captured photo is private to its owner/consented participants by default. Captures are **never** auto-published to the Activity Feed, and no photo asset ever has an unauthenticated public URL — even explicitly published feed posts stream strictly through authenticated `/api/media/:assetId` authorization checks.
 5. **Dual-Participant Consent Parity:** In a 2-person photobooth session, saving a dual composite requires explicit approval from **both** participants, and sharing that photo with a third connection requires explicit approval from **both** depicted participants.
 6. **Instant Escape & Isolation:** Leaving a session or triggering Report & Block cuts local camera/mic tracks in `< 50ms`, severs WebRTC immediately, terminates the room server-side, and enforces mutual invisibility.
 
@@ -41,6 +41,8 @@ Safety and privacy are foundational architectural constraints in DuetBooth — n
 | **Unsolicited Inbox Flooding & Request Privacy Leakage** | Non-connections messaging strangers directly, spamming requests, or probing whether a recipient read/declined a request | Enforced live in Phase 11: non-connected users cannot open a direct conversation without an accepted `message_requests` record; respects recipient's `allow_message_requests` (`connections_only` | `eligible_users` | `nobody`); declining never exposes inbox contents or recipient activity; deduplicates pending requests via partial unique index and rate-limits request/message sends. |
 | **Unauthorized Private Photo Attachment Access or Dual-Photo Leakage** | Attaching another user's photo, sharing a dual-capture photo in chat without co-participant consent, or viewing an attachment after deletion/block | Enforced live in Phase 11: `sendMessage` verifies sender owns the `photoId`, enforces `DUAL_CONSENT_REQUIRED` if a dual-capture photo depicts a third party, authorizes `GET /api/media/:assetId` strictly for active non-blocked participants on active non-deleted `message_attachments` (never raw `source_asset_ids`), and immediately revokes attachment access upon photo deletion, message delete-for-everyone, user block, or account deletion. |
 | **Messaging XSS & Oversized Payloads** | Injecting HTML/script tags into message text, replies, request notes, or reactions | Enforced live in Phase 11: React renders all message text, previews, and notes strictly as escaped plain text (zero `dangerouslySetInnerHTML`), enforces `<= 2000`-char messages and `<= 500`-char request notes, restricts reactions to 7 curated emojis, and enforces the `64 KB` WebSocket frame ceiling. |
+| **Unauthorized Feed Publishing, Media Leakage & Hidden-Profile Exposure** | Publishing another user's photo, publishing a dual-capture photo without co-participant consent, publishing `'everyone'` posts from a hidden profile, or fetching feed media after post/photo deletion or block | Enforced live in Phase 14: `createFeedPost` verifies explicit photo ownership, active non-deleted/non-restricted photo standing, dual-capture co-participant consent (`DUAL_CONSENT_REQUIRED`), and rejects `'everyone'` posts from hidden profiles (`HIDDEN_PROFILE_PUBLIC_POST_DISALLOWED`). `authorizeAssetAccess` re-evaluates live `feed_posts` audience, moderation status, photo standing, and bidirectional blocks on every `/api/media/:assetId` read; never exposes raw `source_asset_ids` or storage object keys. |
+| **Feed Caption/Comment XSS, Like Manipulation & Notification Spam** | Injecting HTML/script markup into post captions or comments, forging duplicate likes, or flooding notifications across blocked/self accounts | Enforced live in Phase 14: server validators strictly reject HTML/script tags and enforce `<= 500` chars on captions and comments; `post_reactions` enforces `UNIQUE (post_id, user_id)` with transactional counts; `feed_notifications` enforces `UNIQUE (dedup_key)` and `CHECK (recipient_user_id <> actor_user_id)`, respects `activity_notifications_enabled`, skips blocked pairs, and enforces dedicated post/comment/reaction sliding-window rate limiters. |
 
 ---
 
@@ -88,15 +90,21 @@ Safety and privacy are foundational architectural constraints in DuetBooth — n
 | Message Requests Sent | 10 requests | 1 hour | `429` + cooldown |
 | Message Reactions & Edits | 60 reactions / 30 edits | 1 minute / 5 minutes | `429` |
 | Typing Indicators (WS) | 30 events | 1 minute | Silently throttled (`WS_RATE_LIMITED`) |
+| Studio Preset Mutations (HTTP) | 30 requests | 1 minute | `429` (`RATE_LIMITED`) |
+| Shared Virtual Studio Sync (HTTP/WS) | 60 updates | 1 minute | `429` / `WS_RATE_LIMITED` |
+| Feed Posts Published (`feedPostRateLimiter`) | 20 posts | 15 minutes | `429` (`FEED_POST_RATE_LIMITED`) |
+| Feed Comments Created (`feedCommentRateLimiter`) | 60 comments | 15 minutes | `429` (`FEED_COMMENT_RATE_LIMITED`) |
+| Feed Post Likes/Unlikes (`feedReactionRateLimiter`) | 120 actions | 15 minutes | `429` (`FEED_REACTION_RATE_LIMITED`) |
 | Reports Submitted | 10 reports | 24 hours | `429` (prevents false-report flooding) |
 
-### 5.2 Blocking Semantics (Immediate & Bidirectional — Live in Phases 3–11)
+### 5.2 Blocking Semantics (Immediate & Bidirectional — Live in Phases 3–14)
 When User A blocks User B (or submits a Report with block enabled, or deletes their account):
 - Any active `sessions` shared by A and B are immediately transitioned to `ended` (`end_reason = 'blocked'` or `'account_deleted'`), WebSocket `session:terminated` is pushed immediately to both clients, and both browsers close their `RTCPeerConnection` and stop all local camera/mic tracks.
 - Any `connections` or pending `connection_requests` between A and B are removed/declined.
 - Any `photo_shares` (active or pending) between A and B are immediately revoked in Cloud SQL (`status = 'revoked'`), immediately cutting off further media reads and signed-URL issuance.
 - Any pending `message_requests` between A and B are immediately canceled, active `message_attachments` in their conversation are revoked (`status = 'revoked'`), and all subsequent messaging endpoints and `/ws` messaging events between A and B are blocked (`403 USER_BLOCKED`).
-- Neither A nor B appears in the other's Discover feed, search results, invitation eligibility, or messaging initiation flows.
+- All cross-user `feed_posts`, `post_comments`, `feed_activity_events`, and feed `/api/media/:assetId` reads become immediately inaccessible in both directions, and any cross-user `feed_notifications` between A and B are immediately purged (`purgeFeedNotificationsBetweenUsers`).
+- Neither A nor B appears in the other's Discover feed, Activity Feed, search results, invitation eligibility, or messaging initiation flows.
 
 ### 5.3 Reporting & Moderation Pipeline
 - Structured report categories: `harassment`, `inappropriate_content`, `underage_concern`, `impersonation`, `spam`, `non_consensual_sharing`, `other`.
@@ -115,11 +123,30 @@ When User A blocks User B (or submits a Report with block enabled, or deletes th
   - Default Mic State (`Muted` default).
   - Automatic Photo Retention (`Keep Forever`, `30 Days`, `90 Days`, `365 Days`).
   - **Messaging Privacy (Phase 11):** Allow Message Requests (`Connections Only`, `Eligible Users`, `Nobody`), Show Read Receipts (strictly reciprocal — disabling hides yours and prevents seeing others'), Show Typing Indicators, Message Notifications, and Hide Message Previews.
+  - **Profile Customization & Unified Profile Privacy (Phase 12 & Refinement):**
+    - Both the live Instagram-style profile (`UnifiedProfileView`) and the Profile Customization Studio preview render media strictly through private authenticated endpoints (`/api/media/:assetId`); zero public storage URLs are ever exposed.
+    - All 8 themes, 5 layout templates, 8 preset banners, 8 widget types, and 12 inline SVG stickers come strictly from server-validated curated registries — arbitrary CSS, HTML, JavaScript, external image URLs, and raw markup in custom notes are rejected server-side (`400`).
+    - Achievement badges are computed strictly server-side from verified Cloud SQL activity facts and cannot be forged by client payloads.
+    - Featured photobooth strips, featured albums, and About-tab widgets enforce live server-side audience visibility (`everyone` / `connections_only` / `only_me`), dual-capture co-participant consent, bidirectional blocks, and immediate revocation upon photo deletion.
+  - **Virtual Photo Studio Privacy & Security (Phase 13):**
+    - Camera remains strictly **OFF by default** in `/booth/virtual` and shared dual rooms; selecting virtual environments, lighting sliders, props, or presets never activates a webcam or microphone without explicit user opt-in, and syncing studio state in a dual session never overrides either participant's independent camera/mic consent.
+    - All 8 environments, 4 seasonal palettes, 7 bounded lighting controls, 12 curated vector props, and optional decorative captions are validated server-side against strict allowlists (`validateVirtualStudioConfig`, `validateStudioPresetInput`) — arbitrary HTML/script markup, external prop URLs, unknown environment/prop IDs, and out-of-range coordinates are rejected (`400`).
+    - Private studio presets (`studio_presets`) are strictly owner-scoped (`WHERE id = $1 AND user_id = $2`, capped at 24 per user); cross-user read/edit/delete attempts fail closed (`404`).
+    - Shared dual-session Virtual Studio state (`GET/PUT /api/sessions/:sessionId/virtual-studio` and `/ws` `session:studio_update`) enforces active session participation, 18+ onboarded unrestricted standing, bidirectional block checks, rate limiting, and `FOR UPDATE` monotonic revision locking (`409 STUDIO_REVISION_CONFLICT` with authoritative resync).
+  - **Filter-First Photobooth & Cute Photo Frames Privacy, Security & IP Compliance (v1.3.1–v1.3.2):**
+    - Camera and microphone remain strictly **OFF by default** in `/booth/live`, `/booth/virtual`, `/booth/setup`, and `/session/:id`; switching filters, adjusting filter intensity, picking layouts, or selecting photo frames never activates camera or microphone hardware without an explicit user gesture.
+    - All 8 live booth filters (`Original`, `Natural`, `Warm`, `Vintage`, `Soft`, `Vivid`, `Black & White`, `Dreamy`) and all 7 optional photo frame entries (`Original / No Frame` + 6 themed slots) execute 100% locally in the browser; raw camera frames are never streamed or uploaded to the server, `FrameAssetCache.dispose()` releases cached image references on unmount, and all tracks and temporary Object URLs (`blob:` including temporary `unframedBlob` handles) are cleanly revoked on leave, unmount, or block/termination.
+    - **Strict IP & Asset Licensing Governance:** Zero copyrighted Sanrio character artwork is scraped, traced, or imitated. All 6 planned Sanrio-themed slots (`hello_kitty`, `my_melody`, `kuromi`, `cinnamoroll`, `pompompurin`, `pochacco`) ship with clearly labeled original placeholder designs (`licensingStatus: 'placeholder'`) and drop-in slots for authorized transparent PNG assets (`/assets/frames/licensed/<slug>.png`). Server-side `validateEditRecipePayload` strictly allowlists `boothFrameId` and `boothFilterId` values inside `photos.edit_recipe`, and all final saved binaries continue to live exclusively in private Supabase Storage (`duet-booth`) behind authenticated `/api/media/:assetId` delivery.
+    - All existing legal, age-assurance, consent, blocking, reporting, and private-gallery controls remain completely intact.
+  - **Activity & Social Feed Privacy & Moderation (Phase 14):**
+    - Granular Privacy Center toggles under **Activity & Feed Privacy**: `showActivityInFeed` (controls whether lightweight connection activity events appear in connections' feeds) and `activityNotificationsEnabled` (controls whether feed likes, comments, replies, and connection activity create persisted or live `/ws` notifications).
+    - Every post defaults to `connections_only`, requires explicit user action to publish from owned private gallery strips, enforces dual-capture co-participant consent, prevents hidden profiles from publishing `'everyone'` posts, and re-authorizes every `/api/media/:assetId` feed image request live on the server.
+    - Contextual post and comment reporting (`targetType: 'feed_post' | 'post_comment'`) routes into the staff-only Moderation Console (`/moderation`) with evidence inspection and audited `restrict_post`, `restore_post`, `restrict_comment`, and `restore_comment` enforcement.
   - Blocked Users management.
   - Personal Data Summary & Export (JSON metadata export of user's own profile, connections, and gallery index).
-- **Secure Account Deletion (`DELETE /api/me` — Live Across Phases 2–11):**
+- **Secure Account Deletion (`DELETE /api/me` — Live Across Phases 2–14):**
   - Requires explicit typed confirmation (`DELETE @username`).
   - Immediately closes active WebSocket/booth sessions.
-  - Purges owned private media objects from configured private object storage (`MediaStorageAdapter`, queueing durable `photo_cleanup_jobs` if any remote delete fails transiently).
-  - Revokes all `photo_shares` and `message_attachments` granted to/from the user and cascades deletion across `users`, `profiles`, `privacy_preferences`, `user_interests`, `connections`, `blocks`, `conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, `message_attachments`, `photos`, `photo_assets`, `photo_shares`, and `photo_consents`.
+  - Purges owned private media objects (including custom profile banners) from configured private object storage (`MediaStorageAdapter`, queueing durable `photo_cleanup_jobs` if any remote delete fails transiently).
+  - Revokes all `photo_shares` and `message_attachments` granted to/from the user and cascades deletion across `users`, `profiles`, `privacy_preferences`, `user_interests`, `connections`, `blocks`, `conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, `message_attachments`, `profile_customizations`, `profile_widgets`, `profile_featured_items`, `profile_decorations`, `studio_presets`, `feed_posts`, `post_reactions`, `post_comments`, `feed_activity_events`, `feed_notifications`, `photos`, `photo_assets`, `photo_shares`, and `photo_consents`.
   - Clears local client memory state and signs out auth session.

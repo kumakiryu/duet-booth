@@ -319,6 +319,8 @@ export interface PrivacyPatchInput {
   allowMessageRequests?: MessageRequestPolicy;
   messageNotificationsEnabled?: boolean;
   hideMessagePreviews?: boolean;
+  showActivityInFeed?: boolean;
+  activityNotificationsEnabled?: boolean;
 }
 
 export function validatePrivacyPatch(raw: unknown): {
@@ -422,6 +424,20 @@ export function validatePrivacyPatch(raw: unknown): {
       return { valid: false, patch: {}, error: 'hideMessagePreviews must be boolean.' };
     }
     patch.hideMessagePreviews = input.hideMessagePreviews;
+  }
+
+  if ('showActivityInFeed' in input) {
+    if (typeof input.showActivityInFeed !== 'boolean') {
+      return { valid: false, patch: {}, error: 'showActivityInFeed must be boolean.' };
+    }
+    patch.showActivityInFeed = input.showActivityInFeed;
+  }
+
+  if ('activityNotificationsEnabled' in input) {
+    if (typeof input.activityNotificationsEnabled !== 'boolean') {
+      return { valid: false, patch: {}, error: 'activityNotificationsEnabled must be boolean.' };
+    }
+    patch.activityNotificationsEnabled = input.activityNotificationsEnabled;
   }
 
   return { valid: true, patch };

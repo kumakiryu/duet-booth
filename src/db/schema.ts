@@ -163,6 +163,9 @@ export const privacyPreferences = pgTable(
     allowMessageRequests: text('allow_message_requests').notNull().default('everyone_eligible'),
     messageNotificationsEnabled: boolean('message_notifications_enabled').notNull().default(true),
     hideMessagePreviews: boolean('hide_message_previews').notNull().default(false),
+    // Phase 14: Activity & Social Feed privacy preferences
+    showActivityInFeed: boolean('show_activity_in_feed').notNull().default(true),
+    activityNotificationsEnabled: boolean('activity_notifications_enabled').notNull().default(true),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -299,6 +302,8 @@ export const sessions = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }),
     connectedAt: timestamp('connected_at', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
+    virtualStudioState: jsonb('virtual_studio_state').$type<Record<string, unknown> | null>(),
+    virtualStudioRevision: integer('virtual_studio_revision').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -701,6 +706,8 @@ export const reports = pgTable(
     shareId: uuid('share_id').references(() => photoShares.id, { onDelete: 'set null' }),
     conversationId: uuid('conversation_id'),
     messageId: uuid('message_id'),
+    postId: uuid('post_id'),
+    commentId: uuid('comment_id'),
     status: text('status').notNull().default('open'),
     resolutionNotes: text('resolution_notes').notNull().default(''),
     reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, {
@@ -717,8 +724,8 @@ export const reports = pgTable(
     index('reports_reporter_target_idx').on(table.reporterId, table.reportedUserId, table.status),
     check('reports_no_self_report_check', sql`${table.reporterId} <> ${table.reportedUserId}`),
     check(
-      'reports_target_type_v2_check',
-      sql`${table.targetType} IN ('profile', 'connection', 'session', 'shared_media', 'message', 'privacy_violation', 'other')`
+      'reports_target_type_v3_check',
+      sql`${table.targetType} IN ('profile', 'connection', 'session', 'shared_media', 'message', 'feed_post', 'post_comment', 'privacy_violation', 'other')`
     ),
     check(
       'reports_category_v2_check',
@@ -956,6 +963,8 @@ export const moderationActions = pgTable(
     targetShareId: uuid('target_share_id').references(() => photoShares.id, {
       onDelete: 'set null',
     }),
+    targetPostId: uuid('target_post_id'),
+    targetCommentId: uuid('target_comment_id'),
     moderatorId: uuid('moderator_id').references(() => users.id, { onDelete: 'set null' }),
     actionType: text('action_type').notNull(),
     reason: text('reason').notNull(),
@@ -971,8 +980,8 @@ export const moderationActions = pgTable(
     index('moderation_actions_target_idx').on(table.targetUserId, table.createdAt),
     index('moderation_actions_moderator_idx').on(table.moderatorId, table.createdAt),
     check(
-      'moderation_actions_type_check',
-      sql`${table.actionType} IN ('dismiss_report', 'mark_reviewed', 'request_additional_review', 'warning', 'restrict_account', 'suspend_account', 'disable_account', 'reinstate_account', 'restrict_media', 'restore_media', 'revoke_share')`
+      'moderation_actions_type_v2_check',
+      sql`${table.actionType} IN ('dismiss_report', 'mark_reviewed', 'request_additional_review', 'warning', 'restrict_account', 'suspend_account', 'disable_account', 'reinstate_account', 'restrict_media', 'restore_media', 'revoke_share', 'restrict_post', 'restore_post', 'restrict_comment', 'restore_comment')`
     ),
     check(
       'moderation_actions_reason_len_check',
@@ -1168,6 +1177,222 @@ export const profileDecorations = pgTable(
   ]
 );
 
+// --- PHASE 13: VIRTUAL PHOTO STUDIO ---
+
+export const studioPresets = pgTable(
+  'studio_presets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    environmentId: text('environment_id').notNull(),
+    layoutId: text('layout_id').notNull().default('classic_vertical_strip'),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('studio_presets_user_updated_idx').on(table.userId, table.updatedAt),
+    check(
+      'studio_presets_name_len_check',
+      sql`char_length(${table.name}) BETWEEN 1 AND 60`
+    ),
+    check(
+      'studio_presets_environment_check',
+      sql`${table.environmentId} IN ('neon_studio', 'cozy_room', 'dreamy_pastel', 'vintage_film_room', 'minimal_white_studio', 'sunset_lounge', 'arcade_night', 'seasonal_studio')`
+    ),
+    check(
+      'studio_presets_layout_check',
+      sql`${table.layoutId} IN ('classic_vertical_strip', 'two_photo_horizontal', 'three_photo_vertical', 'four_photo_grid', 'four_photo_vertical_strip', 'asymmetric_editorial', 'two_column_collage', 'premium_six_story')`
+    ),
+  ]
+);
+
+// --- PHASE 14: ACTIVITY & SOCIAL FEED ---
+
+export const feedPosts = pgTable(
+  'feed_posts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    authorUserId: uuid('author_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    photoId: uuid('photo_id')
+      .notNull()
+      .references(() => photos.id, { onDelete: 'cascade' }),
+    primaryAssetId: uuid('primary_asset_id')
+      .notNull()
+      .references(() => photoAssets.id, { onDelete: 'cascade' }),
+    thumbnailAssetId: uuid('thumbnail_asset_id').references(() => photoAssets.id, {
+      onDelete: 'set null',
+    }),
+    caption: text('caption').notNull().default(''),
+    audience: text('audience').notNull().default('connections_only'),
+    layoutId: text('layout_id').notNull().default('classic_vertical_strip'),
+    captureMode: text('capture_mode').notNull().default('solo'),
+    studioEnvironmentId: text('studio_environment_id'),
+    moderationStatus: text('moderation_status').notNull().default('active'),
+    moderationReason: text('moderation_reason'),
+    likeCount: integer('like_count').notNull().default(0),
+    commentCount: integer('comment_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('feed_posts_created_id_idx').on(table.createdAt, table.id),
+    index('feed_posts_author_created_idx').on(table.authorUserId, table.createdAt),
+    index('feed_posts_photo_idx').on(table.photoId),
+    index('feed_posts_audience_mod_created_idx').on(
+      table.audience,
+      table.moderationStatus,
+      table.createdAt
+    ),
+    check(
+      'feed_posts_audience_check',
+      sql`${table.audience} IN ('connections_only', 'everyone', 'only_me')`
+    ),
+    check(
+      'feed_posts_capture_mode_check',
+      sql`${table.captureMode} IN ('solo', 'dual')`
+    ),
+    check(
+      'feed_posts_moderation_status_check',
+      sql`${table.moderationStatus} IN ('active', 'restricted')`
+    ),
+    check('feed_posts_caption_len_check', sql`char_length(${table.caption}) <= 500`),
+    check('feed_posts_counts_nonneg_check', sql`${table.likeCount} >= 0 AND ${table.commentCount} >= 0`),
+  ]
+);
+
+export const postReactions = pgTable(
+  'post_reactions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    postId: uuid('post_id')
+      .notNull()
+      .references(() => feedPosts.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    reactionType: text('reaction_type').notNull().default('like'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('post_reactions_post_user_unique_idx').on(table.postId, table.userId),
+    index('post_reactions_post_created_idx').on(table.postId, table.createdAt),
+    index('post_reactions_user_created_idx').on(table.userId, table.createdAt),
+    check('post_reactions_type_check', sql`${table.reactionType} IN ('like')`),
+  ]
+);
+
+export const postComments = pgTable(
+  'post_comments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    postId: uuid('post_id')
+      .notNull()
+      .references(() => feedPosts.id, { onDelete: 'cascade' }),
+    authorUserId: uuid('author_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    parentCommentId: uuid('parent_comment_id'),
+    bodyText: text('body_text').notNull(),
+    moderationStatus: text('moderation_status').notNull().default('active'),
+    moderationReason: text('moderation_reason'),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('post_comments_post_created_id_idx').on(table.postId, table.createdAt, table.id),
+    index('post_comments_author_idx').on(table.authorUserId, table.createdAt),
+    check('post_comments_body_len_check', sql`char_length(${table.bodyText}) BETWEEN 1 AND 500`),
+    check(
+      'post_comments_moderation_status_check',
+      sql`${table.moderationStatus} IN ('active', 'restricted')`
+    ),
+  ]
+);
+
+export const feedActivityEvents = pgTable(
+  'feed_activity_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    actorUserId: uuid('actor_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    eventType: text('event_type').notNull(),
+    audience: text('audience').notNull().default('connections_only'),
+    postId: uuid('post_id').references(() => feedPosts.id, { onDelete: 'cascade' }),
+    summaryText: text('summary_text').notNull(),
+    metadata: jsonb('metadata')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('feed_activity_events_actor_created_idx').on(table.actorUserId, table.createdAt),
+    index('feed_activity_events_created_id_idx').on(table.createdAt, table.id),
+    check(
+      'feed_activity_events_type_check',
+      sql`${table.eventType} IN ('post_published', 'album_shared', 'profile_updated')`
+    ),
+    check(
+      'feed_activity_events_audience_check',
+      sql`${table.audience} IN ('connections_only', 'everyone')`
+    ),
+    check('feed_activity_events_summary_len_check', sql`char_length(${table.summaryText}) BETWEEN 1 AND 200`),
+  ]
+);
+
+export const feedNotifications = pgTable(
+  'feed_notifications',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recipientUserId: uuid('recipient_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    actorUserId: uuid('actor_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    notificationType: text('notification_type').notNull(),
+    postId: uuid('post_id').references(() => feedPosts.id, { onDelete: 'cascade' }),
+    commentId: uuid('comment_id').references(() => postComments.id, { onDelete: 'cascade' }),
+    activityEventId: uuid('activity_event_id').references(() => feedActivityEvents.id, {
+      onDelete: 'cascade',
+    }),
+    dedupKey: text('dedup_key').notNull(),
+    summaryText: text('summary_text').notNull(),
+    isRead: boolean('is_read').notNull().default(false),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('feed_notifications_dedup_key_unique_idx').on(table.dedupKey),
+    index('feed_notifications_recipient_read_created_idx').on(
+      table.recipientUserId,
+      table.isRead,
+      table.createdAt
+    ),
+    index('feed_notifications_actor_idx').on(table.actorUserId),
+    check(
+      'feed_notifications_no_self_check',
+      sql`${table.recipientUserId} <> ${table.actorUserId}`
+    ),
+    check(
+      'feed_notifications_type_check',
+      sql`${table.notificationType} IN ('post_liked', 'post_commented', 'comment_replied', 'connection_activity')`
+    ),
+    check('feed_notifications_summary_len_check', sql`char_length(${table.summaryText}) BETWEEN 1 AND 240`),
+  ]
+);
+
 // Drizzle ORM Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
   profile: one(profiles, {
@@ -1195,6 +1420,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   sharesSent: many(photoShares, { relationName: 'shareOwner' }),
   sharesReceived: many(photoShares, { relationName: 'shareRecipient' }),
   photoConsents: many(photoConsents),
+  studioPresets: many(studioPresets),
 }));
 
 export const profilesRelations = relations(profiles, ({ one }) => ({
@@ -1546,6 +1772,67 @@ export const profileDecorationsRelations = relations(profileDecorations, ({ one 
   user: one(users, {
     fields: [profileDecorations.userId],
     references: [users.id],
+  }),
+}));
+
+export const feedPostsRelations = relations(feedPosts, ({ one, many }) => ({
+  author: one(users, {
+    fields: [feedPosts.authorUserId],
+    references: [users.id],
+  }),
+  photo: one(photos, {
+    fields: [feedPosts.photoId],
+    references: [photos.id],
+  }),
+  reactions: many(postReactions),
+  comments: many(postComments),
+}));
+
+export const postReactionsRelations = relations(postReactions, ({ one }) => ({
+  post: one(feedPosts, {
+    fields: [postReactions.postId],
+    references: [feedPosts.id],
+  }),
+  user: one(users, {
+    fields: [postReactions.userId],
+    references: [users.id],
+  }),
+}));
+
+export const postCommentsRelations = relations(postComments, ({ one }) => ({
+  post: one(feedPosts, {
+    fields: [postComments.postId],
+    references: [feedPosts.id],
+  }),
+  author: one(users, {
+    fields: [postComments.authorUserId],
+    references: [users.id],
+  }),
+}));
+
+export const feedActivityEventsRelations = relations(feedActivityEvents, ({ one }) => ({
+  actor: one(users, {
+    fields: [feedActivityEvents.actorUserId],
+    references: [users.id],
+  }),
+  post: one(feedPosts, {
+    fields: [feedActivityEvents.postId],
+    references: [feedPosts.id],
+  }),
+}));
+
+export const feedNotificationsRelations = relations(feedNotifications, ({ one }) => ({
+  recipient: one(users, {
+    fields: [feedNotifications.recipientUserId],
+    references: [users.id],
+  }),
+  actor: one(users, {
+    fields: [feedNotifications.actorUserId],
+    references: [users.id],
+  }),
+  post: one(feedPosts, {
+    fields: [feedNotifications.postId],
+    references: [feedPosts.id],
   }),
 }));
 

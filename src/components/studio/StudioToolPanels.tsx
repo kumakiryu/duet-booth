@@ -22,6 +22,7 @@ import { Button } from '../ui/Button';
 import { LayoutPreviewGraphic } from '../photobooth/LayoutPreviewGraphic';
 import { VectorStickerThumb } from './VectorStickerThumb';
 import { PHOTOBOOTH_LAYOUTS, getPhotoboothLayout } from '../../lib/photobooth/layouts';
+import { BOOTH_FRAMES, type BoothFrameId } from '../../lib/photobooth/booth-frames';
 import type { PhotoboothLayoutId } from '../../lib/photobooth/types';
 import {
   ADJUSTMENT_DEFINITIONS,
@@ -102,6 +103,7 @@ interface StudioToolPanelsProps {
   onResetSingleAdjustment: (key: AdjustmentKey) => void;
   onResetAllAdjustments: () => void;
   onSelectFrame: (id: FrameStyleId) => void;
+  onSelectBoothFrame: (id: BoothFrameId) => void;
   onLiveFrameThickness: (thickness: number) => void;
   onUpdateFrameCaption: (caption: string) => void;
   onAddSticker: (item: StickerCatalogItem) => void;
@@ -133,6 +135,7 @@ export function StudioToolPanels({
   onResetSingleAdjustment,
   onResetAllAdjustments,
   onSelectFrame,
+  onSelectBoothFrame,
   onLiveFrameThickness,
   onUpdateFrameCaption,
   onAddSticker,
@@ -330,52 +333,161 @@ export function StudioToolPanels({
     );
   }
 
-  /* 3. FRAMES & BORDERS PANEL (8 Canvas-rendered frames + thickness + caption) */
+  /* 3. FRAMES & BORDERS PANEL (6 Licensed Sanrio Photo Frames + 14 Output Strip Frames) */
   if (activeTab === 'frames') {
+    const activeBoothFrameId: BoothFrameId = recipe.boothFrameId ?? 'none';
+    const bakedLegacyPhoto = Boolean(session.sourceHasBakedBoothFrame);
+
     return (
-      <div className="space-y-5" data-testid="studio-panel-frames">
-        <div>
-          <h3 className="font-display text-sm font-semibold text-ink">Frames &amp; Borders (8)</h3>
-          <p className="text-xs text-muted">
-            Rendered directly onto the composition canvas for exact export fidelity.
-          </p>
+      <div className="space-y-6" data-testid="studio-panel-frames">
+        {/* Section A: Non-Destructive Character Photo Frames (overlay each photo slot) */}
+        <div className="space-y-2.5" data-testid="studio-sanrio-frames-section">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-sm font-semibold text-ink">
+                Character Photo Frames (6)
+              </h3>
+              <p className="text-xs text-muted">
+                Overlays each photo slot non-destructively · Sanrio collection.
+              </p>
+            </div>
+            {activeBoothFrameId !== 'none' && !bakedLegacyPhoto ? (
+              <button
+                type="button"
+                onClick={() => onSelectBoothFrame('none')}
+                className="text-xs font-medium text-shutter hover:underline cursor-pointer shrink-0"
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+
+          {bakedLegacyPhoto ? (
+            <p className="text-[11px] text-muted rounded-lg bg-subtle border border-hairline px-2.5 py-2">
+              This saved image already includes its original baked frame. You can still customize the outer output border below.
+            </p>
+          ) : (
+            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-3 gap-2">
+              {BOOTH_FRAMES.map((bf) => {
+                const active = activeBoothFrameId === bf.id;
+                return (
+                  <button
+                    key={bf.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`studio-booth-frame-${bf.id}`}
+                    onClick={() => onSelectBoothFrame(bf.id)}
+                    className={[
+                      'group rounded-xl border p-2 flex flex-col items-center gap-1.5 transition-colors cursor-pointer',
+                      active
+                        ? 'bg-surface border-shutter ring-1 ring-shutter/35'
+                        : 'bg-surface border-hairline hover:border-hairline-strong',
+                    ].join(' ')}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="relative block w-full aspect-[4/3] rounded-lg overflow-hidden border border-black/10"
+                      style={{
+                        background:
+                          'radial-gradient(circle at 35% 30%, rgba(255,248,238,0.85) 0%, rgba(255,248,238,0) 56%), linear-gradient(150deg, #E8C7AC 0%, #B8795B 58%, #415572 100%)',
+                      }}
+                    >
+                      {bf.id === 'none' ? (
+                        <svg viewBox="0 0 48 36" className="absolute inset-0 w-full h-full">
+                          <circle
+                            cx="24"
+                            cy="18"
+                            r="9"
+                            fill="rgba(0,0,0,0.34)"
+                            stroke="rgba(255,255,255,0.9)"
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1="18"
+                            y1="24"
+                            x2="30"
+                            y2="12"
+                            stroke="rgba(255,255,255,0.92)"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      ) : bf.licensedAssetUrl ? (
+                        <img
+                          src={bf.licensedAssetUrl}
+                          alt=""
+                          loading="lazy"
+                          draggable={false}
+                          className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none"
+                        />
+                      ) : null}
+                    </span>
+                    <span
+                      className={[
+                        'text-[11px] leading-tight text-center truncate w-full',
+                        active ? 'font-semibold text-shutter' : 'font-medium text-ink',
+                      ].join(' ')}
+                    >
+                      {bf.id === 'none' ? 'No Frame' : bf.shortName}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          {FRAME_PRESETS.map((frame) => {
-            const active = recipe.frameId === frame.id;
-            return (
-              <button
-                key={frame.id}
-                type="button"
-                aria-pressed={active}
-                data-testid={`studio-frame-${frame.id}`}
-                onClick={() => onSelectFrame(frame.id)}
-                className={[
-                  'text-left rounded-xl border p-2.5 transition-colors cursor-pointer space-y-2',
-                  active
-                    ? 'bg-surface border-shutter ring-1 ring-shutter/30'
-                    : 'bg-surface border-hairline hover:border-hairline-strong',
-                ].join(' ')}
-              >
-                <div
-                  className="h-10 w-full rounded-lg flex items-center justify-center p-1.5"
-                  style={{
-                    backgroundColor: frame.previewBg,
-                    border: `2px solid ${frame.previewBorder}`,
-                  }}
+        <hr className="border-hairline" />
+
+        {/* Section B: Output & Strip Border Frames (14 Canvas-rendered print mats) */}
+        <div className="space-y-3" data-testid="studio-output-frames-section">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-ink">
+              Output &amp; Strip Borders ({FRAME_PRESETS.length})
+            </h3>
+            <p className="text-xs text-muted">
+              Outer print paper and decorative borders rendered identically in preview and export.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {FRAME_PRESETS.map((frame) => {
+              const active = recipe.frameId === frame.id;
+              return (
+                <button
+                  key={frame.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`studio-frame-${frame.id}`}
+                  onClick={() => onSelectFrame(frame.id)}
+                  className={[
+                    'text-left rounded-xl border p-2.5 transition-colors cursor-pointer space-y-2',
+                    active
+                      ? 'bg-surface border-shutter ring-1 ring-shutter/30'
+                      : 'bg-surface border-hairline hover:border-hairline-strong',
+                  ].join(' ')}
                 >
-                  <div className="w-full h-full rounded-xs bg-black/15 border border-black/10" />
-                </div>
-                <div>
-                  <p className="font-display text-xs font-semibold text-ink">{frame.name}</p>
-                  <p className="text-[11px] text-muted line-clamp-2 mt-0.5 leading-snug">
-                    {frame.description}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+                  <div
+                    className="h-10 w-full rounded-lg flex items-center justify-center p-1.5"
+                    style={{
+                      backgroundColor: frame.previewBg,
+                      backgroundImage: frame.previewPattern,
+                      backgroundSize: frame.id === 'kawaii_checker' ? '12px 12px' : undefined,
+                      border: `2px solid ${frame.previewBorder}`,
+                    }}
+                  >
+                    <div className="w-full h-full rounded-xs bg-black/15 border border-black/10" />
+                  </div>
+                  <div>
+                    <p className="font-display text-xs font-semibold text-ink">{frame.name}</p>
+                    <p className="text-[11px] text-muted line-clamp-2 mt-0.5 leading-snug">
+                      {frame.description}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Border thickness */}

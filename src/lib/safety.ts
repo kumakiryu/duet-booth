@@ -23,6 +23,8 @@ export const VALID_REPORT_TARGET_TYPES = [
   'session',
   'shared_media',
   'message',
+  'feed_post',
+  'post_comment',
   'privacy_violation',
   'other',
 ] as const;
@@ -35,6 +37,8 @@ export const REPORT_TARGET_TYPE_LABELS: Record<ReportTargetType, string> = {
   session: 'Live Session',
   shared_media: 'Shared Media',
   message: 'Direct Message',
+  feed_post: 'Feed Post',
+  post_comment: 'Post Comment',
   privacy_violation: 'Privacy Violation',
   other: 'Other',
 };
@@ -83,6 +87,10 @@ export const VALID_MODERATION_ACTION_TYPES = [
   'restrict_media',
   'restore_media',
   'revoke_share',
+  'restrict_post',
+  'restore_post',
+  'restrict_comment',
+  'restore_comment',
 ] as const;
 
 export type ModerationActionType = (typeof VALID_MODERATION_ACTION_TYPES)[number];
@@ -99,6 +107,10 @@ export const MODERATION_ACTION_LABELS: Record<ModerationActionType, string> = {
   restrict_media: 'Restrict Reported Media',
   restore_media: 'Restore Restricted Media',
   revoke_share: 'Revoke Photo Share Access',
+  restrict_post: 'Restrict Reported Feed Post',
+  restore_post: 'Restore Restricted Feed Post',
+  restrict_comment: 'Restrict Reported Comment',
+  restore_comment: 'Restore Restricted Comment',
 };
 
 export const CONSEQUENTIAL_MODERATION_ACTIONS = new Set<ModerationActionType>([
@@ -107,6 +119,8 @@ export const CONSEQUENTIAL_MODERATION_ACTIONS = new Set<ModerationActionType>([
   'disable_account',
   'restrict_media',
   'revoke_share',
+  'restrict_post',
+  'restrict_comment',
 ]);
 
 export const DUPLICATE_REPORT_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes for identical closed/recent spam
@@ -125,6 +139,8 @@ export interface ValidatedSafetyReportInput {
   shareId: string | null;
   conversationId?: string | null;
   messageId?: string | null;
+  postId?: string | null;
+  commentId?: string | null;
 }
 
 export function validateSafetyReportInput(raw: unknown): {
@@ -213,6 +229,14 @@ export function validateSafetyReportInput(raw: unknown): {
   if (!messageCheck.ok) {
     return { valid: false, code: 'INVALID_REPORT', error: messageCheck.error };
   }
+  const postCheck = parseOptionalUuid('postId', input.postId);
+  if (!postCheck.ok) {
+    return { valid: false, code: 'INVALID_REPORT', error: postCheck.error };
+  }
+  const commentCheck = parseOptionalUuid('commentId', input.commentId);
+  if (!commentCheck.ok) {
+    return { valid: false, code: 'INVALID_REPORT', error: commentCheck.error };
+  }
 
   return {
     valid: true,
@@ -226,6 +250,8 @@ export function validateSafetyReportInput(raw: unknown): {
       shareId: shareCheck.id,
       conversationId: conversationCheck.id,
       messageId: messageCheck.id,
+      postId: postCheck.id,
+      commentId: commentCheck.id,
     },
   };
 }
@@ -483,6 +509,8 @@ export interface ValidatedModerationActionInput {
   durationHours: number | null;
   targetPhotoId: string | null;
   targetShareId: string | null;
+  targetPostId?: string | null;
+  targetCommentId?: string | null;
 }
 
 export function validateModerationActionInput(raw: unknown): {
@@ -582,6 +610,22 @@ export function validateModerationActionInput(raw: unknown): {
       error: 'targetShareId must be a valid UUID.',
     };
   }
+  const postParsed = parseOptionalId(input.targetPostId);
+  if (!postParsed.ok) {
+    return {
+      valid: false,
+      code: 'INVALID_MODERATION_ACTION',
+      error: 'targetPostId must be a valid UUID.',
+    };
+  }
+  const commentParsed = parseOptionalId(input.targetCommentId);
+  if (!commentParsed.ok) {
+    return {
+      valid: false,
+      code: 'INVALID_MODERATION_ACTION',
+      error: 'targetCommentId must be a valid UUID.',
+    };
+  }
 
   return {
     valid: true,
@@ -592,6 +636,8 @@ export function validateModerationActionInput(raw: unknown): {
       durationHours,
       targetPhotoId: photoParsed.id,
       targetShareId: shareParsed.id,
+      targetPostId: postParsed.id,
+      targetCommentId: commentParsed.id,
     },
   };
 }
@@ -612,6 +658,10 @@ export function deriveNextReportStatusForAction(actionType: ModerationActionType
     case 'restrict_media':
     case 'restore_media':
     case 'revoke_share':
+    case 'restrict_post':
+    case 'restore_post':
+    case 'restrict_comment':
+    case 'restore_comment':
       return 'resolved';
   }
 }

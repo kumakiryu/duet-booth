@@ -75,6 +75,8 @@ export interface AccountBundle {
     allowMessageRequests: string;
     messageNotificationsEnabled: boolean;
     hideMessagePreviews: boolean;
+    showActivityInFeed: boolean;
+    activityNotificationsEnabled: boolean;
     updatedAt: string;
   };
   blockedCount: number;
@@ -335,6 +337,8 @@ export async function getAccountBundle(userId: string): Promise<AccountBundle> {
         allowMessageRequests: privacyRow.allowMessageRequests,
         messageNotificationsEnabled: privacyRow.messageNotificationsEnabled,
         hideMessagePreviews: privacyRow.hideMessagePreviews,
+        showActivityInFeed: privacyRow.showActivityInFeed,
+        activityNotificationsEnabled: privacyRow.activityNotificationsEnabled,
         updatedAt: privacyRow.updatedAt.toISOString(),
       },
       blockedCount: blockedRows.length,

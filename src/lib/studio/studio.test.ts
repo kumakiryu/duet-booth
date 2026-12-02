@@ -40,6 +40,7 @@ import {
   rotateTargetBy90,
   switchStudioLayout,
   updateAdjustment,
+  updateBoothFrame,
   updateCropTransform,
   updateFrameStyle,
   updateFrameThickness,
@@ -182,8 +183,8 @@ describe('Phase 6 — Creative Studio Filter & Adjustment Registries', () => {
 });
 
 describe('Phase 6 — Frames, Stickers, Text, Date Stamps & Non-Destructive Recipe', () => {
-  it('computes proportional frame insets across all 8 frame presets', () => {
-    assert.equal(FRAME_PRESETS.length, 8);
+  it('computes proportional frame insets across all 14 output frame presets and supports non-destructive Sanrio photo frames', () => {
+    assert.equal(FRAME_PRESETS.length, 14);
     for (const preset of FRAME_PRESETS) {
       const small = computeFrameInsets(600, 800, preset.id, preset.defaultThickness);
       const large = computeFrameInsets(1200, 1600, preset.id, preset.defaultThickness);
@@ -193,6 +194,19 @@ describe('Phase 6 — Frames, Stickers, Text, Date Stamps & Non-Destructive Reci
     }
     const polaroid = computeFrameInsets(1000, 1200, 'polaroid_print', 20);
     assert.ok(polaroid.bottom > polaroid.top * 2, 'Polaroid frame needs bottom caption margin');
+
+    // Non-destructive character photo frame switching works independently of output border style
+    let recipe = createInitialRecipe('four_photo_grid', false);
+    assert.equal(recipe.boothFrameId, 'none');
+    recipe = updateBoothFrame(recipe, 'hello_kitty');
+    recipe = updateFrameStyle(recipe, 'pastel_gingham');
+    assert.equal(recipe.boothFrameId, 'hello_kitty');
+    assert.equal(recipe.frameId, 'pastel_gingham');
+    recipe = updateBoothFrame(recipe, 'cinnamoroll');
+    assert.equal(recipe.boothFrameId, 'cinnamoroll');
+    assert.equal(recipe.frameId, 'pastel_gingham');
+    recipe = updateBoothFrame(recipe, 'none');
+    assert.equal(recipe.boothFrameId, 'none');
   });
 
   it('supports adding, editing, duplicating, reordering, and deleting sticker, text, and date-stamp layers', () => {

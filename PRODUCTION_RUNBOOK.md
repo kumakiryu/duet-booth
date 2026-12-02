@@ -68,3 +68,14 @@ Set all secrets strictly in your hosting provider's secret manager (Render Envir
 - Confirm production frontend domains (e.g. `duet-booth.vercel.app`) are listed under **Firebase Console → Authentication → Settings → Authorized domains**.
 - Confirm **Google** and **Email/Password** sign-in providers are enabled.
 - For split-origin deployments on mobile browsers with partitioned third-party storage, keep the `/__/auth/*` reverse-proxy rewrite active in `vercel.json` and `VITE_FIREBASE_AUTH_DOMAIN` pointed to the frontend domain.
+
+---
+
+## 7. Licensed Photo Frame Assets (`v1.3.2`)
+
+- **Current Status:** All 6 user-supplied licensed Sanrio transparent-center PNG frames (`hello-kitty.png`, `my-melody.png`, `kuromi.png`, `cinnamoroll.png`, `pompompurin.png`, `pochacco.png`) are active under `public/assets/frames/licensed/` (`licensingStatus: 'licensed'` in `src/lib/photobooth/booth-frames.ts`) and work across live photobooth previews, captures, multi-photo strips, and non-destructive Creative Studio editing (alongside 14 Canvas-rendered Studio output borders).
+- **Updating or Adding Orientation Variants:**
+  1. Replace or add transparent-center PNG files under `public/assets/frames/licensed/<slug>.png` (and optional `<slug>-portrait.png`, `<slug>-landscape.png`, `<slug>-square.png`).
+  2. Update `licensedAssetUrl` / `licensedAssetUrls` in `src/lib/photobooth/booth-frames.ts`.
+  3. Re-run `npm run build`, `npm run lint`, and `npx --yes tsx --test src/lib/photobooth/booth-frames.test.ts` before deploying.
+

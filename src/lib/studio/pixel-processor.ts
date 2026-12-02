@@ -1,4 +1,5 @@
 import { getFilterPreset, hasNonDefaultAdjustments } from './filters';
+import type { FilterColorProfile } from './filters';
 import type { AdjustmentValues, FilterPresetId } from './types';
 
 function clamp255(value: number): number {
@@ -17,6 +18,116 @@ function deterministicNoise(index: number): number {
   n = Math.imul(n, 0x27d4eb2d);
   n = n ^ (n >>> 15);
   return ((n >>> 0) / 4294967295) * 2 - 1; // -1..1
+}
+
+/**
+ * Applies a Phase 6 FilterColorProfile directly onto an RGBA buffer with smooth 0..100 intensity blending.
+ * Shared by both Creative Studio and the filter-first Photobooth capture pipeline.
+ */
+export function applyFilterProfileToRgba(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  preset: FilterColorProfile,
+  filterIntensity: number
+): void {
+  const t = Math.max(0, Math.min(100, filterIntensity)) / 100;
+  if (t <= 0) {
+    return;
+  }
+
+  const fGainR = 1 + (preset.rgbGain[0] - 1) * t;
+  const fGainG = 1 + (preset.rgbGain[1] - 1) * t;
+  const fGainB = 1 + (preset.rgbGain[2] - 1) * t;
+  const fOffR = preset.rgbOffset[0] * t;
+  const fOffG = preset.rgbOffset[1] * t;
+  const fOffB = preset.rgbOffset[2] * t;
+  const fContrast = 1 + (preset.contrast - 1) * t;
+  const fSat = 1 + (preset.saturation - 1) * t;
+  const fBlackLift = preset.blackLift * t;
+  const fHighRoll = preset.highlightRollOff * t;
+  const fShadowR = preset.shadowTint[0] * t;
+  const fShadowG = preset.shadowTint[1] * t;
+  const fShadowB = preset.shadowTint[2] * t;
+  const fHighR = preset.highlightTint[0] * t;
+  const fHighG = preset.highlightTint[1] * t;
+  const fHighB = preset.highlightTint[2] * t;
+  const fGlow = preset.softGlow * t;
+  const fVignette = preset.vignette * t;
+  const fGrain = preset.grain * t;
+
+  const invHalfW = width > 1 ? 2 / width : 0;
+  const invHalfH = height > 1 ? 2 / height : 0;
+
+  let pixelIndex = 0;
+  for (let y = 0; y < height; y++) {
+    const ny = y * invHalfH - 1;
+    const ny2 = ny * ny;
+    for (let x = 0; x < width; x++) {
+      const i = pixelIndex * 4;
+      let r = rgba[i] * fGainR + fOffR;
+      let g = rgba[i + 1] * fGainG + fOffG;
+      let b = rgba[i + 2] * fGainB + fOffB;
+
+      if (fContrast !== 1) {
+        r = (r - 128) * fContrast + 128;
+        g = (g - 128) * fContrast + 128;
+        b = (b - 128) * fContrast + 128;
+      }
+
+      if (fSat !== 1) {
+        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        r = luma + (r - luma) * fSat;
+        g = luma + (g - luma) * fSat;
+        b = luma + (b - luma) * fSat;
+      }
+
+      const normLuma = clamp255(0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      const shadowWeight = Math.max(0, 1 - normLuma * 1.65);
+      const highlightWeight = Math.max(0, (normLuma - 0.38) / 0.62);
+
+      r += fShadowR * shadowWeight + fHighR * highlightWeight;
+      g += fShadowG * shadowWeight + fHighG * highlightWeight;
+      b += fShadowB * shadowWeight + fHighB * highlightWeight;
+
+      if (fGlow > 0) {
+        const bloom = Math.pow(normLuma, 1.4) * 34 * fGlow;
+        r += bloom;
+        g += bloom * 0.96;
+        b += bloom * 0.94;
+      }
+
+      if (fBlackLift > 0 || fHighRoll > 0) {
+        const span = (255 - fBlackLift - fHighRoll) / 255;
+        r = fBlackLift + clamp255(r) * span;
+        g = fBlackLift + clamp255(g) * span;
+        b = fBlackLift + clamp255(b) * span;
+      }
+
+      if (fVignette > 0) {
+        const nx = x * invHalfW - 1;
+        const dist2 = nx * nx + ny2;
+        if (dist2 > 0.35) {
+          const vigFactor = Math.max(0.45, 1 - (dist2 - 0.35) * fVignette * 0.85);
+          r *= vigFactor;
+          g *= vigFactor;
+          b *= vigFactor;
+        }
+      }
+
+      if (fGrain > 0) {
+        const noise = deterministicNoise(pixelIndex) * fGrain;
+        r += noise;
+        g += noise;
+        b += noise;
+      }
+
+      rgba[i] = clamp255(r);
+      rgba[i + 1] = clamp255(g);
+      rgba[i + 2] = clamp255(b);
+      pixelIndex += 1;
+    }
+  }
 }
 
 /**

@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PRIMARY_NAV_ITEMS, matchRoute, normalizePathname } from './routes';
 
-test('PRIMARY_NAV_ITEMS defines approved navigation destinations including Messages', () => {
+test('PRIMARY_NAV_ITEMS defines approved navigation destinations including Feed and Messages', () => {
   assert.deepEqual(
     PRIMARY_NAV_ITEMS.map((item) => item.label),
-    ['Home', 'Discover', 'Connections', 'Messages', 'Photobooth', 'My Gallery', 'Profile', 'Settings']
+    ['Home', 'Feed', 'Discover', 'Connections', 'Messages', 'Photobooth', 'My Gallery', 'Profile', 'Settings']
   );
   assert.equal(
     PRIMARY_NAV_ITEMS.filter((item) => item.mobilePrimary).length,
@@ -28,11 +28,13 @@ test('matchRoute resolves all static screens with correct shell and activeNav', 
     ['/login', 'login', 'auth', null],
     ['/onboarding', 'onboarding', 'auth', null],
     ['/home', 'home', 'app', 'home'],
+    ['/feed', 'feed', 'app', 'feed'],
     ['/discover', 'discover', 'app', 'discover'],
     ['/connections', 'connections', 'app', 'connections'],
     ['/connections/requests', 'connection-requests', 'app', 'connections'],
     ['/messages', 'messages', 'app', 'messages'],
     ['/booth', 'photobooth', 'app', 'booth'],
+    ['/booth/virtual', 'virtual-studio', 'app', 'booth'],
     ['/booth/setup', 'camera-setup', 'app', 'booth'],
     ['/booth/live', 'photobooth-live', 'app', 'booth'],
     ['/gallery', 'photo-gallery', 'app', 'gallery'],

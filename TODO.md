@@ -1,6 +1,6 @@
 # DuetBooth — Engineering Backlog (TODO)
 
-**Current Status:** Phase 12 (Profile Customization 2.0) Complete & Verified at v1.2.0. Phases 13–14 have NOT been started (awaiting Phase 13 authorization).
+**Current Status:** Phase 14 (`v1.4.0`) + Photobooth Simplification & UX Refinement (`v1.3.1` — Filter-First Experience) Complete & Verified. Phase 15+ has NOT been started (awaiting explicit authorization).
 
 ---
 
@@ -99,7 +99,36 @@
 - [x] Build single shared `<ProfileCanvas />` (`src/components/profile/ProfileCanvas.tsx`) with 8 curated themes, 5 layout templates, 4 intro styles, 5 intro accents, 8 preset banners, 12 curated SVG stickers (`ProfileDecorationArt.tsx`), and responsive 3-column desktop / tabbed mobile **Profile Customization Studio** (`/settings/profile/customize`, `src/pages/ProfileCustomizePage.tsx`).
 - [x] Verify full 138/138 automated regression suite (`node:test`), production build, TypeScript lint, and authenticated desktop (`1440×900`) & mobile (`390×844`) Chromium rendering across light and dark profile themes with `0px` horizontal overflow.
 
+## Phase 12 Refinement — Unified Instagram-Style Profile & Customization Studio (Completed — v1.2.1)
+- [x] Decouple pure profile layout, Featured Shelf, About-tab deduplication, empty-state hiding, and theme token rules into `src/lib/profile-layout-engine.ts` with 5/5 `node:test` unit tests (`src/lib/profile-layout-engine.test.ts`).
+- [x] Build modular shared profile component tree under `src/components/profile/` (`UnifiedProfileView`, `ProfileHeader`, `ProfileHighlights`, `ProfileFeaturedShelf`, `ProfileTabs`, `ProfilePhotoGrid`, `ProfileAboutSections`, with `ProfileCanvas` as thin re-export) — zero separate Studio mock renderer.
+- [x] Refactor `ProfilePage.tsx` and `ProfileCustomizePage.tsx` to render exclusively through `<UnifiedProfileView />` with real private gallery data, interactive preview tabs (`Strips | Favorites | About`), smart category-to-tab switching, and 1:1 visual parity between Studio preview and saved profile.
+- [x] Fix native Node.js 22 `import type` startup compatibility (`src/db/profile-customization-repository.ts`), sync idempotent 30-table `src/db/bootstrap.sql` & `src/db/bootstrap.ts`, and harden same-origin preview routing (`src/lib/runtime-config.ts`).
+- [x] Verify all **144/144 automated tests across 29 suites**, production build, TypeScript lint, native Node.js 22 import, and authenticated desktop (`1440×900`) & mobile (`390×844`) Chromium Studio-to-Profile visual parity & Reset flow with `0` console errors and `0px` overflow.
+
+## Phase 13 — Virtual Photo Studio (Completed — v1.3.0)
+- [x] Extend Cloud SQL PostgreSQL schema to 31 live tables (`studio_presets` + `sessions.virtual_studio_state` / `virtual_studio_revision`) via Drizzle schema push and sync idempotent `src/db/bootstrap.sql` & `src/db/bootstrap.ts`.
+- [x] Build pure Virtual Studio catalogs, strict validators, monotonic revision conflict resolver, GPU preview filter, and unified Canvas renderer (`src/lib/virtual-studio/*`) covering 8 curated environments (including 4-palette `Seasonal Studio`), 7 lighting/atmosphere sliders, 12 curated vector props, and optional plain-text captions (8/8 unit tests in `virtual-studio.test.ts`).
+- [x] Integrate Virtual Studio frame baking and strip theme harmonization directly into `PhotoCaptureService` (`src/lib/photobooth/photo-capture.ts`) and `PhotoCompositionService` (`src/lib/photobooth/composition.ts`), preserving Phase 6 Creative Studio handoff and Phase 7 Gallery saving.
+- [x] Implement owner-scoped private studio presets (`GET/POST /api/studio-presets`, `PATCH/DELETE /api/studio-presets/:presetId`, capped at 24/user) and transactional dual-session synchronization (`GET/PUT /api/sessions/:sessionId/virtual-studio` + `/ws` `session:studio_update`/`session:studio_state` inside existing `SignalingGateway`).
+- [x] Build dedicated `/booth/virtual` (`VirtualStudioPage.tsx`), interactive `VirtualStudioOverlayLayer`, 4-tab `VirtualStudioControlsPanel`, Photobooth Hub integration, and collapsible Shared Virtual Studio in `SessionPage.tsx` preserving independent default-off camera/mic permissions.
+- [x] Verify **153/153 automated tests across 31 test files** (including live Cloud SQL/HTTP/WS `src/server/virtual-studio.test.ts`), Node.js 22 native boot check, production build, TypeScript lint, and authenticated desktop (`1440×900`) & mobile (`390×844`) Light/Darkroom Chromium verification with `0` console errors and `0px` horizontal overflow.
+
+## Phase 14 — Activity & Social Feed (Completed — v1.4.0)
+- [x] Extend Cloud SQL PostgreSQL schema to 36 live tables (`feed_posts`, `post_reactions`, `post_comments`, `feed_activity_events`, `feed_notifications`, plus extensions on `privacy_preferences`, `reports`, and `moderation_actions`) via Drizzle schema push and sync idempotent `src/db/bootstrap.sql` & `src/db/bootstrap.ts`.
+- [x] Implement pure feed domain validation, opaque keyset cursor encoding, 15-minute comment edit-window checks, notification deduplication keys, and audience/privacy authorization helpers (`src/lib/feed.ts`) with 8/8 `node:test` unit tests (`src/lib/feed.test.ts`).
+- [x] Build transactional zero-N+1 Cloud SQL feed repository (`src/db/feed-repository.ts`), 14 `/api/feed*` & `/api/notifications*` REST endpoints + 3 rate limiters (`src/server/app.ts`), and `/ws` `feed:notification` / `feed:unread_updated` pushes inside existing `SignalingGateway` (`src/server/ws-signaling.ts`).
+- [x] Extend live private media authorization (`src/db/gallery-repository.ts`) for active feed posts, enforce explicit-only publishing + photo ownership + dual-capture consent + hidden-profile `'everyone'` guard, wire block-based feed notification purge, and integrate post/comment reporting & moderation enforcement into `ModerationPage.tsx`.
+- [x] Build responsive `/feed` workspace (`src/pages/FeedPage.tsx`, `src/components/feed/*`), add `Feed` to 9-item nav with live `/ws` unread badge (`AppShell.tsx`, `routes.ts`), add Gallery **Post to Feed** handoff (`PhotoDetailModal.tsx`), HomePage editorial Activity Feed strip, and Privacy Center **Activity & Feed Privacy** controls (`SettingsPages.tsx`).
+- [x] Verify **163/163 automated tests across all test files** (including 16-scenario live Cloud SQL/Express/WS `src/server/feed.test.ts`), Node.js 22 native module import, production build, TypeScript lint, and Round 1–2 authenticated desktop (`1440×900`) & mobile (`390×844`) Light/Darkroom Chromium QA with `0` console errors, `0px` horizontal overflow, and `0` leftover QA rows.
+
+## Photobooth Simplification & UX Refinement (Completed — v1.3.1)
+- [x] Retire user-facing Virtual Studio rooms, props, draggable overlays, and lighting panels from `/booth`, `/booth/live`, `/booth/virtual`, `SessionPage.tsx`, `FeedPage.tsx`, and `FeedComposerModal.tsx` while preserving full DB schema, backend API, historical capture metadata, and Phase 13 test compatibility.
+- [x] Export shared `applyFilterProfileToRgba` from `src/lib/studio/pixel-processor.ts` and build 8 curated real-time booth filters (`src/lib/photobooth/booth-filters.ts`: `Original`, `Natural`, `Warm`, `Vintage`, `Soft`, `Vivid`, `Black & White`, `Dreamy`) with live CSS preview, optional intensity slider, captured-frame pixel baking in `PhotoCaptureService`, and 5/5 unit tests (`booth-filters.test.ts`).
+- [x] Build compact `BoothFilterStrip.tsx` and visual `BoothLayoutPicker.tsx` (short names `2 Strip`–`6 Story`, mobile horizontal strip + slide-up sheet, desktop 2×4 grid) and redesign `/booth/live` into a full-viewport camera-first single screen (`Open booth → Choose layout → Pick filter → Take photo`).
+- [x] Streamline booth copy (`"Choose a layout."`, `"Pick a filter."`, `"Waiting for your friend..."`, `"Your photo is ready!"`, `Take Photo`, `Ready`, `Retake`, `Keep Photo`, `Try Again`) and replace dual-session Virtual Studio UI in `SessionPage.tsx` with live `BoothFilterStrip` filtering.
+- [x] Verify **168/168 automated `node:test` tests**, production build, TypeScript lint (`tsc --noEmit`), and Round 1–2 authenticated headless Chromium QA across mobile (`390×844` & `360×740`) and desktop (`1440×900`) Warm Studio Light & Darkroom Capture Mode with `0px` horizontal overflow, all 4 core elements above the fold, and `0` leftover Cloud SQL QA rows.
+
 ## Future Phases (NOT Started — Awaiting Explicit Authorization)
-- [ ] **Phase 13 — Virtual Photo Studio:** Not started; awaiting explicit authorization.
-- [ ] **Phase 14 — Activity & Social Feed:** Not started; awaiting explicit authorization.
-- [ ] **Future Scalability (Post-Phase 11):** Add Redis or Postgres `LISTEN/NOTIFY` pub/sub fan-out if deploying multiple horizontal Node.js instances for `/ws` messaging/signaling.
+- [ ] **Phase 15+:** Not started; awaiting explicit authorization.
+- [ ] **Future Scalability (Post-Phase 11):** Add Redis or Postgres `LISTEN/NOTIFY` pub/sub fan-out if deploying multiple horizontal Node.js instances for `/ws` messaging/signaling/notifications.

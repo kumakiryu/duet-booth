@@ -1,5 +1,6 @@
 export type PrimaryNavId =
   | 'home'
+  | 'feed'
   | 'discover'
   | 'connections'
   | 'messages'
@@ -16,6 +17,7 @@ export type ScreenId =
   | 'login'
   | 'onboarding'
   | 'home'
+  | 'feed'
   | 'discover'
   | 'random-match'
   | 'connections'
@@ -23,6 +25,7 @@ export type ScreenId =
   | 'connection-session'
   | 'messages'
   | 'photobooth'
+  | 'virtual-studio'
   | 'camera-setup'
   | 'photobooth-live'
   | 'photo-editor'
@@ -67,6 +70,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'login', pattern: '/login', title: 'Sign In — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
   { id: 'onboarding', pattern: '/onboarding', title: 'Complete Setup — DuetBooth', shell: 'auth', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'home', pattern: '/home', title: 'Home — DuetBooth', shell: 'app', navId: 'home', requiresAuth: true, phaseTarget: 'Phase 2' },
+  { id: 'feed', pattern: '/feed', title: 'Activity Feed — DuetBooth', shell: 'app', navId: 'feed', requiresAuth: true, phaseTarget: 'Phase 14' },
   { id: 'discover', pattern: '/discover', title: 'Discover — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 3' },
   { id: 'random-match', pattern: '/match', title: 'Random Match — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 4' },
   { id: 'connections', pattern: '/connections', title: 'Connections — DuetBooth', shell: 'app', navId: 'connections', requiresAuth: true, phaseTarget: 'Phase 3' },
@@ -75,6 +79,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'messages', pattern: '/messages', title: 'Messages — DuetBooth', shell: 'app', navId: 'messages', requiresAuth: true, phaseTarget: 'Phase 11' },
   { id: 'messages', pattern: '/messages/:conversationId', title: 'Messages — DuetBooth', shell: 'app', navId: 'messages', requiresAuth: true, phaseTarget: 'Phase 11' },
   { id: 'photobooth', pattern: '/booth', title: 'Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
+  { id: 'virtual-studio', pattern: '/booth/virtual', title: 'Virtual Photo Studio — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 13' },
   { id: 'camera-setup', pattern: '/booth/setup', title: 'Camera Setup — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
   { id: 'photobooth-live', pattern: '/booth/live', title: 'Live Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
   { id: 'photobooth-live', pattern: '/booth/live/:id', title: 'Live Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
@@ -97,11 +102,12 @@ export interface PrimaryNavItem {
 }
 
 /**
- * Approved primary navigation structure including Phase 11 Social Messaging.
+ * Approved primary navigation structure including Phase 11 Messaging & Phase 14 Feed.
  * Mobile bottom bar displays 4 primary items + More drawer trigger (5 columns).
  */
 export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   { id: 'home', label: 'Home', path: '/home', mobilePrimary: true },
+  { id: 'feed', label: 'Feed', path: '/feed', mobilePrimary: false },
   { id: 'discover', label: 'Discover', path: '/discover', mobilePrimary: true },
   { id: 'connections', label: 'Connections', path: '/connections', mobilePrimary: false },
   { id: 'messages', label: 'Messages', path: '/messages', mobilePrimary: true },

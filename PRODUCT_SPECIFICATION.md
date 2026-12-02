@@ -1,7 +1,7 @@
 # DuetBooth — Product Specification (Phase 0)
 
-**Version:** 1.1.0 (Phase 11 Complete — Social Messaging System)  
-**Status:** Approved — Phases 0–11 Complete & Verified (Phases 12–14 NOT Started; Awaiting Phase 12 Authorization)  
+**Version:** 1.4.0 + v1.3.2 Cute Photo Frames (Sanrio-Themed Frame Collection on Filter-First Photobooth)  
+**Status:** Approved — Phases 0–14 + v1.3.1 Filter-First Photobooth + v1.3.2 Cute Photo Frames Complete & Verified (Phase 15+ NOT Started; Awaiting Next Authorization)  
 **Product Name:** DuetBooth  
 **Tagline:** *Meet through shared sparks. Capture the moment together.*
 
@@ -46,7 +46,7 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 
 ---
 
-## 3. Feature Specification (Modules A–I)
+## 3. Feature Specification (Modules A–L)
 
 ### Module A — User Accounts & Profiles
 - **Authentication:** Secure account sign-in/registration and logout with session token verification on every protected endpoint.
@@ -119,6 +119,12 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
   6. **Asymmetric Editorial** (`asymmetric_editorial`, 3 shots, `5:4`, `1350×1080px`)
   7. **Two-Column Collage** (`two_column_collage`, 4 shots, `6:7`, `1200×1400px`)
   8. **Studio Multi-Shot Story** (`premium_six_story`, 6 shots, `4:5`, `1200×1500px`)
+- **Filter-First Live Photobooth Experience (Refined in v1.3.1):**
+  - Streamlined single-screen workflow: **Open booth → Choose layout → Pick filter → Take photo.**
+  - **Camera-First Ergonomics:** Live camera viewfinder is the dominant focal point; on both mobile (`390×844`, `360×740`) and desktop (`1440×900`), the camera preview, filter carousel, compact visual layout selector, and prominent `Take Photo` shutter button are all accessible on the first screen without scrolling or clutter.
+  - **8 Curated Live Booth Filters (`src/lib/photobooth/booth-filters.ts`):** `Original`, `Natural`, `Warm`, `Vintage`, `Soft`, `Vivid`, `Black & White`, and `Dreamy` — instant live GPU preview on the video feed, optional unobtrusive intensity slider (never required to take a photo), and deterministic pixel baking into captured frames reusing Phase 6's `applyFilterProfileToRgba` pipeline.
+  - **Compact Visual Layout Picker:** Miniature layout thumbnails with concise labels (`2 Strip`, `2 Side`, `3 Strip`, `2×2 Grid`, `4 Strip`, `3 Editorial`, `4 Collage`, `6 Story`), horizontal strip + slide-up bottom sheet on mobile and 2×4 grid rail on desktop.
+  - **Clean Copy & Retired Virtual Rooms:** User-facing virtual environments, themed rooms, props, draggable decorations, and lighting configuration panels are retired from the photobooth interface (preserving `/booth/virtual` route compatibility and historical capture metadata). Friendly, concise prompts (`"Choose a layout."`, `"Pick a filter."`, `"Waiting for your friend..."`, `"Your photo is ready!"`, `Take Photo`, `Ready`, `Retake`, `Keep Photo`, `Try Again`).
 
 ### Module E — Filters & Effects
 - **10 Interactive Presets:**
@@ -145,11 +151,10 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 - **Performance Discipline:** Live camera feeds preview via GPU-composited CSS filter chains + overlay canvas layers; final capture and studio adjustments apply deterministic Canvas 2D pixel pipelines for identical preview-to-export fidelity without thermal throttling.
 
 ### Module F — Frames, Stickers & Decorations
-- **Frames & Borders:**
-  - Classic solid/matte borders (Cream, Jet Black, Sage, Blush, Cobalt).
-  - Seasonal frames (Spring Florals, Summer Sunburst, Autumn Film, Winter Frost).
-  - Themed frames (Y2K Chrome, Analog Contact Sheet, Editorial Magazine, Checkerboard Diner, Confetti Celebration).
-  - Custom background colors & subtle geometric patterns.
+- **Licensed Character Photo Frames (`v1.3.2`):** Optional transparent-center licensed Sanrio photo frames (`Hello Kitty`, `My Melody`, `Kuromi`, `Cinnamoroll`, `Pompompurin`, `Pochacco`, plus `Original / No Frame`) live in `public/assets/frames/licensed/*.png` and work both during live photobooth capture/strip composition and non-destructively inside Creative Studio's Frames tab.
+- **Output & Strip Borders (14 Canvas-Rendered Styles):**
+  - Classic & editorial mats (`Clean Studio`, `Paper Matte`, `Darkroom Mount`, `Instant Print`, `35mm Film Strip`, `Editorial Rule`, `Terracotta Blush`, `Sage Archival`).
+  - Decorative output frames (`Pastel Gingham`, `Lilac Checker`, `Y2K Chrome`, `Scrapbook Lace`, `Sakura Bloom`, `Starry Night`) with adjustable border thickness and optional bottom print captions.
 - **Stickers & Emoji Decorations:** Curated vector SVG sticker library (stars, hearts, sparkles, film icons, tape strips, doodle arrows, speech bubbles) + native emoji picker.
 - **Text, Date Stamps & Captions:**
   - Custom text overlays with font family, size, color, pill/tape backing toggle, and alignment.
@@ -196,6 +201,20 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
   - Message interactions: 7 curated emoji reactions (`❤️ 😂 😮 😢 🔥 👍 👎`) with server-persisted toggle counts, inline message replies, 15-minute sender text edit window with `(edited)` indicator, delete for me vs. delete for everyone, and contextual message reporting (`targetType: 'message'`).
   - Messaging privacy controls in Privacy Center (`/settings/privacy`): Allow Message Requests, Show Read Receipts (reciprocal), Show Typing Indicators, Message Notifications, and Hide Message Previews.
 
+### Module L — Activity & Social Feed (Live in Phase 14, v1.4.0)
+- **Personalized Activity Feed (`/feed`):**
+  - Reverse-chronological stream with opaque base64url keyset cursor pagination (guaranteeing zero duplicate posts across Load More pagination or manual Refresh), audience filters (`All`, `Connections`, `My Posts`), explicit Refresh action, loading skeletons, and clean empty/error states.
+  - Strictly privacy-scoped: renders only posts and lightweight connection activity events the authenticated 18+ viewer is authorized to see.
+- **Explicit Photobooth Posts (Zero Automatic Publishing):**
+  - Users explicitly choose an eligible owned private gallery strip to publish (either from `/feed` via **Share a Memory** or via **Post to Feed** inside `PhotoDetailModal`), optionally adding a plain-text caption (`<= 500` chars) and selecting audience (`Connections Only` default, `Everyone`, or `Only Me`).
+  - Automatically attaches layout metadata and Phase 13 Virtual Studio environment metadata (`studioEnvironmentId`) when captured with a studio scene; media always streams through authenticated `/api/media/:assetId` endpoints (never leaking storage object keys or permanent public URLs).
+  - Enforces strict photo ownership, dual-capture co-participant consent (`DUAL_CONSENT_REQUIRED`), and blocks hidden profiles (`profile_visibility = 'hidden'`) from publishing `'everyone'` posts (`HIDDEN_PROFILE_PUBLIC_POST_DISALLOWED`).
+- **Likes, Threaded Comments & Moderation:**
+  - Server-authoritative like/unlike (`UNIQUE (post_id, user_id)`), batched `viewerHasLiked` flags, plain-text comments (`<= 500` chars, HTML/script rejected), chronological cursor pagination, 15-minute author edit window, owner/post-owner/moderator deletion, and contextual reporting (`feed_post`, `post_comment`) enforced in the Moderation Console (`restrict_post`, `restore_post`, `restrict_comment`, `restore_comment`).
+- **Connection Activity & Live Notifications:**
+  - Lightweight connection activity events (`post_published`, `album_shared`, `profile_updated`) honoring `privacy_preferences.show_activity_in_feed`.
+  - Deduplicated persisted notifications (`feed_notifications` with `UNIQUE (dedup_key)`) honoring `privacy_preferences.activity_notifications_enabled`, excluding self and blocked accounts, pushed live over the existing authenticated `/ws` `SignalingGateway` (`feed:notification`, `feed:unread_updated`) to the navigation badge and in-page Activity Notifications panel.
+
 ---
 
 ## 4. Core User Journeys
@@ -235,17 +254,18 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 
 ## 5. Navigation & Screen Inventory
 
-### 5.1 Primary Navigation (8 Destinations)
-1. **Home** (`/home`) — Quick booth launch, pending invitations, recent gallery strip, active friends.
-2. **Discover** (`/discover`) — Interest-based compatibility feed, filters, match explanations, send request.
-3. **Connections** (`/connections`) — Accepted connections, favorites, pending incoming/outgoing requests, session history, direct Message launch.
-4. **Messages** (`/messages`) — Real-time 1:1 private conversations, message requests, private photo sharing, reactions, and conversation themes (with live unread + request badge).
-5. **Photobooth** (`/booth`) — Experience picker, live solo/dual booth, camera controls, synchronized capture.
-6. **My Gallery** (`/gallery`) — Private photo archive, saved sessions, favorites, shared items, download/delete.
-7. **Profile** (`/profile`) — Public profile preview, bio, avatar, interests, connection preferences.
-8. **Settings** (`/settings`) — Account settings, privacy center (including Messaging Privacy), camera defaults, blocked users, safety & deletion.
+### 5.1 Primary Navigation (9 Destinations)
+1. **Home** (`/home`) — Quick booth launch, pending invitations, recent gallery strip, Activity Feed editorial strip, active friends.
+2. **Feed** (`/feed`) — Privacy-first Activity & Social Feed with photobooth posts, likes, comments, connection activity, and live unread notifications badge.
+3. **Discover** (`/discover`) — Interest-based compatibility feed, filters, match explanations, send request.
+4. **Connections** (`/connections`) — Accepted connections, favorites, pending incoming/outgoing requests, session history, direct Message launch.
+5. **Messages** (`/messages`) — Real-time 1:1 private conversations, message requests, private photo sharing, reactions, and conversation themes (with live unread + request badge).
+6. **Photobooth** (`/booth`) — Simple solo/friend launcher, camera-first filter-first live booth (`/booth/live`, with `/booth/virtual` compatibility redirect), compact visual layouts, 8 live filters, optional cute photo frames (`Original` + 6 themed slots using original placeholder designs pending licensed Sanrio PNGs), and camera setup (`/booth/setup`).
+7. **My Gallery** (`/gallery`) — Private photo archive, saved sessions, favorites, shared items, explicit **Post to Feed** handoff, download/delete.
+8. **Profile** (`/profile`) — Unified Instagram-style personal profile (`UnifiedProfileView`), customization entry, bio, avatar, interests, connection preferences.
+9. **Settings** (`/settings`) — Account settings, privacy center (including Messaging Privacy and Activity & Feed Privacy), camera defaults, blocked users, safety & deletion.
 
-### 5.2 Complete Screen Inventory (17 Core Screens + Moderation Console)
+### 5.2 Complete Screen Inventory (19 Core Screens + Moderation Console)
 
 | # | Screen | Route | Auth / Guard | Primary Purpose | Key States |
 | --- | --- | --- | --- | --- | --- |
@@ -253,23 +273,25 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 | 2 | **Registration** | `/register` | Public | Account creation entry + policy/terms acceptance. | Idle, loading, error. |
 | 3 | **Login** | `/login` | Public | Returning user authentication. | Idle, loading, invalid/error. |
 | 4 | **Onboarding** | `/onboarding` | Auth (incomplete) | Age assurance, `@username`, profile, interests, privacy defaults. | Steps 1–4, under-age blocked state, validation errors. |
-| 5 | **Home Dashboard** | `/home` | Auth + Onboarded | Daily launchpad: start solo/dual booth, pending invites, recent captures, suggested matches. | Empty (new user), populated, incoming invite alert. |
-| 6 | **Discover** | `/discover` | Auth + Onboarded | Interest-matched discovery cards with transparent compatibility scores & filters. | Populated, filtered empty, loading, rate-limit notice. |
-| 7 | **Connection Requests** | `/connections/requests` | Auth + Onboarded | Manage incoming & outgoing mutual connection requests + session invites. | Empty, pending items, accepted/declined feedback. |
-| 8 | **Messages** | `/messages`, `/messages/:conversationId` | Auth + Onboarded + Unrestricted | Real-time 1:1 private messaging, message requests, private photo sharing, reactions, replies, edits, deletes, and conversation themes. | Empty, loading skeletons, active chat, request inbox/outbox, offline/reconnect sync, blocked/restricted notices. |
-| 9 | **Connection Session** | `/session/:id` | Auth + Participant | Invitation lobby, mutual consent handshake, reconnection status, session controls. | Waiting for invitee, expired, declined, active, reconnecting, ended. |
-| 10 | **Camera Setup** | `/booth/setup` | Auth + Onboarded | Explicit camera/mic permission request, device picker, resolution, mirror, hardware test. | Permission prompt, denied recovery guide, device disconnected, ready. |
-| 11 | **Photobooth** | `/booth/live/:id?` | Auth + Consent | Primary live dual/solo photobooth, layout selector, live filter preview, synchronized countdown & multi-shot capture. | Ready, counting, capturing, shot review, partner disconnected. |
-| 12 | **Photo Editor** | `/studio/:photoSessionId` | Auth + Owner/Participant | Full creative studio: crop, rotate, filters, 8 sliders, frames, stickers, text, layout switch, undo/redo, export. | Editing, saving, exporting, unsaved-changes guard. |
-| 13 | **Photo Gallery** | `/gallery` | Auth + Onboarded | Personal private-by-default gallery, session grouping, favorites, collections, download, consent-sharing, delete. | Empty, grid view, lightbox detail, share-consent pending. |
-| 14 | **Profile** | `/profile`, `/profile/:username` | Auth + Onboarded | View & edit own public profile or inspect another user's profile with Connect / Message actions. | View mode, edit mode, saving, validation errors. |
-| 15 | **Settings** | `/settings` | Auth + Onboarded | Account management, theme (Studio Light / Darkroom), default camera resolution, notifications, account deletion. | Default, delete-account confirmation modal. |
-| 16 | **Privacy Center** | `/settings/privacy` | Auth + Onboarded | Granular visibility controls, online status, invite permissions, Messaging Privacy, blocked users list, data retention & export. | Default, blocked users management, retention settings. |
-| 17 | **Report & Safety Center** | `/safety` | Auth + Onboarded | Submit abuse reports (including message reports), view safety rules, review submitted report statuses, manage restrictions/blocks. | Report form, report history, safety guidelines. |
+| 5 | **Home Dashboard** | `/home` | Auth + Onboarded | Daily launchpad: start solo/dual/virtual booth, Activity Feed entry, pending invites, recent captures, suggested matches. | Empty (new user), populated, incoming invite alert. |
+| 6 | **Activity Feed** | `/feed` | Auth + Onboarded | Privacy-first social feed of explicitly shared photobooth memories, audience filters, composer modal, likes, comments, connection activity, and Activity Notifications panel. | Empty, loading skeletons, populated with cursor Load More, composer modal, notifications panel. |
+| 7 | **Discover** | `/discover` | Auth + Onboarded | Interest-matched discovery cards with transparent compatibility scores & filters. | Populated, filtered empty, loading, rate-limit notice. |
+| 8 | **Connection Requests** | `/connections/requests` | Auth + Onboarded | Manage incoming & outgoing mutual connection requests + session invites. | Empty, pending items, accepted/declined feedback. |
+| 9 | **Messages** | `/messages`, `/messages/:conversationId` | Auth + Onboarded + Unrestricted | Real-time 1:1 private messaging, message requests, private photo sharing, reactions, replies, edits, deletes, and conversation themes. | Empty, loading skeletons, active chat, request inbox/outbox, offline/reconnect sync, blocked/restricted notices. |
+| 10 | **Connection Session** | `/session/:id` | Auth + Participant | Invitation lobby, mutual consent handshake, reconnection status, session controls. | Waiting for invitee, expired, declined, active, reconnecting, ended. |
+| 11 | **Camera Setup** | `/booth/setup` | Auth + Onboarded | Explicit camera/mic permission request, device picker, resolution, mirror, hardware test. | Permission prompt, denied recovery guide, device disconnected, ready. |
+| 12 | **Photobooth** | `/booth/live/:id?`, `/booth/virtual` | Auth + Consent | Camera-first, filter-first live solo/dual photobooth (`Open Booth → Choose Layout → Pick Filter → Choose Frame (optional) → Take Photo`) with 8 curated live filters, optional cute photo frames (`Original / No Frame` + 6 themed original placeholder slots ready for licensed PNG drop-in), compact visual layout picker, countdown timer, prominent `Take Photo` shutter, and clean review/Studio/Gallery handoff. | Camera off, live preview + filter/frame, counting, capturing, shot review, partner waiting/disconnected. |
+| 13 | **Photo Editor** | `/studio/:photoSessionId` | Auth + Owner/Participant | Full creative studio: crop, rotate, filters, 8 sliders, frames, stickers, text, layout switch, undo/redo, export. | Editing, saving, exporting, unsaved-changes guard. |
+| 14 | **Photo Gallery** | `/gallery` | Auth + Onboarded | Personal private-by-default gallery, session grouping, favorites, collections, download, consent-sharing, explicit Post to Feed handoff, delete. | Empty, grid view, lightbox detail, share-consent pending. |
+| 15 | **Profile** | `/profile`, `/u/:username`, `/profile/:username` | Auth + Onboarded | Unified Instagram-style personal profile (`UnifiedProfileView`): cover banner + decorations, circular avatar, inline stats, bio, earned badges, circular Highlights, optional configured-only Featured Shelf, hairline tabs (`Strips | Favorites | About` or `Shared Strips | About`), 3-column square photo grid, and About-tab widgets. | Customized across 8 themes & 5 layouts, empty sections hidden, own vs visitor actions. |
+| 16 | **Profile Customization Studio** | `/settings/profile/customize` | Auth + Onboarded | True live WYSIWYG editor for the Instagram-style profile rendering the exact same `<UnifiedProfileView />` component tree with Desktop/Mobile preview toggle, 8 themes, 5 layouts, custom/preset banners, intro styles, featured strips/albums, About-tab widgets, curated SVG stickers, badges, unsaved-changes guard, and confirmed Reset. | Live preview matching saved profile 1:1, unsaved state, saving, reset confirmation. |
+| 17 | **Settings** | `/settings` | Auth + Onboarded | Account management, theme (Studio Light / Darkroom), default camera resolution, notifications, account deletion. | Default, delete-account confirmation modal. |
+| 18 | **Privacy Center** | `/settings/privacy` | Auth + Onboarded | Granular visibility controls, online status, invite permissions, Messaging Privacy, Activity & Feed Privacy, blocked users list, data retention & export. | Default, blocked users management, retention settings. |
+| 19 | **Report & Safety Center** | `/safety` | Auth + Onboarded | Submit abuse reports (including message, feed post, and comment reports), view safety rules, review submitted report statuses, manage restrictions/blocks. | Report form, report history, safety guidelines. |
 
 ---
 
-## 6. Development Roadmap (Phases 0–11)
+## 6. Development Roadmap (Phases 0–14)
 
 | Phase | Scope | Key Exit Criteria |
 | --- | --- | --- |
@@ -285,6 +307,11 @@ DISCOVER ──► CONNECT ──► CAPTURE ──► CUSTOMIZE ──► SAVE 
 | **Phase 9** | Quality Assurance: unit, integration, browser/Playwright E2E, security, camera & interruption testing | All automated suites green; accessibility & responsive audits resolved. |
 | **Phase 10** | Production Readiness: deployment config, DB migrations, observability/error handling, runbooks | Production build verified, migration & backup runbooks documented. |
 | **Phase 11** | Social Messaging System: 1:1 real-time conversations, message requests, private photo attachments, reactions, replies, edits, deletes, themes & messaging privacy | 26-table schema applied, 17 REST endpoints + `/ws` messaging events verified, 99/99 tests passing, desktop/mobile UI verified. |
+| **Phase 12 & Refinement** | Profile Customization 2.0 & Unified Instagram-Style Profile Studio: 8 themes, 5 layouts, private/preset banners, curated SVG stickers, featured strips/albums, About-tab widgets, verifiable badges & single shared `UnifiedProfileView` | 30-table schema + idempotent bootstrap SQL applied; Studio preview matches saved Instagram-style profile 1:1 with zero empty placeholders; 144/144 automated tests passing across 29 suites; desktop & mobile Chromium verified. |
+| **Phase 13** | Virtual Photo Studio (`v1.3.0`): 8 curated virtual environments (including 4-palette Seasonal Studio), 7 real-time lighting/atmosphere controls, 12 curated interactive props + plain-text decorative captions, owner-scoped private studio presets, real baked capture/strip composition & Creative Studio handoff, and server-authoritative dual-session `/ws` synchronization | 31-table Cloud SQL schema (`studio_presets` + `sessions.virtual_studio_state`/`virtual_studio_revision`) + idempotent bootstrap SQL applied; 6 REST endpoints + `/ws` sync & revision conflict resolution verified; 153/153 automated tests passing across 31 test files; desktop & mobile Chromium Light/Darkroom verified. |
+| **Phase 14** | Activity & Social Feed (`v1.4.0`): privacy-first `/feed` with opaque keyset pagination, explicit photobooth posts (audience, caption, layout & Virtual Studio metadata), authenticated `/api/media/:assetId` delivery, server-authoritative likes & threaded comments (15m edit window), connection activity events, deduplicated `/ws`-pushed notifications, Privacy Center feed switches, Gallery **Post to Feed** handoff, and post/comment reporting & Moderation Console enforcement | 36-table Cloud SQL schema (`feed_posts`, `post_reactions`, `post_comments`, `feed_activity_events`, `feed_notifications` + `privacy_preferences`/`reports`/`moderation_actions` extensions) + idempotent bootstrap SQL applied; 14 REST endpoints + `/ws` notification push verified; 163/163 automated tests passing across all suites; Node 22 native import & desktop/mobile Chromium Light/Darkroom verified. |
+| **v1.3.1 Refinement** | Photobooth Simplification & UX Refinement (Filter-First Experience): retired complex user-facing Virtual Studio rooms/props/lighting controls in favor of a camera-first single-screen booth (`Open booth → Choose layout → Pick filter → Take photo`) with 8 curated live filters, compact visual layout picker, friendly short copy, and preserved DB/API/metadata backward compatibility | 168/168 automated tests passing (including 5 new `booth-filters.test.ts` pixel/CSS tests); build & lint clean; Round 1–2 mobile (`390×844`, `360×740`) & desktop (`1440×900`) Chromium Light/Darkroom QA verified first-screen fit & `0px` horizontal overflow. |
+| **v1.3.2 Refinement** | Cute Photo Frames (`Sanrio-Themed Frame Collection`): optional decorative photo frames (`Original / No Frame` + 6 planned themed slots: Hello Kitty / Red Ribbon, My Melody / Pink Blossom, Kuromi / Berry Night, Cinnamoroll / Cloud Sky, Pompompurin / Pudding Gold, Pochacco / Mint Sport) using clearly identified original placeholder designs ready for authorized transparent PNG drop-in, compact `Filters \| Frames` horizontal thumbnail selector + mobile bottom sheet, live Canvas preview matching baked single-shot & multi-photo strip exports across all 8 layouts & 8 filters, and lightweight `edit_recipe` metadata (`boothFrameId`, `boothFilterId`) | 176/176 automated tests passing (including 8 new `booth-frames.test.ts` unit tests + gallery metadata validation tests); build & lint clean; Round 1–2 authenticated Chromium synthetic-camera QA verified desktop (`1440×900` Light & Darkroom) & mobile (`390×844`) preview, landscape & portrait multi-photo strip baking, Studio handoff, and `0px` horizontal overflow. |
 
 ---
 

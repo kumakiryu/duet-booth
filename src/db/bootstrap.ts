@@ -100,7 +100,7 @@ async function main() {
 
     const all = await db.select({ slug: schema.interests.slug }).from(schema.interests);
     console.log(
-      `DuetBooth database bootstrap complete in schema "${targetSchema}" (30 tables verified, ${all.length} curated interests ready).`
+      `DuetBooth database bootstrap complete in schema "${targetSchema}" (36 tables verified, ${all.length} curated interests ready).`
     );
   } finally {
     await pool.end().catch(() => {});

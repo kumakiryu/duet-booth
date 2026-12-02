@@ -1,5 +1,6 @@
 import { getPhotoboothLayout } from '../photobooth/layouts';
 import { resolveDualSlotSplit } from '../photobooth/composition';
+import { FrameAssetCache, renderBoothFrameOnCanvas } from '../photobooth/booth-frames';
 import { computeFrameInsets, getFramePreset } from './frames';
 import { applyColorAndFilterPipeline } from './pixel-processor';
 import { DEFAULT_CROP_TRANSFORM, clampCropTransform } from './recipe';
@@ -87,6 +88,153 @@ function drawCroppedRotatedCover(
   ctx.restore();
 }
 
+function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  fill: string,
+  stroke?: string
+): void {
+  const innerR = outerR * 0.28;
+  ctx.save();
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (i * Math.PI) / 4 - Math.PI / 2;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(0.8, outerR * 0.08);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSakuraBlossom(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 5; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI * 2) / 5);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(-radius * 0.45, -radius * 0.35, -radius * 0.32, -radius, 0, -radius * 0.88);
+    ctx.bezierCurveTo(radius * 0.32, -radius, radius * 0.45, -radius * 0.35, 0, 0);
+    ctx.fillStyle = 'rgba(247, 173, 198, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(229, 122, 158, 0.65)';
+    ctx.lineWidth = Math.max(0.75, radius * 0.06);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.18, 0, Math.PI * 2);
+  ctx.fillStyle = '#F7C97E';
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Paints the base paper/pattern background for the output frame BEFORE photo slots are drawn.
+ */
+function drawFrameBackground(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  recipe: StudioEditRecipe
+): void {
+  const frame = getFramePreset(recipe.frameId);
+  const scale = width / 1000;
+
+  ctx.fillStyle = frame.backgroundHex;
+  ctx.fillRect(0, 0, width, height);
+
+  if (recipe.frameId === 'pastel_gingham') {
+    const cell = Math.max(12, Math.round(28 * scale));
+    ctx.save();
+    ctx.fillStyle = 'rgba(245, 166, 193, 0.24)';
+    for (let x = 0; x < width; x += cell * 2) {
+      ctx.fillRect(x, 0, cell, height);
+    }
+    for (let y = 0; y < height; y += cell * 2) {
+      ctx.fillRect(0, y, width, cell);
+    }
+    // Darker weave intersections
+    ctx.fillStyle = 'rgba(235, 132, 168, 0.22)';
+    for (let x = 0; x < width; x += cell * 2) {
+      for (let y = 0; y < height; y += cell * 2) {
+        ctx.fillRect(x, y, cell, cell);
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'kawaii_checker') {
+    const cell = Math.max(12, Math.round(26 * scale));
+    ctx.save();
+    ctx.fillStyle = '#E1D2FF';
+    for (let row = 0; row * cell < height; row++) {
+      for (let col = 0; col * cell < width; col++) {
+        if ((row + col) % 2 === 0) {
+          ctx.fillRect(col * cell, row * cell, cell, cell);
+        }
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'y2k_sparkle') {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, '#FAFBFD');
+    grad.addColorStop(0.28, '#D2DBE9');
+    grad.addColorStop(0.52, '#F7FAFF');
+    grad.addColorStop(0.76, '#BFCBDC');
+    grad.addColorStop(1, '#EFF3FA');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'cherry_blossom') {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, '#FFF4F8');
+    grad.addColorStop(1, '#FFE6EF');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+    return;
+  }
+
+  if (recipe.frameId === 'starry_midnight') {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, '#13182E');
+    grad.addColorStop(0.55, '#1D2445');
+    grad.addColorStop(1, '#101426');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+}
+
 function drawFrameChrome(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -134,6 +282,123 @@ function drawFrameChrome(
     ctx.globalAlpha = 0.45;
     ctx.strokeRect(m + 4 * scale, m + 4 * scale, width - (m + 4 * scale) * 2, height - (m + 4 * scale) * 2);
     ctx.restore();
+  } else if (recipe.frameId === 'pastel_gingham') {
+    const m = Math.max(5, Math.min(insets.left, insets.top) * 0.36);
+    ctx.save();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(2, 3 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    ctx.strokeStyle = 'rgba(225, 114, 152, 0.55)';
+    ctx.lineWidth = Math.max(1, 1.25 * scale);
+    ctx.setLineDash([5 * scale, 4 * scale]);
+    ctx.strokeRect(m + 5 * scale, m + 5 * scale, width - (m + 5 * scale) * 2, height - (m + 5 * scale) * 2);
+    ctx.setLineDash([]);
+    ctx.restore();
+  } else if (recipe.frameId === 'kawaii_checker') {
+    const m = Math.max(5, Math.min(insets.left, insets.top) * 0.35);
+    ctx.save();
+    ctx.strokeStyle = '#9D79E6';
+    ctx.lineWidth = Math.max(1.5, 2.2 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    const r = Math.max(6, Math.min(insets.left, insets.top) * 0.34);
+    drawFourPointStar(ctx, m + r * 0.9, m + r * 0.9, r, '#FFFFFF', '#9D79E6');
+    drawFourPointStar(ctx, width - m - r * 0.9, m + r * 0.9, r, '#FFFFFF', '#9D79E6');
+    drawFourPointStar(ctx, m + r * 0.9, height - m - r * 0.9, r, '#FFFFFF', '#9D79E6');
+    drawFourPointStar(ctx, width - m - r * 0.9, height - m - r * 0.9, r, '#FFFFFF', '#9D79E6');
+    ctx.restore();
+  } else if (recipe.frameId === 'y2k_sparkle') {
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.36);
+    ctx.save();
+    ctx.strokeStyle = '#8B9AB7';
+    ctx.lineWidth = Math.max(1.2, 2 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = Math.max(1, 1.5 * scale);
+    ctx.strokeRect(m + 2.5 * scale, m + 2.5 * scale, width - (m + 2.5 * scale) * 2, height - (m + 2.5 * scale) * 2);
+    const starR = Math.max(9, Math.min(insets.left, insets.top) * 0.44);
+    drawFourPointStar(ctx, insets.left * 0.52, insets.top * 0.55, starR, '#FFFFFF', '#7B8AA8');
+    drawFourPointStar(ctx, width - insets.right * 0.52, insets.top * 0.55, starR * 0.82, '#FFFFFF', '#7B8AA8');
+    drawFourPointStar(ctx, insets.left * 0.52, height - insets.bottom * 0.48, starR * 0.82, '#FFFFFF', '#7B8AA8');
+    drawFourPointStar(ctx, width - insets.right * 0.52, height - insets.bottom * 0.48, starR, '#FFFFFF', '#7B8AA8');
+    ctx.restore();
+  } else if (recipe.frameId === 'scrapbook_lace') {
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.42);
+    ctx.save();
+    // Delicate cream lace scallops along outer border
+    const beadR = Math.max(3.5, 6.5 * scale);
+    const step = beadR * 2.15;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = 'rgba(216, 166, 136, 0.58)';
+    ctx.lineWidth = Math.max(0.8, 1.1 * scale);
+    for (let x = m; x <= width - m; x += step) {
+      ctx.beginPath();
+      ctx.arc(x, m * 0.6, beadR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, height - m * 0.6, beadR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (let y = m + step; y <= height - m - step; y += step) {
+      ctx.beginPath();
+      ctx.arc(m * 0.6, y, beadR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(width - m * 0.6, y, beadR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    // Stitched scrapbook inner rule
+    ctx.strokeStyle = 'rgba(186, 130, 99, 0.55)';
+    ctx.lineWidth = Math.max(1, 1.4 * scale);
+    ctx.setLineDash([6 * scale, 4 * scale]);
+    ctx.strokeRect(m * 1.15, m * 1.15, width - m * 2.3, height - m * 2.3);
+    ctx.setLineDash([]);
+    ctx.restore();
+  } else if (recipe.frameId === 'cherry_blossom') {
+    const petalR = Math.max(9, Math.min(insets.left, insets.top) * 0.48);
+    drawSakuraBlossom(ctx, insets.left * 0.55, insets.top * 0.55, petalR);
+    drawSakuraBlossom(ctx, width - insets.right * 0.55, insets.top * 0.55, petalR * 0.85);
+    drawSakuraBlossom(ctx, insets.left * 0.55, height - insets.bottom * 0.5, petalR * 0.85);
+    drawSakuraBlossom(ctx, width - insets.right * 0.55, height - insets.bottom * 0.5, petalR);
+    // Scattered soft floating petals along side margins
+    ctx.save();
+    ctx.fillStyle = 'rgba(244, 152, 184, 0.62)';
+    const sideSpots = [0.28, 0.52, 0.74];
+    for (const frac of sideSpots) {
+      ctx.beginPath();
+      ctx.ellipse(insets.left * 0.48, height * frac, petalR * 0.34, petalR * 0.2, 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(width - insets.right * 0.48, height * frac, petalR * 0.34, petalR * 0.2, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (recipe.frameId === 'starry_midnight') {
+    const m = Math.max(6, Math.min(insets.left, insets.top) * 0.34);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(243, 207, 122, 0.52)';
+    ctx.lineWidth = Math.max(1, 1.4 * scale);
+    ctx.strokeRect(m, m, width - m * 2, height - m * 2);
+    const starR = Math.max(8, Math.min(insets.left, insets.top) * 0.42);
+    drawFourPointStar(ctx, insets.left * 0.54, insets.top * 0.54, starR, '#F7DC94');
+    drawFourPointStar(ctx, width - insets.right * 0.54, insets.top * 0.54, starR * 0.78, '#F7DC94');
+    drawFourPointStar(ctx, insets.left * 0.54, height - insets.bottom * 0.5, starR * 0.78, '#F7DC94');
+    drawFourPointStar(ctx, width - insets.right * 0.54, height - insets.bottom * 0.5, starR, '#F7DC94');
+    // Subtle gold stardust dots along outer margin
+    ctx.fillStyle = 'rgba(247, 220, 148, 0.75)';
+    const dotR = Math.max(1.2, 2.2 * scale);
+    for (const frac of [0.22, 0.42, 0.62, 0.8]) {
+      ctx.beginPath();
+      ctx.arc(insets.left * 0.52, height * frac, dotR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(width - insets.right * 0.52, height * frac, dotR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // Optional caption / signature line in bottom border for frames that support captions
@@ -142,7 +407,7 @@ function drawFrameChrome(
     const label = caption || `DUETBOOTH · ${layoutName.toUpperCase()}`;
     ctx.save();
     ctx.fillStyle = frame.textHex;
-    ctx.globalAlpha = caption ? 0.92 : 0.65;
+    ctx.globalAlpha = caption ? 0.92 : 0.72;
     ctx.font = caption
       ? `600 ${Math.max(13, Math.round(24 * scale))}px "Outfit", system-ui, sans-serif`
       : `600 ${Math.max(10, Math.round(15 * scale))}px "JetBrains Mono", monospace`;
@@ -265,6 +530,7 @@ export function computeRenderedDimensions(
  */
 export class StudioCanvasRenderer {
   private decodedCache = new Map<string, DecodedShotBitmaps>();
+  private frameAssetCache = new FrameAssetCache(10);
 
   async preloadSources(shots: StudioSourceShot[]): Promise<void> {
     const activeIds = new Set(shots.map((s) => s.shotId));
@@ -344,8 +610,7 @@ export class StudioCanvasRenderer {
     }
 
     const frame = getFramePreset(recipe.frameId);
-    sheetCtx.fillStyle = frame.backgroundHex;
-    sheetCtx.fillRect(0, 0, baseWidth, baseHeight);
+    drawFrameBackground(sheetCtx, baseWidth, baseHeight, recipe);
 
     const insets = computeFrameInsets(baseWidth, baseHeight, recipe.frameId, recipe.frameThickness);
     const innerX = insets.left;
@@ -429,10 +694,29 @@ export class StudioCanvasRenderer {
         slotWorkCtx.putImageData(imageData, 0, 0);
 
         sheetCtx.drawImage(slotWorkCanvas, dx, dy);
+
+        // Non-destructively overlay optional Sanrio character photo frame on each photo slot
+        if (
+          recipe.boothFrameId &&
+          recipe.boothFrameId !== 'none' &&
+          !session.sourceHasBakedBoothFrame
+        ) {
+          await renderBoothFrameOnCanvas(
+            sheetCtx,
+            recipe.boothFrameId,
+            dx,
+            dy,
+            dw,
+            dh,
+            this.frameAssetCache
+          );
+        }
       } else {
         // Graceful empty slot placeholder when switching to a layout requiring more shots
         sheetCtx.fillStyle =
-          recipe.frameId === 'darkroom_obsidian' || recipe.frameId === 'film_sprocket'
+          recipe.frameId === 'darkroom_obsidian' ||
+          recipe.frameId === 'film_sprocket' ||
+          recipe.frameId === 'starry_midnight'
             ? '#1E1D22'
             : '#EAE4DA';
         sheetCtx.fillRect(dx, dy, dw, dh);
@@ -566,5 +850,6 @@ export class StudioCanvasRenderer {
       entry.urlsToRevoke.forEach((u) => URL.revokeObjectURL(u));
     }
     this.decodedCache.clear();
+    this.frameAssetCache.dispose();
   }
 }

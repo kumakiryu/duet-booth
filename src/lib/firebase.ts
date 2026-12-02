@@ -1,6 +1,12 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
+  initializeAuth,
   getAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -9,6 +15,7 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signOut,
+  type Auth,
   type AuthError,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -21,6 +28,15 @@ export const isSameOriginAuthDomain =
   Boolean(window.location?.host) &&
   effectiveAuthDomain.toLowerCase() === window.location.host.toLowerCase();
 
+const isEmbeddedIframe = (() => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+})();
+
 const app = getApps().length
   ? getApps()[0]
   : initializeApp({
@@ -28,7 +44,25 @@ const app = getApps().length
       authDomain: effectiveAuthDomain,
     });
 
-export const auth = getAuth(app);
+function createResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: isEmbeddedIframe
+        ? [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence]
+        : [
+            indexedDBLocalPersistence,
+            browserLocalPersistence,
+            browserSessionPersistence,
+            inMemoryPersistence,
+          ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createResilientAuth();
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 

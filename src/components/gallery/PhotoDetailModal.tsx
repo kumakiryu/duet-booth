@@ -6,6 +6,7 @@ import {
   Flag,
   Heart,
   Lock,
+  Newspaper,
   Share2,
   Sliders,
   Trash2,
@@ -438,6 +439,20 @@ export function PhotoDetailModal({
                       >
                         Share
                       </Button>
+                      {photo.moderationStatus !== 'restricted' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<Newspaper className="w-4 h-4" />}
+                          onClick={() => {
+                            onClose();
+                            navigate(`/feed?composePhotoId=${encodeURIComponent(photo.id)}`);
+                          }}
+                          data-testid="detail-post-to-feed-btn"
+                        >
+                          Post to Feed
+                        </Button>
+                      ) : null}
                     </>
                   ) : photo.recipientShare ? (
                     <Button

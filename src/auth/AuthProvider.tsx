@@ -79,6 +79,8 @@ export interface AccountBundle {
     allowMessageRequests: string;
     messageNotificationsEnabled: boolean;
     hideMessagePreviews: boolean;
+    showActivityInFeed: boolean;
+    activityNotificationsEnabled: boolean;
     updatedAt: string;
   };
   blockedCount: number;
@@ -139,6 +141,28 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+const TOKEN_FETCH_TIMEOUT_MS = 10_000;
+const API_FETCH_TIMEOUT_MS = 15_000;
+const AUTH_INIT_WATCHDOG_MS = 8_000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new ApiRequestError(408, 'REQUEST_TIMEOUT', errorMessage));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function performAuthorizedFetch<T>(
   user: FirebaseUser | null,
   path: string,
@@ -147,17 +171,54 @@ async function performAuthorizedFetch<T>(
   const headers = new Headers(init.headers);
   if (user) {
     // Firebase ID token stays strictly in memory via Firebase Auth SDK
-    const token = await user.getIdToken();
+    const token = await withTimeout(
+      user.getIdToken(),
+      TOKEN_FETCH_TIMEOUT_MS,
+      'Authentication took too long to verify. Please try again.'
+    );
     headers.set('Authorization', `Bearer ${token}`);
   }
-  if (init.body && !headers.has('Content-Type')) {
+  if (init.body && !headers.has('Content-Type') && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(resolveApiUrl(path), {
-    ...init,
-    headers,
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, API_FETCH_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(resolveApiUrl(path), {
+      ...init,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiRequestError(
+        408,
+        'REQUEST_TIMEOUT',
+        'The server took too long to respond. Please check your connection and try again.'
+      );
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
 
   const text = await response.text();
   let data: unknown = null;
@@ -198,11 +259,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let initialResolved = false;
 
-    void getRedirectResult(auth).catch((err) => {
-      if (!active) return;
-      setSyncError(formatFirebaseAuthError(err));
-    });
+    const markInitialized = () => {
+      initialResolved = true;
+      if (active) {
+        setAuthLoading(false);
+      }
+    };
+
+    // Only check redirect result when a same-origin redirect sign-in was explicitly started.
+    // Calling getRedirectResult unconditionally inside cross-origin iframes can stall Firebase Auth init.
+    let pendingRedirect = false;
+    if (isSameOriginAuthDomain) {
+      try {
+        pendingRedirect = window.sessionStorage.getItem('duetbooth_google_redirect_pending') === '1';
+      } catch {
+        pendingRedirect = false;
+      }
+    }
+    if (pendingRedirect) {
+      void getRedirectResult(auth).catch((err) => {
+        if (!active) return;
+        setSyncError(formatFirebaseAuthError(err));
+      });
+    }
+
+    // Watchdog guarantees the UI never stays permanently stuck on the loading screen
+    // if browser storage or Firebase Auth initialization stalls in a restricted iframe.
+    const watchdogTimer = window.setTimeout(() => {
+      if (!active || initialResolved) return;
+      const fallbackUser = auth.currentUser;
+      setFirebaseUser(fallbackUser);
+      if (!fallbackUser) {
+        setAccountBundle(null);
+        markInitialized();
+        return;
+      }
+      setSyncError('Session took longer than expected to restore. Tap Retry Sync to continue.');
+      markInitialized();
+    }, AUTH_INIT_WATCHDOG_MS);
 
     const unsubscribe = onIdTokenChanged(auth, async (user) => {
       if (!active) return;
@@ -212,7 +308,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearMediaCache();
         clearQueryCache();
         setAccountBundle(null);
-        setAuthLoading(false);
+        setSyncError(null);
+        window.clearTimeout(watchdogTimer);
+        markInitialized();
         return;
       }
 
@@ -231,14 +329,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             : 'Unable to synchronize your account with the server.';
         setSyncError(message);
       } finally {
-        if (active) {
-          setAuthLoading(false);
-        }
+        window.clearTimeout(watchdogTimer);
+        markInitialized();
       }
     });
 
     return () => {
       active = false;
+      window.clearTimeout(watchdogTimer);
       unsubscribe();
     };
   }, []);
@@ -255,12 +353,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const currentUser = auth.currentUser ?? firebaseUser;
     if (!currentUser) {
       setAccountBundle(null);
+      setSyncError(null);
       return null;
     }
-    const bundle = await performAuthorizedFetch<AccountBundle>(currentUser, '/api/me');
-    setAccountBundle(bundle);
-    setSyncError(null);
-    return bundle;
+    try {
+      const bundle = await performAuthorizedFetch<AccountBundle>(currentUser, '/api/auth/sync', {
+        method: 'POST',
+      });
+      setAccountBundle(bundle);
+      setSyncError(null);
+      return bundle;
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to synchronize your account with the server.';
+      setSyncError(message);
+      return null;
+    }
   }, [firebaseUser]);
 
   const signInWithGoogle = useCallback(async (): Promise<AccountBundle | null> => {

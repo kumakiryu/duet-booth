@@ -6,6 +6,15 @@ import type {
   PhotoboothLayoutId,
   ShotSlotState,
 } from './types';
+import { computeStudioStripTheme } from '../virtual-studio/renderer';
+import type { VirtualStudioConfig } from '../virtual-studio/types';
+import {
+  computeFrameStripTheme,
+  getBoothFrame,
+  renderBoothFrameOnCanvas,
+  type BoothFrameId,
+  type FrameAssetCache,
+} from './booth-frames';
 
 export interface CropRect {
   readonly sx: number;
@@ -239,6 +248,21 @@ function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
   });
 }
 
+async function loadCapturedFrameImage(
+  frame: { objectUrl: string; unframedBlob?: Blob },
+  preferUnframed: boolean
+): Promise<HTMLImageElement> {
+  if (preferUnframed && frame.unframedBlob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const tempUrl = URL.createObjectURL(frame.unframedBlob);
+    try {
+      return await loadImageFromUrl(tempUrl);
+    } finally {
+      URL.revokeObjectURL(tempUrl);
+    }
+  }
+  return loadImageFromUrl(frame.objectUrl);
+}
+
 function drawCoverImage(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -271,6 +295,9 @@ export class PhotoCompositionService {
     shots: readonly ShotSlotState[];
     darkroomStyle?: boolean;
     dualSplit?: DualSplitOrientation;
+    boothFrameId?: BoothFrameId | null;
+    frameAssetCache?: FrameAssetCache;
+    virtualStudio?: VirtualStudioConfig | null;
   }): Promise<CompositionResult> {
     const planSummary = buildCompositionPlan(params.layoutId, params.shots);
     const { layout, plans, populatedSlotCount, missingSlotIndices, includesRemoteFrames } =
@@ -279,6 +306,9 @@ export class PhotoCompositionService {
     if (typeof document === 'undefined') {
       throw new Error('PhotoCompositionService.compose requires a browser canvas environment.');
     }
+
+    const activeFrame = getBoothFrame(params.boothFrameId);
+    const hasFrame = activeFrame.id !== 'none';
 
     const canvas = document.createElement('canvas');
     canvas.width = layout.canvasWidth;
@@ -290,10 +320,17 @@ export class PhotoCompositionService {
         throw new Error('Unable to acquire 2D canvas context for layout composition.');
       }
 
-      const bgColor = params.darkroomStyle ? '#16181D' : layout.backgroundColor;
-      const slotBg = params.darkroomStyle ? '#1E2027' : layout.slotBackgroundColor;
-      const borderColor = params.darkroomStyle ? '#2E313B' : layout.borderColor;
-      const inkColor = params.darkroomStyle ? '#A1A1AA' : '#57534E';
+      const studioStripTheme = computeStudioStripTheme(params.virtualStudio, Boolean(params.darkroomStyle), {
+        backgroundColor: layout.backgroundColor,
+        slotBackgroundColor: layout.slotBackgroundColor,
+        borderColor: layout.borderColor,
+      });
+      const frameStripTheme = computeFrameStripTheme(activeFrame.id, Boolean(params.darkroomStyle));
+      const stripTheme = frameStripTheme ?? studioStripTheme;
+      const bgColor = stripTheme.backgroundColor;
+      const slotBg = stripTheme.slotBackgroundColor;
+      const borderColor = stripTheme.borderColor;
+      const inkColor = stripTheme.inkColor;
 
       // Studio paper canvas background
       ctx.fillStyle = bgColor;
@@ -321,8 +358,8 @@ export class PhotoCompositionService {
           const seam = 4;
           try {
             const [localImg, remoteImg] = await Promise.all([
-              loadImageFromUrl(shot.localFrame.objectUrl),
-              loadImageFromUrl(shot.remotePreviewFrame.objectUrl),
+              loadCapturedFrameImage(shot.localFrame, hasFrame),
+              loadCapturedFrameImage(shot.remotePreviewFrame, hasFrame),
             ]);
             const localAspect =
               (localImg.naturalWidth || localImg.width || 16) /
@@ -350,20 +387,53 @@ export class PhotoCompositionService {
               ctx.fillStyle = bgColor;
               ctx.fillRect(dx + halfW, dy, seam, dh);
             }
+            if (hasFrame) {
+              await renderBoothFrameOnCanvas(
+                ctx,
+                activeFrame.id,
+                dx,
+                dy,
+                dw,
+                dh,
+                params.frameAssetCache
+              );
+            }
           } catch {
             this.drawMissingSlot(ctx, dx, dy, dw, dh, slotPlan.slotIndex, 'Frame decode failed', inkColor);
           }
         } else if (slotPlan.status === 'local_only' && shot?.localFrame) {
           try {
-            const img = await loadImageFromUrl(shot.localFrame.objectUrl);
+            const img = await loadCapturedFrameImage(shot.localFrame, hasFrame);
             drawCoverImage(ctx, img, dx, dy, dw, dh);
+            if (hasFrame) {
+              await renderBoothFrameOnCanvas(
+                ctx,
+                activeFrame.id,
+                dx,
+                dy,
+                dw,
+                dh,
+                params.frameAssetCache
+              );
+            }
           } catch {
             this.drawMissingSlot(ctx, dx, dy, dw, dh, slotPlan.slotIndex, 'Frame decode failed', inkColor);
           }
         } else if (slotPlan.status === 'remote_only' && shot?.remotePreviewFrame) {
           try {
-            const img = await loadImageFromUrl(shot.remotePreviewFrame.objectUrl);
+            const img = await loadCapturedFrameImage(shot.remotePreviewFrame, hasFrame);
             drawCoverImage(ctx, img, dx, dy, dw, dh);
+            if (hasFrame) {
+              await renderBoothFrameOnCanvas(
+                ctx,
+                activeFrame.id,
+                dx,
+                dy,
+                dw,
+                dh,
+                params.frameAssetCache
+              );
+            }
           } catch {
             this.drawMissingSlot(ctx, dx, dy, dw, dh, slotPlan.slotIndex, 'Frame decode failed', inkColor);
           }
@@ -391,7 +461,11 @@ export class PhotoCompositionService {
       ctx.font = '600 18px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(layout.footerLabel, layout.canvasWidth / 2, layout.canvasHeight - 36);
+      ctx.fillText(
+        `${layout.footerLabel}${stripTheme.footerSuffix}`,
+        layout.canvasWidth / 2,
+        layout.canvasHeight - 36
+      );
 
       const { blob, mimeType } = await new Promise<{ blob: Blob; mimeType: string }>(
         (resolve, reject) => {
@@ -430,6 +504,7 @@ export class PhotoCompositionService {
         totalSlotCount: layout.shotCount,
         missingSlotIndices,
         includesRemoteFrames,
+        boothFrameId: activeFrame.id,
         generatedAtMs: Date.now(),
       };
     } finally {

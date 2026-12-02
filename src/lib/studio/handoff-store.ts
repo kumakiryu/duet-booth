@@ -1,4 +1,6 @@
 import type { PhotoboothLayoutId, ShotSlotState } from '../photobooth/types';
+import type { BoothFilterId } from '../photobooth/booth-filters';
+import type { BoothFrameId } from '../photobooth/booth-frames';
 import type { StudioSessionPayload, StudioSourceShot } from './types';
 
 /**
@@ -55,6 +57,8 @@ export function buildStudioPayloadFromCapture(params: {
   sessionId?: string;
   coParticipantUserId?: string;
   darkroomDefault: boolean;
+  boothFilterId?: BoothFilterId;
+  boothFrameId?: BoothFrameId;
 }): StudioSessionPayload | null {
   const validShots: StudioSourceShot[] = [];
 
@@ -68,8 +72,11 @@ export function buildStudioPayloadFromCapture(params: {
       shotId: `${shot.shotId}_att${shot.attempt}`,
       shotIndex: shot.shotIndex,
       capturedAt: new Date(tsMs).toISOString(),
-      localBlob: shot.localFrame?.blob ?? null,
-      remoteBlob: params.mode === 'dual' ? (shot.remotePreviewFrame?.blob ?? null) : null,
+      localBlob: shot.localFrame?.unframedBlob ?? shot.localFrame?.blob ?? null,
+      remoteBlob:
+        params.mode === 'dual'
+          ? (shot.remotePreviewFrame?.unframedBlob ?? shot.remotePreviewFrame?.blob ?? null)
+          : null,
       localWidth: shot.localFrame?.width ?? shot.remotePreviewFrame?.width ?? 1280,
       localHeight: shot.localFrame?.height ?? shot.remotePreviewFrame?.height ?? 720,
       mirrored: shot.localFrame?.mirrored ?? false,
@@ -95,6 +102,8 @@ export function buildStudioPayloadFromCapture(params: {
     coParticipantUserId: params.coParticipantUserId,
     createdAt: new Date().toISOString(),
     darkroomDefault: params.darkroomDefault,
+    boothFilterId: params.boothFilterId,
+    boothFrameId: params.boothFrameId,
     shots: validShots,
   };
 }

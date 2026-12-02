@@ -11,6 +11,7 @@ import type {
   MessageType,
 } from '../../lib/messaging';
 import type { MessageItem, MessagingUnreadSummary } from '../messaging/types';
+import type { SharedSessionStudioState } from '../../lib/virtual-studio/types';
 
 export function isTerminalSessionStatus(status: SessionStatus): boolean {
   return status === 'ended' || status === 'failed' || status === 'expired';
@@ -151,6 +152,12 @@ export type ServerWsEvent =
       createdAt: string;
     }
   | {
+      type: 'session:studio_state';
+      sessionId: string;
+      state: SharedSessionStudioState;
+      conflict?: boolean;
+    }
+  | {
       type: 'message:created';
       conversationId: string;
       message: MessageItem;
@@ -220,6 +227,31 @@ export type ServerWsEvent =
       event: 'created' | 'accepted' | 'declined' | 'canceled';
       requestId?: string;
       conversationId?: string | null;
+    }
+  | {
+      type: 'feed:notification';
+      notification: {
+        id: string;
+        notificationType: 'post_liked' | 'post_commented' | 'comment_replied' | 'connection_activity';
+        postId: string | null;
+        commentId: string | null;
+        activityEventId: string | null;
+        summaryText: string;
+        isRead: boolean;
+        readAt: string | null;
+        createdAt: string;
+        actor: {
+          userId: string;
+          username: string;
+          displayName: string;
+          avatarUrl: string | null;
+        };
+      };
+      unreadCount: number;
+    }
+  | {
+      type: 'feed:unread_updated';
+      unreadCount: number;
     }
   | {
       type: 'error';

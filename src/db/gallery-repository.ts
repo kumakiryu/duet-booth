@@ -1,9 +1,10 @@
-import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   blocks,
   connections,
   conversations,
+  feedPosts,
   messageAttachments,
   messages,
   photoAssets,
@@ -25,6 +26,8 @@ import {
   isPhotoEligibleForProfileFeaturing,
   type FeaturedAudience,
 } from '../lib/profile-customization.ts';
+import { canViewerSeeFeedPost, type FeedAudience } from '../lib/feed.ts';
+import { isDualPhotoConsentApproved } from './feed-repository.ts';
 import {
   DEFAULT_MAX_UPLOAD_BYTES,
   MAX_SOURCE_FRAMES_PER_PHOTO,
@@ -1370,6 +1373,86 @@ export async function authorizeAssetAccess(
         }
       }
     }
+
+    // Phase 14: Also verify if this asset is the primary/thumbnail render of an active,
+    // authorized feed_post (never exposes raw source frames; live checks dual consent,
+    // blocks, author standing, moderation status, and post audience on every request).
+    if (!viewerShareStatus && !blocked && photo.deletionStatus === 'active' && photo.moderationStatus === 'active') {
+      const isPrimaryOrThumb =
+        photo.primaryAssetId === asset.id || photo.thumbnailAssetId === asset.id;
+      if (isPrimaryOrThumb) {
+        const activePosts = await db
+          .select({
+            id: feedPosts.id,
+            audience: feedPosts.audience,
+            moderationStatus: feedPosts.moderationStatus,
+            deletedAt: feedPosts.deletedAt,
+          })
+          .from(feedPosts)
+          .where(
+            and(
+              eq(feedPosts.photoId, photo.id),
+              eq(feedPosts.authorUserId, photo.ownerUserId),
+              eq(feedPosts.moderationStatus, 'active'),
+              isNull(feedPosts.deletedAt)
+            )
+          )
+          .limit(5);
+
+        if (activePosts.length > 0) {
+          const [ownerRow, connRow, dualValid] = await Promise.all([
+            db
+              .select({
+                accountStatus: users.accountStatus,
+                profileVisibility: privacyPreferences.profileVisibility,
+              })
+              .from(users)
+              .leftJoin(privacyPreferences, eq(users.id, privacyPreferences.userId))
+              .where(eq(users.id, photo.ownerUserId))
+              .limit(1)
+              .then((rows) => rows[0] ?? null),
+            (() => {
+              const pair = canonicalConnectionPair(viewerUserId, photo.ownerUserId);
+              return db
+                .select({ id: connections.id })
+                .from(connections)
+                .where(
+                  and(eq(connections.userAId, pair.userAId), eq(connections.userBId, pair.userBId))
+                )
+                .limit(1)
+                .then((rows) => rows[0] ?? null);
+            })(),
+            isDualPhotoConsentApproved(
+              photo.id,
+              photo.ownerUserId,
+              photo.captureMode,
+              photo.coParticipantUserId
+            ),
+          ]);
+
+          if (ownerRow && dualValid) {
+            const viewerAuthorized = activePosts.some((post) =>
+              canViewerSeeFeedPost({
+                audience: post.audience as FeedAudience,
+                isAuthor: false,
+                isConnection: Boolean(connRow),
+                isBlocked: blocked,
+                authorAccountStatus: ownerRow.accountStatus,
+                authorProfileVisibility: ownerRow.profileVisibility ?? 'eligible_discovery',
+                postModerationStatus: post.moderationStatus,
+                postDeletedAt: post.deletedAt,
+                photoDeletionStatus: photo.deletionStatus,
+                photoModerationStatus: photo.moderationStatus,
+                photoDualConsentValid: dualValid,
+              })
+            );
+            if (viewerAuthorized) {
+              viewerShareStatus = 'active';
+            }
+          }
+        }
+      }
+    }
   }
 
   const decision = evaluatePhotoReadAccess({
@@ -2201,6 +2284,12 @@ export async function deleteOwnedPhoto(
       await tx
         .delete(profileFeaturedItems)
         .where(eq(profileFeaturedItems.photoId, photo.id));
+
+      // Phase 14: Immediately soft-delete any active feed posts referencing this deleted photo
+      await tx
+        .update(feedPosts)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(and(eq(feedPosts.photoId, photo.id), isNull(feedPosts.deletedAt)));
 
       const candidateAssetIds = Array.from(
         new Set([

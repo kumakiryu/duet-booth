@@ -32,6 +32,12 @@ import {
   sendMessage,
   type MessageItemView,
 } from '../db/messaging-repository.ts';
+import {
+  getSessionVirtualStudioState,
+  updateSessionVirtualStudioState,
+  VirtualStudioError,
+} from '../db/virtual-studio-repository.ts';
+import type { SharedSessionStudioState } from '../lib/virtual-studio/types.ts';
 import type { MessageReactionSummary } from '../lib/messaging.ts';
 import type { TokenVerifier } from './middleware/auth.ts';
 
@@ -78,6 +84,8 @@ export class SignalingGateway {
   private readonly chatSendRateLimiter = new SlidingWindowRateLimiter(25, 10_000);
   // Per-user ephemeral typing indicator limiter (20 events per 10 seconds)
   private readonly typingRateLimiter = new SlidingWindowRateLimiter(20, 10_000);
+  // Per-user shared Virtual Studio sync limiter (30 updates per 10 seconds)
+  private readonly studioSyncRateLimiter = new SlidingWindowRateLimiter(30, 10_000);
   // Real-time Random Match queue (authenticated, block-aware, interest-prioritized)
   private readonly randomMatchQueue = new RandomMatchQueue();
 
@@ -167,6 +175,23 @@ export class SignalingGateway {
     const client = this.clientsByUserId.get(userId);
     if (client) {
       this.sendJson(client.socket, payload);
+    }
+  }
+
+  public emitSessionStudioState(params: {
+    sessionId: string;
+    participantIds: readonly string[];
+    state: SharedSessionStudioState;
+    conflict?: boolean;
+  }) {
+    const payload = {
+      type: 'session:studio_state',
+      sessionId: params.sessionId,
+      state: params.state,
+      ...(params.conflict ? { conflict: true } : {}),
+    };
+    for (const userId of params.participantIds) {
+      this.notifyUser(userId, payload);
     }
   }
 
@@ -647,6 +672,20 @@ export class SignalingGateway {
             detail.initiatorId,
             detail.inviteeId,
           ]);
+
+          // Sync current shared Virtual Studio state to joining/reconnecting participant
+          try {
+            const studio = await getSessionVirtualStudioState(client.userId, message.sessionId);
+            if (studio.state) {
+              this.sendJson(client.socket, {
+                type: 'session:studio_state',
+                sessionId: message.sessionId,
+                state: studio.state,
+              });
+            }
+          } catch {
+            // Non-fatal if session has no studio state yet
+          }
           return;
         }
 
@@ -856,6 +895,53 @@ export class SignalingGateway {
           return;
         }
 
+        case 'session:studio_update': {
+          if (!this.studioSyncRateLimiter.checkAndConsume(client.userId).allowed) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: 'STUDIO_RATE_LIMITED',
+              error: 'Virtual Studio changes are updating too fast. Pause a moment and retry.',
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          const authz = await verifySignalingAuthorization(client.userId, message.sessionId);
+          if (!authz.allowed) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: authz.code,
+              error: authz.error,
+              sessionId: message.sessionId,
+            });
+            return;
+          }
+
+          const updated = await updateSessionVirtualStudioState({
+            userId: client.userId,
+            sessionId: message.sessionId,
+            config: message.config,
+            expectedRevision: message.expectedRevision,
+          });
+
+          if (updated.conflict) {
+            // Resync stale writer with the authoritative server state
+            this.sendJson(client.socket, {
+              type: 'session:studio_state',
+              sessionId: updated.sessionId,
+              state: updated.state,
+              conflict: true,
+            });
+          } else {
+            this.emitSessionStudioState({
+              sessionId: updated.sessionId,
+              participantIds: [updated.initiatorId, updated.inviteeId],
+              state: updated.state,
+            });
+          }
+          return;
+        }
+
         case 'message:send': {
           if (!this.chatSendRateLimiter.checkAndConsume(client.userId).allowed) {
             this.sendJson(client.socket, {
@@ -945,7 +1031,7 @@ export class SignalingGateway {
         }
       }
     } catch (error) {
-      if (error instanceof DomainError) {
+      if (error instanceof DomainError || error instanceof VirtualStudioError) {
         this.sendJson(client.socket, {
           type: 'error',
           code: error.code,
@@ -1207,6 +1293,27 @@ export class SignalingGateway {
     } catch {
       // Keep periodic sweep resilient
     }
+  }
+
+  public emitFeedNotification(
+    recipientUserId: string,
+    payload: {
+      notification: Record<string, unknown>;
+      unreadCount: number;
+    }
+  ): void {
+    this.notifyUser(recipientUserId, {
+      type: 'feed:notification',
+      notification: payload.notification,
+      unreadCount: payload.unreadCount,
+    });
+  }
+
+  public emitFeedUnreadUpdated(recipientUserId: string, unreadCount: number): void {
+    this.notifyUser(recipientUserId, {
+      type: 'feed:unread_updated',
+      unreadCount,
+    });
   }
 
   public getStats() {

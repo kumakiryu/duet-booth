@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Camera,
   CameraOff,
+  Clock,
   FlipHorizontal2,
   Maximize2,
   Moon,
   RefreshCw,
   ShieldCheck,
   Sun,
+  SwitchCamera,
   Users,
   Video,
+  X,
 } from 'lucide-react';
 import { PageHeader, type SubNavLink } from '../components/layout/PageHeader';
 import { Surface } from '../components/ui/Surface';
 import { Alert } from '../components/ui/Alert';
 import { Button } from '../components/ui/Button';
+import { useToast } from '../components/ui/Toast';
 import { useRouter } from '../router/RouterProvider';
 import { useTheme } from '../theme/ThemeProvider';
 import { useAuth } from '../auth/AuthProvider';
@@ -34,10 +39,35 @@ import {
 } from '../lib/photobooth/photo-capture';
 import { PhotoCompositionService } from '../lib/photobooth/composition';
 import { SyncCaptureCoordinator } from '../lib/photobooth/sync-coordinator';
-import type { CaptureSequenceSnapshot, PhotoboothLayoutId } from '../lib/photobooth/types';
+import {
+  SUPPORTED_COUNTDOWNS,
+  type CaptureSequenceSnapshot,
+  type CountdownDuration,
+  type PhotoboothLayoutId,
+} from '../lib/photobooth/types';
+import {
+  DEFAULT_BOOTH_FILTER_ID,
+  DEFAULT_BOOTH_FILTER_INTENSITY,
+  buildBoothFilterCss,
+  getBoothFilter,
+  type BoothFilterId,
+} from '../lib/photobooth/booth-filters';
+import {
+  DEFAULT_BOOTH_FRAME_ID,
+  FrameAssetCache,
+  getBoothFrame,
+  type BoothFrameId,
+} from '../lib/photobooth/booth-frames';
 import { LayoutPreviewGraphic } from '../components/photobooth/LayoutPreviewGraphic';
 import { PhotoboothCapturePanel } from '../components/photobooth/PhotoboothCapturePanel';
 import { CameraFramingGuide } from '../components/photobooth/CameraFramingGuide';
+import { BoothFilterStrip } from '../components/photobooth/BoothFilterStrip';
+import { BoothFrameStrip } from '../components/photobooth/BoothFrameStrip';
+import { BoothFrameOverlay } from '../components/photobooth/BoothFrameOverlay';
+import {
+  BoothLayoutPicker,
+  getShortLayoutName,
+} from '../components/photobooth/BoothLayoutPicker';
 import {
   buildStudioPayloadFromCapture,
   saveStudioHandoffSession,
@@ -48,10 +78,19 @@ const UUID_REGEX =
 
 function useBoothSubNav(active: 'hub' | 'setup' | 'live'): readonly SubNavLink[] {
   return [
-    { label: 'Photobooth Hub', to: '/booth', active: active === 'hub' },
-    { label: 'Camera Setup', to: '/booth/setup', active: active === 'setup' },
+    { label: 'Photobooth', to: '/booth', active: active === 'hub' },
     { label: 'Live Booth', to: '/booth/live', active: active === 'live' },
+    { label: 'Camera Setup', to: '/booth/setup', active: active === 'setup' },
   ];
+}
+
+function readInitialLayoutFromUrl(): PhotoboothLayoutId {
+  if (typeof window === 'undefined') return DEFAULT_PHOTOBOOTH_LAYOUT_ID;
+  const param = new URLSearchParams(window.location.search).get('layout');
+  if (param && PHOTOBOOTH_LAYOUTS.some((l) => l.id === param)) {
+    return param as PhotoboothLayoutId;
+  }
+  return DEFAULT_PHOTOBOOTH_LAYOUT_ID;
 }
 
 export function PhotoboothHubPage() {
@@ -67,7 +106,7 @@ export function PhotoboothHubPage() {
     <div className="space-y-7">
       <PageHeader
         title="Photobooth"
-        description="Snap photo strips together in a live room or solo."
+        description="Choose a layout, pick a filter, and take photos solo or with a friend."
         subNav={subNav}
         action={
           <Button
@@ -81,9 +120,35 @@ export function PhotoboothHubPage() {
         }
       />
 
-      {/* Two Clear Modes */}
+      {/* Two Clear Photobooth Modes */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <Surface padding="md" className="flex flex-col justify-between gap-5 border-hairline-strong">
+          <div className="space-y-2.5">
+            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-shutter">
+              <Camera className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-lg font-semibold text-ink">
+              Solo Photobooth
+            </h2>
+            <p className="text-sm text-muted leading-relaxed">
+              Open the camera, pick a filter and layout, and snap your photo strip in seconds.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              icon={<Camera className="w-4 h-4" />}
+              onClick={() => navigate(`/booth/live?layout=${encodeURIComponent(selectedLayout)}`)}
+            >
+              Open Photobooth
+            </Button>
+            <Button variant="ghost" onClick={() => navigate('/booth/setup')}>
+              Camera Setup
+            </Button>
+          </div>
+        </Surface>
+
+        <Surface padding="md" className="flex flex-col justify-between gap-5">
           <div className="space-y-2.5">
             <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-shutter">
               <Users className="w-5 h-5" aria-hidden="true" />
@@ -92,12 +157,12 @@ export function PhotoboothHubPage() {
               Booth with a Friend
             </h2>
             <p className="text-sm text-muted leading-relaxed">
-              Invite a connection into a private room to pose together with a shared countdown.
+              Invite a friend into a private live room and take synchronized photos together.
             </p>
           </div>
           <div>
             <Button
-              variant="primary"
+              variant="secondary"
               icon={<Video className="w-4 h-4" />}
               onClick={() => navigate('/session/preview')}
             >
@@ -105,47 +170,20 @@ export function PhotoboothHubPage() {
             </Button>
           </div>
         </Surface>
-
-        <Surface padding="md" className="flex flex-col justify-between gap-5">
-          <div className="space-y-2.5">
-            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-ink">
-              <Camera className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <h2 className="font-display text-lg font-semibold text-ink">
-              Solo Photobooth
-            </h2>
-            <p className="text-sm text-muted leading-relaxed">
-              Test your lighting and take solo photo strips right in your browser.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              icon={<Camera className="w-4 h-4" />}
-              onClick={() => navigate('/booth/live')}
-            >
-              Open Solo Booth
-            </Button>
-            <Button variant="secondary" onClick={() => navigate('/booth/setup')}>
-              Camera Setup
-            </Button>
-          </div>
-        </Surface>
       </div>
 
-      {/* Layout Preview */}
-      <section aria-labelledby="layouts-grid-heading" className="space-y-4">
+      {/* Quick Visual Layout Selector */}
+      <section aria-labelledby="layouts-grid-heading" className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="layouts-grid-heading" className="font-display text-base font-semibold text-ink">
-            Available Layouts
+            Choose a layout
           </h2>
           <span className="text-xs text-muted">
-            Selected: {current.name} ({current.shotCount}{' '}
-            {current.shotCount === 1 ? 'shot' : 'shots'})
+            {current.name} · {current.shotCount} {current.shotCount === 1 ? 'shot' : 'shots'}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {PHOTOBOOTH_LAYOUTS.map((layout) => {
             const active = layout.id === selectedLayout;
             return (
@@ -155,17 +193,19 @@ export function PhotoboothHubPage() {
                 aria-pressed={active}
                 onClick={() => setSelectedLayout(layout.id)}
                 className={[
-                  'text-left p-3.5 rounded-2xl border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-3',
+                  'text-left p-3 rounded-2xl border transition-colors duration-150 cursor-pointer flex flex-col justify-between gap-2.5',
                   active
                     ? 'bg-subtle border-shutter ring-1 ring-shutter/30'
                     : 'bg-surface border-hairline hover:border-hairline-strong',
                 ].join(' ')}
               >
                 <div className="flex items-center justify-center py-2 bg-canvas rounded-xl border border-hairline">
-                  <LayoutPreviewGraphic layout={layout} selected={active} className="h-16 w-auto" />
+                  <LayoutPreviewGraphic layout={layout} selected={active} className="h-14 w-auto" />
                 </div>
                 <div className="space-y-0.5">
-                  <p className="font-display text-sm font-semibold text-ink">{layout.name}</p>
+                  <p className="font-display text-sm font-semibold text-ink">
+                    {getShortLayoutName(layout.id)}
+                  </p>
                   <p className="text-xs text-muted">{layout.aspectRatioLabel}</p>
                 </div>
               </button>
@@ -285,7 +325,7 @@ export function CameraSetupPage() {
     <div className="space-y-7">
       <PageHeader
         title="Camera Setup"
-        description="Test your camera, pick a device, and adjust video quality."
+        description="Check your camera and pick video quality."
         subNav={subNav}
         action={
           <Button
@@ -306,7 +346,7 @@ export function CameraSetupPage() {
       ) : null}
 
       {media.cameraError ? (
-        <Alert tone="danger" title="Camera access issue">
+        <Alert tone="danger" title="Camera access needed">
           {media.cameraError}
         </Alert>
       ) : null}
@@ -344,7 +384,7 @@ export function CameraSetupPage() {
                 </div>
                 <p className="text-sm font-medium text-ink">Camera is off</p>
                 <p className="text-xs text-muted max-w-xs">
-                  Turn on your camera to preview framing. It turns off automatically when you leave.
+                  Turn on your camera to test your framing.
                 </p>
               </div>
             ) : (
@@ -376,7 +416,7 @@ export function CameraSetupPage() {
         </Surface>
 
         <Surface padding="md" className="lg:col-span-5 space-y-5">
-          <h2 className="font-display text-base font-semibold text-ink">Camera Settings</h2>
+          <h2 className="font-display text-base font-semibold text-ink">Settings</h2>
 
           <div className="space-y-1.5">
             <label htmlFor="setup-camera-select" className="block text-sm font-medium text-ink">
@@ -390,7 +430,7 @@ export function CameraSetupPage() {
               className="w-full h-11 rounded-xl bg-surface border border-hairline px-3 text-sm text-ink focus:outline-none focus:border-shutter"
             >
               {cameraSnap.devices.length === 0 ? (
-                <option value="">Turn on camera to list devices</option>
+                <option value="">Turn on camera to choose a device</option>
               ) : (
                 cameraSnap.devices.map((dev) => (
                   <option key={dev.deviceId} value={dev.deviceId}>
@@ -402,7 +442,7 @@ export function CameraSetupPage() {
           </div>
 
           <div className="space-y-2">
-            <p className="text-sm font-medium text-ink">Video quality</p>
+            <p className="text-sm font-medium text-ink">Quality</p>
             <div className="flex flex-wrap gap-2">
               {(['480p', '720p', '1080p'] as const).map((preset) => (
                 <button
@@ -426,15 +466,15 @@ export function CameraSetupPage() {
 
           <p className="text-xs text-muted flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-success shrink-0 mt-0.5" aria-hidden="true" />
-            <span>Your camera stays strictly private and turns off as soon as you leave this page.</span>
+            <span>Your camera stays private and turns off automatically when you leave.</span>
           </p>
 
           <div className="flex flex-wrap items-center gap-2 pt-2">
             <Button variant="primary" onClick={() => navigate('/booth/live')}>
-              Open Solo Booth
+              Open Photobooth
             </Button>
             <Button variant="secondary" onClick={() => navigate('/session/preview')}>
-              Live Sessions
+              Booth with a Friend
             </Button>
           </div>
         </Surface>
@@ -443,11 +483,16 @@ export function CameraSetupPage() {
   );
 }
 
+/**
+ * Filter-First, Camera-Centric Photobooth (v1.3.1).
+ * Designed so Camera preview, Filter carousel, Layout selector, and Take Photo button
+ * are all immediately accessible in the first screen on both mobile (390x844) and desktop (1440x900).
+ */
 export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
   const { navigate } = useRouter();
   const { isDarkroom, toggleTheme } = useTheme();
   const { accountBundle } = useAuth();
-  const subNav = useBoothSubNav('live');
+  const { pushToast } = useToast();
 
   // If navigated with a real dual session UUID, open the unified live WebRTC Session room
   useEffect(() => {
@@ -477,16 +522,31 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
     photoCompositionRef.current = new PhotoCompositionService(photoRegistryRef.current);
   }
 
+  const frameAssetCacheRef = useRef<FrameAssetCache | null>(null);
+  if (!frameAssetCacheRef.current) {
+    frameAssetCacheRef.current = new FrameAssetCache(8);
+  }
+
   const [cameraSnap, setCameraSnap] = useState<CameraDeviceSnapshot>(() =>
     cameraManagerRef.current!.getSnapshot()
   );
+  const [selectedFilterId, setSelectedFilterId] = useState<BoothFilterId>(DEFAULT_BOOTH_FILTER_ID);
+  const [filterIntensity, setFilterIntensity] = useState<number>(DEFAULT_BOOTH_FILTER_INTENSITY);
+  const [selectedFrameId, setSelectedFrameId] = useState<BoothFrameId>(DEFAULT_BOOTH_FRAME_ID);
+  const [deckMode, setDeckMode] = useState<'filters' | 'frames'>('filters');
   const [mirrored, setMirrored] = useState(true);
-  const [showFramingGuide, setShowFramingGuide] = useState(true);
+  const [showFramingGuide, setShowFramingGuide] = useState(false);
   const [busyCamera, setBusyCamera] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mirroredRef = useRef(mirrored);
   mirroredRef.current = mirrored;
+
+  const filterSelectionRef = useRef({ id: selectedFilterId, intensity: filterIntensity });
+  filterSelectionRef.current = { id: selectedFilterId, intensity: filterIntensity };
+
+  const selectedFrameIdRef = useRef<BoothFrameId>(selectedFrameId);
+  selectedFrameIdRef.current = selectedFrameId;
 
   const coordinatorRef = useRef<SyncCaptureCoordinator | null>(null);
   if (!coordinatorRef.current) {
@@ -494,17 +554,21 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
       mode: 'solo',
       sessionId: 'solo-local-booth',
       localUserId: accountBundle?.account.id ?? 'solo-local-user',
+      initialLayoutId: readInitialLayoutFromUrl(),
       captureShot: async () => {
         const svc = photoCaptureRef.current;
         const ctrl = controllerRef.current;
         if (!svc || !ctrl) {
-          return { ok: false, localFrame: null, error: 'Capture service unavailable.' };
+          return { ok: false, localFrame: null, error: 'Camera capture is unavailable.' };
         }
         const res = await svc.captureFromVideo({
           video: videoRef.current,
           source: 'local',
           mirrored: mirroredRef.current,
           permissionGranted: ctrl.getSnapshot().cameraPermission === 'granted',
+          boothFilter: filterSelectionRef.current,
+          boothFrameId: selectedFrameIdRef.current,
+          frameAssetCache: frameAssetCacheRef.current ?? undefined,
         });
         if (!res.ok) {
           return { ok: false, localFrame: null, error: res.error };
@@ -557,6 +621,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
       mgr.stopDeviceMonitoring();
       coord.restartSequence();
       registry.revokeAll();
+      frameAssetCacheRef.current?.dispose();
       ctrl.stopAllTracks();
     };
   }, []);
@@ -600,45 +665,206 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
     }
   }, [cameraSnap.media.cameraEnabled, preferredResolution]);
 
-  const handleSwitchCamera = async (nextDeviceId: string) => {
-    if (!cameraManagerRef.current) return;
-    setBusyCamera(true);
-    try {
-      const res = await cameraManagerRef.current.switchCamera(nextDeviceId, preferredResolution);
-      setCameraSnap(res.snapshot);
-    } finally {
-      setBusyCamera(false);
+  const handleSwitchCamera = useCallback(
+    async (nextDeviceId: string) => {
+      if (!cameraManagerRef.current) return;
+      setBusyCamera(true);
+      try {
+        const res = await cameraManagerRef.current.switchCamera(nextDeviceId, preferredResolution);
+        setCameraSnap(res.snapshot);
+      } finally {
+        setBusyCamera(false);
+      }
+    },
+    [preferredResolution]
+  );
+
+  const handleCycleCamera = () => {
+    if (cameraSnap.devices.length < 2) return;
+    const idx = cameraSnap.devices.findIndex((d) => d.deviceId === cameraSnap.selectedDeviceId);
+    const next = cameraSnap.devices[(idx + 1) % cameraSnap.devices.length];
+    if (next) {
+      void handleSwitchCamera(next.deviceId);
     }
   };
 
+  const handleCycleCountdown = () => {
+    const coord = coordinatorRef.current;
+    if (!coord) return;
+    const idx = SUPPORTED_COUNTDOWNS.indexOf(captureSnap.countdownSeconds);
+    const nextSec = SUPPORTED_COUNTDOWNS[(idx + 1) % SUPPORTED_COUNTDOWNS.length] as CountdownDuration;
+    coord.setCountdownSeconds(nextSec);
+  };
+
+  const isCapturingNow =
+    captureSnap.state === 'countdown' ||
+    captureSnap.state === 'capturing' ||
+    captureSnap.state === 'retaking';
+  const showReviewView =
+    captureSnap.shots.length > 0 &&
+    (captureSnap.state === 'reviewing' || captureSnap.state === 'completed');
+
+  const canEditLayout =
+    captureSnap.state === 'idle' ||
+    captureSnap.state === 'completed' ||
+    captureSnap.state === 'cancelled' ||
+    captureSnap.state === 'failed';
+
+  const handleTakePhotoClick = async () => {
+    const coord = coordinatorRef.current;
+    if (!coord) return;
+
+    if (isCapturingNow) {
+      coord.cancelSequence('Canceled.');
+      return;
+    }
+
+    if (!cameraSnap.media.cameraEnabled) {
+      await handleToggleCamera();
+      return;
+    }
+
+    const prep = coord.prepareSequence({
+      layoutId: captureSnap.layoutId,
+      countdownSeconds: captureSnap.countdownSeconds,
+    });
+    if (!prep.ok) {
+      pushToast({
+        tone: 'error',
+        title: 'Could not start capture',
+        description: prep.error ?? 'Try turning your camera off and on again.',
+      });
+      return;
+    }
+    const readyRes = coord.setLocalReady(true);
+    if (!readyRes.ok) {
+      pushToast({
+        tone: 'error',
+        title: 'Could not start countdown',
+        description: readyRes.error ?? 'Please try again.',
+      });
+    }
+  };
+
+  const activeFilter = getBoothFilter(selectedFilterId);
+  const activeFrame = getBoothFrame(selectedFrameId);
+  const liveFilterCss = buildBoothFilterCss(selectedFilterId, filterIntensity);
+  const activeLayout = getPhotoboothLayout(captureSnap.layoutId);
+
+  const headerStatusText = (() => {
+    if (isCapturingNow && captureSnap.activeShotIndex !== null) {
+      return `Photo ${captureSnap.activeShotIndex + 1} of ${captureSnap.shotCount}`;
+    }
+    if (showReviewView) {
+      return 'Your photo is ready!';
+    }
+    const parts = [getShortLayoutName(captureSnap.layoutId)];
+    if (selectedFilterId !== 'original') parts.push(activeFilter.shortName);
+    if (selectedFrameId !== 'none') parts.push(activeFrame.shortName);
+    return parts.join(' · ');
+  })();
+
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Solo Photobooth"
-        description="Turn on your camera, pick a layout, and take a photo strip."
-        subNav={subNav}
-        action={
-          <div className="flex flex-wrap items-center gap-2">
+    <div
+      className="flex flex-col gap-2.5 min-w-0 max-w-full overflow-x-hidden"
+      data-testid="filter-first-booth"
+    >
+      {/* Compact Top Bar */}
+      <header
+        className="flex items-center justify-between gap-2 h-10 shrink-0"
+        data-testid="booth-top-bar"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate('/booth')}
+            aria-label="Back to Photobooth"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-surface border border-hairline text-ink hover:border-hairline-strong transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="font-display text-sm sm:text-base font-semibold text-ink leading-tight truncate">
+              Photobooth
+            </h1>
+            <p className="text-[11px] text-muted leading-tight truncate">{headerStatusText}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMirrored((v) => !v)}
+            aria-pressed={mirrored}
+            aria-label={mirrored ? 'Turn off mirror preview' : 'Mirror camera preview'}
+            title={mirrored ? 'Mirrored' : 'Normal'}
+            className={[
+              'inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors cursor-pointer',
+              mirrored
+                ? 'bg-subtle border-hairline-strong text-ink'
+                : 'bg-surface border-hairline text-muted hover:text-ink',
+            ].join(' ')}
+          >
+            <FlipHorizontal2 className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowFramingGuide((v) => !v)}
+            aria-pressed={showFramingGuide}
+            aria-label={showFramingGuide ? 'Hide framing guide' : 'Show framing guide'}
+            title={showFramingGuide ? 'Hide guide' : 'Show guide'}
+            className={[
+              'inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors cursor-pointer',
+              showFramingGuide
+                ? 'bg-subtle border-shutter text-shutter'
+                : 'bg-surface border-hairline text-muted hover:text-ink',
+            ].join(' ')}
+          >
+            <Maximize2 className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          {cameraSnap.devices.length > 1 ? (
+            <button
+              type="button"
+              onClick={handleCycleCamera}
+              disabled={busyCamera}
+              aria-label="Switch camera"
+              title="Switch camera"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-surface border border-hairline text-muted hover:text-ink transition-colors cursor-pointer"
+            >
+              <SwitchCamera className="w-4 h-4" aria-hidden="true" />
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDarkroom ? 'Switch to light mode' : 'Switch to darkroom mode'}
+            title={isDarkroom ? 'Light' : 'Darkroom'}
+            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl bg-surface border border-hairline text-muted hover:text-ink transition-colors cursor-pointer"
+          >
+            {isDarkroom ? (
+              <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
+            ) : (
+              <Moon className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
+
+          <div className="hidden sm:block">
             <Button
               variant="secondary"
               size="sm"
-              icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              onClick={toggleTheme}
-            >
-              {isDarkroom ? 'Light' : 'Darkroom'}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<Users className="w-4 h-4" />}
+              icon={<Users className="w-3.5 h-3.5" />}
               onClick={() => navigate('/session/preview')}
             >
-              Booth with a Friend
+              With a Friend
             </Button>
           </div>
-        }
-      />
+        </div>
+      </header>
 
+      {/* Camera Alerts (Only when relevant) */}
       {cameraSnap.deviceChangeNotice ? (
         <Alert tone="warning" title="Camera changed">
           {cameraSnap.deviceChangeNotice}
@@ -646,124 +872,382 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
       ) : null}
 
       {cameraSnap.media.cameraError ? (
-        <Alert tone="danger" title="Camera issue">
+        <Alert tone="danger" title="Camera needed">
           {cameraSnap.media.cameraError}
         </Alert>
       ) : null}
 
-      {/* Solo Local Viewfinder Stage */}
-      <Surface padding="md" className="space-y-4">
-        <div className="relative aspect-video max-w-3xl mx-auto rounded-2xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center">
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            autoPlay
-            className={
-              cameraSnap.media.cameraEnabled
-                ? `w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''}`
-                : 'hidden'
-            }
-          />
-          {cameraSnap.media.cameraEnabled && showFramingGuide ? (
-            <CameraFramingGuide
-              layoutId={captureSnap.layoutId}
-              mode="solo"
-              slotIndex={captureSnap.activeShotIndex ?? 0}
-            />
-          ) : null}
-          {shutterFlash ? (
+      {captureSnap.error ? (
+        <Alert tone="danger" title="Could not take photo">
+          {captureSnap.error}
+        </Alert>
+      ) : null}
+
+      {/* Main Camera-First Stage (Fits First Screen on Mobile 390x844, 360x740 & Desktop 1440x900) */}
+      {!showReviewView ? (
+        <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_320px] gap-2.5 lg:gap-4 h-[calc(100dvh-11.5rem)] min-h-[470px] lg:h-[calc(100vh-6.25rem)] lg:max-h-[820px]">
+          {/* Primary Camera Column */}
+          <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-2">
+            {/* Dominant Live Camera Preview */}
             <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-white/85 pointer-events-none"
-            />
-          ) : null}
-          {captureSnap.state === 'countdown' && captureSnap.countdownDisplaySecond !== null ? (
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center pointer-events-none"
+              data-testid="booth-camera-preview"
+              className="relative flex-1 min-h-[190px] w-full rounded-2xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center"
             >
-              <span className="font-display text-7xl font-bold text-white drop-shadow">
-                {captureSnap.countdownDisplaySecond === 0
-                  ? 'HOLD'
-                  : captureSnap.countdownDisplaySecond}
-              </span>
-              {captureSnap.activeShotIndex !== null ? (
-                <span className="text-xs font-mono text-white/90 mt-1">
-                  Shot {captureSnap.activeShotIndex + 1} of {captureSnap.shotCount}
-                </span>
+              <video
+                ref={videoRef}
+                muted
+                playsInline
+                autoPlay
+                style={{ filter: liveFilterCss }}
+                data-testid="booth-live-video"
+                className={
+                  cameraSnap.media.cameraEnabled
+                    ? `w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''}`
+                    : 'hidden'
+                }
+              />
+
+              {/* Live Cute Photo Frame Overlay (Matches Final Export 1:1) */}
+              <BoothFrameOverlay
+                frameId={selectedFrameId}
+                assetCache={frameAssetCacheRef.current ?? undefined}
+              />
+
+              {cameraSnap.media.cameraEnabled && showFramingGuide ? (
+                <CameraFramingGuide
+                  layoutId={captureSnap.layoutId}
+                  mode="solo"
+                  slotIndex={captureSnap.activeShotIndex ?? 0}
+                />
+              ) : null}
+
+              {/* Subtle active filter/frame readout on live video (centered inside frame when framed so corner ornaments stay unobstructed) */}
+              {cameraSnap.media.cameraEnabled &&
+              (selectedFilterId !== 'original' || selectedFrameId !== 'none') ? (
+                <div
+                  className={[
+                    'absolute z-15 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-xs text-white text-xs font-medium pointer-events-none whitespace-nowrap',
+                    selectedFrameId !== 'none'
+                      ? 'top-[8%] left-1/2 -translate-x-1/2'
+                      : 'top-3 left-3',
+                  ].join(' ')}
+                  data-testid="booth-active-filter-indicator"
+                >
+                  {[
+                    selectedFilterId !== 'original' ? activeFilter.name : null,
+                    selectedFrameId !== 'none' ? activeFrame.name : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              ) : null}
+
+              {/* Shutter Flash */}
+              {shutterFlash ? (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-white/85 pointer-events-none z-20"
+                />
+              ) : null}
+
+              {/* Crisp Countdown Overlay */}
+              {captureSnap.state === 'countdown' && captureSnap.countdownDisplaySecond !== null ? (
+                <div
+                  role="status"
+                  aria-live="assertive"
+                  className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center pointer-events-none z-20"
+                >
+                  <span className="font-display text-7xl sm:text-8xl font-bold text-white drop-shadow">
+                    {captureSnap.countdownDisplaySecond === 0
+                      ? 'Smile!'
+                      : captureSnap.countdownDisplaySecond}
+                  </span>
+                  {captureSnap.activeShotIndex !== null ? (
+                    <span className="text-xs font-mono text-white/90 mt-1.5">
+                      Photo {captureSnap.activeShotIndex + 1} of {captureSnap.shotCount}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Clean Camera-Off Prompt (Unfiltered so UI contrast stays crisp) */}
+              {!cameraSnap.media.cameraEnabled ? (
+                <div className="relative z-15 text-center px-5 py-4 rounded-2xl bg-surface/92 backdrop-blur-xs border border-hairline max-w-[260px] space-y-2.5">
+                  <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle border border-hairline text-shutter mx-auto">
+                    <Camera className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-ink">Camera is off</p>
+                    <p className="text-xs text-muted">
+                      {selectedFilterId === 'original' && selectedFrameId === 'none'
+                        ? 'Pick a filter or frame, then turn on your camera.'
+                        : `${[
+                            selectedFilterId !== 'original' ? activeFilter.name : null,
+                            selectedFrameId !== 'none' ? activeFrame.name : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')} ready — turn on your camera.`}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={busyCamera}
+                    icon={<Camera className="w-4 h-4" />}
+                    onClick={() => void handleToggleCamera()}
+                    data-testid="booth-enable-camera-btn"
+                  >
+                    Turn On Camera
+                  </Button>
+                </div>
               ) : null}
             </div>
-          ) : null}
-          {!cameraSnap.media.cameraEnabled ? (
-            <div className="text-center px-6 space-y-2.5">
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-surface border border-hairline text-muted mx-auto">
-                <CameraOff className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <p className="text-sm font-medium text-ink">Camera is off</p>
-              <p className="text-xs text-muted max-w-sm">
-                Click Enable Camera below to activate your webcam for solo photobooth capture.
-              </p>
-            </div>
-          ) : null}
-        </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button
-            size="sm"
-            variant={cameraSnap.media.cameraEnabled ? 'secondary' : 'primary'}
-            loading={busyCamera}
-            icon={
-              cameraSnap.media.cameraEnabled ? (
-                <CameraOff className="w-4 h-4" />
-              ) : (
-                <Camera className="w-4 h-4" />
-              )
-            }
-            onClick={() => void handleToggleCamera()}
-          >
-            {cameraSnap.media.cameraEnabled ? 'Turn Off Camera' : 'Enable Camera'}
-          </Button>
-
-          {cameraSnap.devices.length > 0 ? (
-            <select
-              aria-label="Select camera device"
-              value={cameraSnap.selectedDeviceId ?? ''}
-              disabled={busyCamera}
-              onChange={(e) => void handleSwitchCamera(e.target.value)}
-              className="h-9 rounded-xl bg-surface border border-hairline px-3 text-xs font-medium text-ink focus:outline-none focus:border-shutter"
+            {/* Bottom Docked Capture Deck (Always visible without scrolling) */}
+            <div
+              className="shrink-0 bg-surface border border-hairline rounded-2xl p-2 sm:p-2.5 space-y-1.5"
+              data-testid="booth-capture-deck"
             >
-              {cameraSnap.devices.map((dev) => (
-                <option key={dev.deviceId} value={dev.deviceId}>
-                  {dev.label}
-                </option>
-              ))}
-            </select>
-          ) : null}
+              {/* Compact Filters / Frames Switcher Row */}
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <div
+                  role="tablist"
+                  aria-label="Booth styling options"
+                  className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-subtle border border-hairline"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={deckMode === 'filters'}
+                    data-testid="booth-tab-filters"
+                    onClick={() => setDeckMode('filters')}
+                    className={[
+                      'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      deckMode === 'filters'
+                        ? 'bg-surface text-ink shadow-xs'
+                        : 'text-muted hover:text-ink',
+                    ].join(' ')}
+                  >
+                    Filters{selectedFilterId !== 'original' ? ` · ${activeFilter.shortName}` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={deckMode === 'frames'}
+                    data-testid="booth-tab-frames"
+                    onClick={() => setDeckMode('frames')}
+                    className={[
+                      'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                      deckMode === 'frames'
+                        ? 'bg-surface text-ink shadow-xs'
+                        : 'text-muted hover:text-ink',
+                    ].join(' ')}
+                  >
+                    Frames{selectedFrameId !== 'none' ? ` · ${activeFrame.shortName}` : ''}
+                  </button>
+                </div>
 
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<FlipHorizontal2 className="w-4 h-4" />}
-            onClick={() => setMirrored((v) => !v)}
-          >
-            {mirrored ? 'Mirrored' : 'Unmirrored'}
-          </Button>
+                {deckMode === 'frames' ? (
+                  <span className="text-[11px] text-muted truncate">
+                    Optional · Sanrio frames
+                  </span>
+                ) : null}
+              </div>
 
-          <Button
-            size="sm"
-            variant={showFramingGuide ? 'secondary' : 'ghost'}
-            icon={<Maximize2 className="w-4 h-4" />}
-            onClick={() => setShowFramingGuide((v) => !v)}
+              {/* 1. Active Horizontal Carousel (Filters OR Frames) */}
+              {deckMode === 'filters' ? (
+                <BoothFilterStrip
+                  compact
+                  selectedFilterId={selectedFilterId}
+                  intensity={filterIntensity}
+                  onSelectFilter={setSelectedFilterId}
+                  onIntensityChange={setFilterIntensity}
+                  disabled={isCapturingNow}
+                />
+              ) : (
+                <BoothFrameStrip
+                  compact
+                  selectedFrameId={selectedFrameId}
+                  onSelectFrame={setSelectedFrameId}
+                  disabled={isCapturingNow}
+                />
+              )}
+
+              {/* 2. Mobile Compact Horizontal Layout Strip (Desktop uses right rail) */}
+              <div className="lg:hidden">
+                <BoothLayoutPicker
+                  variant="strip"
+                  selectedLayoutId={captureSnap.layoutId}
+                  onSelectLayout={(id) => coordinatorRef.current?.setLayout(id)}
+                  disabled={!canEditLayout}
+                />
+              </div>
+
+              {/* 3. Primary Shutter Row: Timer + Large Take Photo Button + Camera Toggle */}
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                {/* Timer Quick Selector */}
+                <button
+                  type="button"
+                  disabled={isCapturingNow}
+                  onClick={handleCycleCountdown}
+                  aria-label={`Timer: ${captureSnap.countdownSeconds === 0 ? 'Off' : `${captureSnap.countdownSeconds} seconds`}. Tap to change.`}
+                  data-testid="booth-timer-cycle-btn"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[68px] px-3 rounded-xl bg-subtle border border-hairline text-xs font-semibold text-ink hover:border-hairline-strong transition-colors cursor-pointer disabled:opacity-55"
+                >
+                  <Clock className="w-4 h-4 text-muted" aria-hidden="true" />
+                  <span>{captureSnap.countdownSeconds === 0 ? 'Off' : `${captureSnap.countdownSeconds}s`}</span>
+                </button>
+
+                {/* Primary Take Photo Button */}
+                <button
+                  type="button"
+                  disabled={busyCamera}
+                  onClick={() => void handleTakePhotoClick()}
+                  data-testid="booth-take-photo-btn"
+                  className={[
+                    'flex-1 max-w-[230px] min-h-[48px] px-5 rounded-full font-display text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-all duration-150 cursor-pointer disabled:opacity-60',
+                    isCapturingNow
+                      ? 'bg-danger text-white hover:opacity-90'
+                      : 'bg-shutter text-shutter-ink hover:bg-shutter-hover active:scale-[0.98]',
+                  ].join(' ')}
+                >
+                  {isCapturingNow ? (
+                    <>
+                      <X className="w-4 h-4" aria-hidden="true" />
+                      <span>Cancel</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-4 h-4" aria-hidden="true" />
+                      <span>Take Photo</span>
+                    </>
+                  )}
+                </button>
+
+                {/* Camera Power Toggle */}
+                <button
+                  type="button"
+                  disabled={busyCamera || isCapturingNow}
+                  onClick={() => void handleToggleCamera()}
+                  aria-label={cameraSnap.media.cameraEnabled ? 'Turn off camera' : 'Turn on camera'}
+                  title={cameraSnap.media.cameraEnabled ? 'Turn off camera' : 'Turn on camera'}
+                  data-testid="booth-camera-toggle-btn"
+                  className={[
+                    'inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 rounded-xl border transition-colors cursor-pointer disabled:opacity-55',
+                    cameraSnap.media.cameraEnabled
+                      ? 'bg-subtle border-hairline-strong text-ink hover:border-shutter'
+                      : 'bg-surface border-hairline text-muted hover:text-ink',
+                  ].join(' ')}
+                >
+                  {cameraSnap.media.cameraEnabled ? (
+                    <CameraOff className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Camera className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Desktop Compact Right Rail (Layouts + Timer + Camera Device) */}
+          <aside
+            aria-label="Layout and timer"
+            className="hidden lg:flex lg:flex-col justify-between gap-3 min-h-0"
           >
-            {showFramingGuide ? 'Frame Guide On' : 'Frame Guide Off'}
-          </Button>
+            <div className="space-y-3 overflow-y-auto min-h-0 pr-0.5">
+              <Surface padding="sm" className="space-y-2.5 shrink-0">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <h2 className="font-display text-sm font-semibold text-ink">Choose a layout</h2>
+                  <span className="text-xs text-muted">
+                    {activeLayout.shotCount} {activeLayout.shotCount === 1 ? 'shot' : 'shots'}
+                  </span>
+                </div>
+                <BoothLayoutPicker
+                  variant="grid"
+                  columnsClassName="grid-cols-2"
+                  selectedLayoutId={captureSnap.layoutId}
+                  onSelectLayout={(id) => coordinatorRef.current?.setLayout(id)}
+                  disabled={!canEditLayout}
+                />
+              </Surface>
+
+              <Surface padding="sm" className="space-y-3 shrink-0">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink">Timer</span>
+                    <span className="text-xs text-muted">
+                      {captureSnap.countdownSeconds === 0 ? 'Off' : `${captureSnap.countdownSeconds}s`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Countdown timer">
+                    {SUPPORTED_COUNTDOWNS.map((sec) => {
+                      const active = captureSnap.countdownSeconds === sec;
+                      return (
+                        <button
+                          key={sec}
+                          type="button"
+                          disabled={isCapturingNow}
+                          aria-pressed={active}
+                          onClick={() => coordinatorRef.current?.setCountdownSeconds(sec)}
+                          className={[
+                            'min-h-[36px] rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                            active
+                              ? 'bg-shutter text-shutter-ink border-shutter'
+                              : 'bg-canvas text-ink border-hairline hover:border-hairline-strong',
+                          ].join(' ')}
+                        >
+                          {sec === 0 ? 'Off' : `${sec}s`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {cameraSnap.devices.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <label htmlFor="live-camera-select" className="block text-xs font-semibold text-ink">
+                      Camera
+                    </label>
+                    <select
+                      id="live-camera-select"
+                      value={cameraSnap.selectedDeviceId ?? ''}
+                      disabled={busyCamera || isCapturingNow}
+                      onChange={(e) => void handleSwitchCamera(e.target.value)}
+                      className="w-full h-9 rounded-xl bg-canvas border border-hairline px-2.5 text-xs font-medium text-ink focus:outline-none focus:border-shutter"
+                    >
+                      {cameraSnap.devices.map((dev) => (
+                        <option key={dev.deviceId} value={dev.deviceId}>
+                          {dev.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </Surface>
+            </div>
+
+            <Surface padding="sm" className="shrink-0 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">Booth with a Friend</p>
+                <p className="text-[11px] text-muted truncate">Take synced photos together</p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Users className="w-3.5 h-3.5" />}
+                onClick={() => navigate('/session/preview')}
+              >
+                Invite
+              </Button>
+            </Surface>
+          </aside>
         </div>
-      </Surface>
+      ) : null}
 
-      {/* Reusable Phase 5 Capture Panel in Solo Local Mode */}
-      {coordinatorRef.current && photoCompositionRef.current ? (
+      {/* Post-Capture Review Screen (Retake, Keep Photo, Save to Gallery, Edit in Studio) */}
+      {showReviewView && coordinatorRef.current && photoCompositionRef.current ? (
         <PhotoboothCapturePanel
+          reviewOnly
           mode="solo"
           coordinator={coordinatorRef.current}
           snapshot={captureSnap}
@@ -772,6 +1256,9 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
           localCameraEnabled={cameraSnap.media.cameraEnabled}
           remoteCameraLive={false}
           isDarkroom={isDarkroom}
+          boothFrameId={selectedFrameId}
+          boothFilterId={selectedFilterId}
+          frameAssetCache={frameAssetCacheRef.current ?? undefined}
           onEnableCameraClick={() => void handleToggleCamera()}
           onOpenInStudio={() => {
             const payload = buildStudioPayloadFromCapture({
@@ -780,6 +1267,8 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
               layoutId: captureSnap.layoutId,
               shots: captureSnap.shots,
               darkroomDefault: isDarkroom,
+              boothFilterId: selectedFilterId,
+              boothFrameId: selectedFrameId,
             });
             if (payload) {
               const id = saveStudioHandoffSession(payload);

@@ -303,10 +303,29 @@ CREATE TABLE IF NOT EXISTS "sessions" (
 	"started_at" timestamp with time zone,
 	"connected_at" timestamp with time zone,
 	"ended_at" timestamp with time zone,
+	"virtual_studio_state" jsonb,
+	"virtual_studio_revision" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "sessions_no_self_check" CHECK ("sessions"."initiator_id" <> "sessions"."invitee_id"),
 	CONSTRAINT "sessions_status_check" CHECK ("sessions"."status" IN ('invitation_pending', 'invitation_accepted', 'ready', 'connecting', 'connected', 'reconnecting', 'ended', 'failed', 'expired'))
+);
+
+ALTER TABLE "sessions" ADD COLUMN IF NOT EXISTS "virtual_studio_state" jsonb;
+ALTER TABLE "sessions" ADD COLUMN IF NOT EXISTS "virtual_studio_revision" integer DEFAULT 0 NOT NULL;
+
+CREATE TABLE IF NOT EXISTS "studio_presets" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" uuid NOT NULL,
+	"name" text NOT NULL,
+	"environment_id" text NOT NULL,
+	"layout_id" text DEFAULT 'classic_vertical_strip' NOT NULL,
+	"config" jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "studio_presets_name_len_check" CHECK (char_length("studio_presets"."name") BETWEEN 1 AND 60),
+	CONSTRAINT "studio_presets_environment_check" CHECK ("studio_presets"."environment_id" IN ('neon_studio', 'cozy_room', 'dreamy_pastel', 'vintage_film_room', 'minimal_white_studio', 'sunset_lounge', 'arcade_night', 'seasonal_studio')),
+	CONSTRAINT "studio_presets_layout_check" CHECK ("studio_presets"."layout_id" IN ('classic_vertical_strip', 'two_photo_horizontal', 'three_photo_vertical', 'four_photo_grid', 'four_photo_vertical_strip', 'asymmetric_editorial', 'two_column_collage', 'premium_six_story'))
 );
 
 CREATE TABLE IF NOT EXISTS "user_interests" (
@@ -662,4 +681,135 @@ CREATE INDEX IF NOT EXISTS "profile_widgets_user_order_idx" ON "profile_widgets"
 CREATE INDEX IF NOT EXISTS "profile_featured_items_user_order_idx" ON "profile_featured_items" USING btree ("user_id","sort_order");
 CREATE INDEX IF NOT EXISTS "profile_featured_items_photo_idx" ON "profile_featured_items" USING btree ("photo_id");
 CREATE INDEX IF NOT EXISTS "profile_decorations_user_idx" ON "profile_decorations" USING btree ("user_id");
+DO $$ BEGIN ALTER TABLE "studio_presets" ADD CONSTRAINT "studio_presets_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE INDEX IF NOT EXISTS "studio_presets_user_updated_idx" ON "studio_presets" USING btree ("user_id","updated_at");
+
+-- Phase 14: Activity & Social Feed columns & tables
+ALTER TABLE "privacy_preferences" ADD COLUMN IF NOT EXISTS "show_activity_in_feed" boolean DEFAULT true NOT NULL;
+ALTER TABLE "privacy_preferences" ADD COLUMN IF NOT EXISTS "activity_notifications_enabled" boolean DEFAULT true NOT NULL;
+
+ALTER TABLE "reports" ADD COLUMN IF NOT EXISTS "post_id" uuid;
+ALTER TABLE "reports" ADD COLUMN IF NOT EXISTS "comment_id" uuid;
+ALTER TABLE "reports" DROP CONSTRAINT IF EXISTS "reports_target_type_v2_check";
+DO $$ BEGIN ALTER TABLE "reports" ADD CONSTRAINT "reports_target_type_v3_check" CHECK ("reports"."target_type" IN ('profile', 'connection', 'session', 'shared_media', 'message', 'feed_post', 'post_comment', 'privacy_violation', 'other')); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+ALTER TABLE "moderation_actions" ADD COLUMN IF NOT EXISTS "target_post_id" uuid;
+ALTER TABLE "moderation_actions" ADD COLUMN IF NOT EXISTS "target_comment_id" uuid;
+ALTER TABLE "moderation_actions" DROP CONSTRAINT IF EXISTS "moderation_actions_type_check";
+DO $$ BEGIN ALTER TABLE "moderation_actions" ADD CONSTRAINT "moderation_actions_type_v2_check" CHECK ("moderation_actions"."action_type" IN ('dismiss_report', 'mark_reviewed', 'request_additional_review', 'warning', 'restrict_account', 'suspend_account', 'disable_account', 'reinstate_account', 'restrict_media', 'restore_media', 'revoke_share', 'restrict_post', 'restore_post', 'restrict_comment', 'restore_comment')); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE TABLE IF NOT EXISTS "feed_posts" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"author_user_id" uuid NOT NULL,
+	"photo_id" uuid NOT NULL,
+	"primary_asset_id" uuid NOT NULL,
+	"thumbnail_asset_id" uuid,
+	"caption" text DEFAULT '' NOT NULL,
+	"audience" text DEFAULT 'connections_only' NOT NULL,
+	"layout_id" text DEFAULT 'classic_vertical_strip' NOT NULL,
+	"capture_mode" text DEFAULT 'solo' NOT NULL,
+	"studio_environment_id" text,
+	"moderation_status" text DEFAULT 'active' NOT NULL,
+	"moderation_reason" text,
+	"like_count" integer DEFAULT 0 NOT NULL,
+	"comment_count" integer DEFAULT 0 NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone,
+	CONSTRAINT "feed_posts_audience_check" CHECK ("feed_posts"."audience" IN ('connections_only', 'everyone', 'only_me')),
+	CONSTRAINT "feed_posts_capture_mode_check" CHECK ("feed_posts"."capture_mode" IN ('solo', 'dual')),
+	CONSTRAINT "feed_posts_moderation_status_check" CHECK ("feed_posts"."moderation_status" IN ('active', 'restricted')),
+	CONSTRAINT "feed_posts_caption_len_check" CHECK (char_length("feed_posts"."caption") <= 500),
+	CONSTRAINT "feed_posts_counts_nonneg_check" CHECK ("feed_posts"."like_count" >= 0 AND "feed_posts"."comment_count" >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS "post_reactions" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"post_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"reaction_type" text DEFAULT 'like' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "post_reactions_type_check" CHECK ("post_reactions"."reaction_type" IN ('like'))
+);
+
+CREATE TABLE IF NOT EXISTS "post_comments" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"post_id" uuid NOT NULL,
+	"author_user_id" uuid NOT NULL,
+	"parent_comment_id" uuid,
+	"body_text" text NOT NULL,
+	"moderation_status" text DEFAULT 'active' NOT NULL,
+	"moderation_reason" text,
+	"edited_at" timestamp with time zone,
+	"deleted_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "post_comments_body_len_check" CHECK (char_length("post_comments"."body_text") BETWEEN 1 AND 500),
+	CONSTRAINT "post_comments_moderation_status_check" CHECK ("post_comments"."moderation_status" IN ('active', 'restricted'))
+);
+
+CREATE TABLE IF NOT EXISTS "feed_activity_events" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"actor_user_id" uuid NOT NULL,
+	"event_type" text NOT NULL,
+	"audience" text DEFAULT 'connections_only' NOT NULL,
+	"post_id" uuid,
+	"summary_text" text NOT NULL,
+	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "feed_activity_events_type_check" CHECK ("feed_activity_events"."event_type" IN ('post_published', 'album_shared', 'profile_updated')),
+	CONSTRAINT "feed_activity_events_audience_check" CHECK ("feed_activity_events"."audience" IN ('connections_only', 'everyone')),
+	CONSTRAINT "feed_activity_events_summary_len_check" CHECK (char_length("feed_activity_events"."summary_text") BETWEEN 1 AND 200)
+);
+
+CREATE TABLE IF NOT EXISTS "feed_notifications" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"recipient_user_id" uuid NOT NULL,
+	"actor_user_id" uuid NOT NULL,
+	"notification_type" text NOT NULL,
+	"post_id" uuid,
+	"comment_id" uuid,
+	"activity_event_id" uuid,
+	"dedup_key" text NOT NULL,
+	"summary_text" text NOT NULL,
+	"is_read" boolean DEFAULT false NOT NULL,
+	"read_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "feed_notifications_no_self_check" CHECK ("feed_notifications"."recipient_user_id" <> "feed_notifications"."actor_user_id"),
+	CONSTRAINT "feed_notifications_type_check" CHECK ("feed_notifications"."notification_type" IN ('post_liked', 'post_commented', 'comment_replied', 'connection_activity')),
+	CONSTRAINT "feed_notifications_summary_len_check" CHECK (char_length("feed_notifications"."summary_text") BETWEEN 1 AND 240)
+);
+
+DO $$ BEGIN ALTER TABLE "feed_posts" ADD CONSTRAINT "feed_posts_author_user_id_users_id_fk" FOREIGN KEY ("author_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_posts" ADD CONSTRAINT "feed_posts_photo_id_photos_id_fk" FOREIGN KEY ("photo_id") REFERENCES "public"."photos"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_posts" ADD CONSTRAINT "feed_posts_primary_asset_id_photo_assets_id_fk" FOREIGN KEY ("primary_asset_id") REFERENCES "public"."photo_assets"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_posts" ADD CONSTRAINT "feed_posts_thumbnail_asset_id_photo_assets_id_fk" FOREIGN KEY ("thumbnail_asset_id") REFERENCES "public"."photo_assets"("id") ON DELETE set null ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "post_reactions" ADD CONSTRAINT "post_reactions_post_id_feed_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."feed_posts"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "post_reactions" ADD CONSTRAINT "post_reactions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "post_comments" ADD CONSTRAINT "post_comments_post_id_feed_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."feed_posts"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "post_comments" ADD CONSTRAINT "post_comments_author_user_id_users_id_fk" FOREIGN KEY ("author_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_activity_events" ADD CONSTRAINT "feed_activity_events_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_activity_events" ADD CONSTRAINT "feed_activity_events_post_id_feed_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."feed_posts"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_notifications" ADD CONSTRAINT "feed_notifications_recipient_user_id_users_id_fk" FOREIGN KEY ("recipient_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_notifications" ADD CONSTRAINT "feed_notifications_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_notifications" ADD CONSTRAINT "feed_notifications_post_id_feed_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."feed_posts"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_notifications" ADD CONSTRAINT "feed_notifications_comment_id_post_comments_id_fk" FOREIGN KEY ("comment_id") REFERENCES "public"."post_comments"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE "feed_notifications" ADD CONSTRAINT "feed_notifications_activity_event_id_feed_activity_events_id_fk" FOREIGN KEY ("activity_event_id") REFERENCES "public"."feed_activity_events"("id") ON DELETE cascade ON UPDATE no action; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS "feed_posts_created_id_idx" ON "feed_posts" USING btree ("created_at","id");
+CREATE INDEX IF NOT EXISTS "feed_posts_author_created_idx" ON "feed_posts" USING btree ("author_user_id","created_at");
+CREATE INDEX IF NOT EXISTS "feed_posts_photo_idx" ON "feed_posts" USING btree ("photo_id");
+CREATE INDEX IF NOT EXISTS "feed_posts_audience_mod_created_idx" ON "feed_posts" USING btree ("audience","moderation_status","created_at");
+CREATE UNIQUE INDEX IF NOT EXISTS "post_reactions_post_user_unique_idx" ON "post_reactions" USING btree ("post_id","user_id");
+CREATE INDEX IF NOT EXISTS "post_reactions_post_created_idx" ON "post_reactions" USING btree ("post_id","created_at");
+CREATE INDEX IF NOT EXISTS "post_reactions_user_created_idx" ON "post_reactions" USING btree ("user_id","created_at");
+CREATE INDEX IF NOT EXISTS "post_comments_post_created_id_idx" ON "post_comments" USING btree ("post_id","created_at","id");
+CREATE INDEX IF NOT EXISTS "post_comments_author_idx" ON "post_comments" USING btree ("author_user_id","created_at");
+CREATE INDEX IF NOT EXISTS "feed_activity_events_actor_created_idx" ON "feed_activity_events" USING btree ("actor_user_id","created_at");
+CREATE INDEX IF NOT EXISTS "feed_activity_events_created_id_idx" ON "feed_activity_events" USING btree ("created_at","id");
+CREATE UNIQUE INDEX IF NOT EXISTS "feed_notifications_dedup_key_unique_idx" ON "feed_notifications" USING btree ("dedup_key");
+CREATE INDEX IF NOT EXISTS "feed_notifications_recipient_read_created_idx" ON "feed_notifications" USING btree ("recipient_user_id","is_read","created_at");
+CREATE INDEX IF NOT EXISTS "feed_notifications_actor_idx" ON "feed_notifications" USING btree ("actor_user_id");
+
 

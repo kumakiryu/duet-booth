@@ -476,6 +476,12 @@ export function PrivacyCenterPage() {
   const [hideMessagePreviews, setHideMessagePreviews] = useState<boolean>(
     accountBundle?.privacy.hideMessagePreviews ?? false
   );
+  const [showActivityInFeed, setShowActivityInFeed] = useState<boolean>(
+    accountBundle?.privacy.showActivityInFeed ?? true
+  );
+  const [activityNotificationsEnabled, setActivityNotificationsEnabled] = useState<boolean>(
+    accountBundle?.privacy.activityNotificationsEnabled ?? true
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
@@ -501,6 +507,8 @@ export function PrivacyCenterPage() {
     setShowTypingIndicators(accountBundle.privacy.showTypingIndicators ?? true);
     setMessageNotificationsEnabled(accountBundle.privacy.messageNotificationsEnabled ?? true);
     setHideMessagePreviews(accountBundle.privacy.hideMessagePreviews ?? false);
+    setShowActivityInFeed(accountBundle.privacy.showActivityInFeed ?? true);
+    setActivityNotificationsEnabled(accountBundle.privacy.activityNotificationsEnabled ?? true);
   }, [accountBundle]);
 
   useEffect(() => {
@@ -540,13 +548,15 @@ export function PrivacyCenterPage() {
           showTypingIndicators,
           messageNotificationsEnabled,
           hideMessagePreviews,
+          showActivityInFeed,
+          activityNotificationsEnabled,
         }),
       });
       setAccountBundle(updated);
       pushToast({
         tone: 'success',
         title: 'Privacy controls updated',
-        description: 'Visibility, messaging, and retention rules are now active across DuetBooth.',
+        description: 'Visibility, feed, messaging, and retention rules are now active across DuetBooth.',
       });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Unable to update privacy settings.');
@@ -707,6 +717,34 @@ export function PrivacyCenterPage() {
               checked={hideMessagePreviews}
               disabled={saving}
               onChange={setHideMessagePreviews}
+            />
+          </div>
+
+          <div className="pt-4 border-t border-hairline space-y-4">
+            <div className="space-y-0.5">
+              <h3 className="font-display text-base font-semibold text-ink">
+                Activity &amp; Feed Privacy
+              </h3>
+              <p className="text-xs text-muted">
+                Decide whether lightweight profile updates appear to connections and whether likes
+                and comments trigger activity notifications.
+              </p>
+            </div>
+
+            <Switch
+              label="Share connection activity updates"
+              description="Allow lightweight updates (such as new posts or profile refreshes) to appear in your mutual connections' feed sidebar."
+              checked={showActivityInFeed}
+              disabled={saving}
+              onChange={setShowActivityInFeed}
+            />
+
+            <Switch
+              label="Activity notifications"
+              description="Receive notifications when members like or comment on your photobooth posts."
+              checked={activityNotificationsEnabled}
+              disabled={saving}
+              onChange={setActivityNotificationsEnabled}
             />
           </div>
 

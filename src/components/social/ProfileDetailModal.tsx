@@ -296,6 +296,8 @@ export function ReportUserModal({
   shareId = null,
   conversationId = null,
   messageId = null,
+  postId = null,
+  commentId = null,
   onClose,
   onSubmitted,
 }: {
@@ -308,6 +310,8 @@ export function ReportUserModal({
     | 'session'
     | 'shared_media'
     | 'message'
+    | 'feed_post'
+    | 'post_comment'
     | 'privacy_violation'
     | 'other';
   sessionId?: string | null;
@@ -315,6 +319,8 @@ export function ReportUserModal({
   shareId?: string | null;
   conversationId?: string | null;
   messageId?: string | null;
+  postId?: string | null;
+  commentId?: string | null;
   onClose: () => void;
   onSubmitted: (blocked: boolean) => void;
 }) {
@@ -356,6 +362,8 @@ export function ReportUserModal({
           shareId: shareId || undefined,
           conversationId: conversationId || undefined,
           messageId: messageId || undefined,
+          postId: postId || undefined,
+          commentId: commentId || undefined,
         }),
       });
       pushToast({
@@ -384,13 +392,17 @@ export function ReportUserModal({
       description={`Submit a confidential safety report regarding @${targetUsername ?? ''}.`}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {sessionId || photoId || shareId || conversationId || messageId ? (
+        {sessionId || photoId || shareId || conversationId || messageId || postId || commentId ? (
           <Alert tone="info" title="Evidence reference attached">
             {sessionId
               ? 'This report automatically includes a server-verified reference to your active session.'
-              : conversationId || messageId
-                ? 'This report automatically includes a server-verified reference to this conversation so moderators can review the reported message.'
-                : 'This report automatically includes a server-verified reference to this shared photo so moderators can review and revoke access if needed.'}
+              : commentId
+                ? 'This report automatically includes a server-verified reference to this comment so moderators can review and restrict it if needed.'
+                : postId
+                  ? 'This report automatically includes a server-verified reference to this feed post so moderators can review and restrict it if needed.'
+                  : conversationId || messageId
+                    ? 'This report automatically includes a server-verified reference to this conversation so moderators can review the reported message.'
+                    : 'This report automatically includes a server-verified reference to this shared photo so moderators can review and revoke access if needed.'}
           </Alert>
         ) : null}
 

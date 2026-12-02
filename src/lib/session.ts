@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { validateVirtualStudioConfig } from './virtual-studio/catalog.ts';
+import type { VirtualStudioConfig } from './virtual-studio/types.ts';
 
 /**
  * Pure Phase 4 Real-Time Session & Signaling Logic:
@@ -261,6 +263,12 @@ export type ClientWsMessage =
   | { type: 'random_match:join' }
   | { type: 'random_match:leave' }
   | { type: 'session:chat'; sessionId: string; text: string; clientMessageId?: string }
+  | {
+      type: 'session:studio_update';
+      sessionId: string;
+      config: VirtualStudioConfig;
+      expectedRevision?: number;
+    }
   | {
       type: 'message:send';
       conversationId: string;
@@ -530,6 +538,41 @@ export function parseClientWsMessage(rawText: string): ParsedWsResult {
           sessionId: obj.sessionId,
           text: cleanedText,
           clientMessageId,
+        },
+      };
+    }
+
+    case 'session:studio_update': {
+      if (typeof obj.sessionId !== 'string' || !UUID_RE.test(obj.sessionId)) {
+        return { ok: false, code: 'INVALID_SESSION_ID', error: 'Valid sessionId UUID is required.' };
+      }
+      const configCheck = validateVirtualStudioConfig(obj.config);
+      if (!configCheck.ok) {
+        return { ok: false, code: configCheck.code, error: configCheck.error };
+      }
+      let expectedRevision: number | undefined;
+      if (obj.expectedRevision !== undefined && obj.expectedRevision !== null) {
+        if (
+          typeof obj.expectedRevision !== 'number' ||
+          !Number.isInteger(obj.expectedRevision) ||
+          obj.expectedRevision < 0 ||
+          obj.expectedRevision > 1_000_000
+        ) {
+          return {
+            ok: false,
+            code: 'INVALID_REVISION',
+            error: 'expectedRevision must be a non-negative integer.',
+          };
+        }
+        expectedRevision = obj.expectedRevision;
+      }
+      return {
+        ok: true,
+        message: {
+          type: 'session:studio_update',
+          sessionId: obj.sessionId,
+          config: configCheck.value,
+          expectedRevision,
         },
       };
     }

@@ -10,6 +10,7 @@ import {
   Menu,
   MessageCircle,
   Moon,
+  Newspaper,
   Settings,
   Shield,
   Sun,
@@ -31,6 +32,7 @@ import type { MessagingUnreadSummary } from '../messaging/types';
 
 const NAV_ICONS: Record<PrimaryNavId, ReactNode> = {
   home: <Home className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  feed: <Newspaper className="w-4 h-4 shrink-0" aria-hidden="true" />,
   discover: <Compass className="w-4 h-4 shrink-0" aria-hidden="true" />,
   connections: <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
   messages: <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />,
@@ -53,6 +55,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
     unreadConversations: 0,
     pendingIncomingRequests: 0,
   });
+  const [feedUnreadCount, setFeedUnreadCount] = useState<number>(0);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -99,8 +102,16 @@ function AppShellLayout({ children }: { children: ReactNode }) {
   const refreshUnreadSummary = useCallback(async () => {
     if (!canPrefetchMemberData) return;
     try {
-      const data = await apiFetch<MessagingUnreadSummary>('/api/messages/summary');
-      setUnreadSummary(data);
+      const [msgRes, feedRes] = await Promise.allSettled([
+        apiFetch<MessagingUnreadSummary>('/api/messages/summary'),
+        apiFetch<{ unreadCount: number }>('/api/notifications/summary'),
+      ]);
+      if (msgRes.status === 'fulfilled') {
+        setUnreadSummary(msgRes.value);
+      }
+      if (feedRes.status === 'fulfilled') {
+        setFeedUnreadCount(feedRes.value.unreadCount ?? 0);
+      }
     } catch {
       // Non-fatal; unread badge will refresh on next event or navigation
     }
@@ -113,6 +124,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         unreadConversations: 0,
         pendingIncomingRequests: 0,
       });
+      setFeedUnreadCount(0);
       return;
     }
     void refreshUnreadSummary();
@@ -125,6 +137,8 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         setUnreadSummary(event.summary);
       } else if (event.type === 'message_request:updated') {
         void refreshUnreadSummary();
+      } else if (event.type === 'feed:notification' || event.type === 'feed:unread_updated') {
+        setFeedUnreadCount(event.unreadCount);
       }
     });
   }, [canPrefetchMemberData, subscribe, refreshUnreadSummary]);
@@ -132,6 +146,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
   const totalMessageBadge =
     unreadSummary.totalUnreadMessages + unreadSummary.pendingIncomingRequests;
   const badgeLabel = totalMessageBadge > 99 ? '99+' : String(totalMessageBadge);
+  const feedBadgeLabel = feedUnreadCount > 99 ? '99+' : String(feedUnreadCount);
 
   const prefetchDestination = useCallback(
     (path: string) => {
@@ -150,6 +165,9 @@ function AppShellLayout({ children }: { children: ReactNode }) {
       if (path === '/messages' || path.startsWith('/messages/')) {
         void import('../../pages/MessagesPage').catch(() => {});
       }
+      if (path === '/feed') {
+        void import('../../pages/FeedPage').catch(() => {});
+      }
 
       const uid = firebaseUser?.uid;
       if (!uid || !canPrefetchMemberData) return;
@@ -159,7 +177,9 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         void fetchCachedQuery(uid, key, () => apiFetch(key)).catch(() => {});
       };
 
-      if (path === '/discover') {
+      if (path === '/feed') {
+        warm('/api/feed?filter=all&limit=15');
+      } else if (path === '/discover') {
         warm('/api/discover?limit=12');
       } else if (path === '/connections') {
         warm('/api/connections?');
@@ -180,6 +200,8 @@ function AppShellLayout({ children }: { children: ReactNode }) {
   );
 
   const isMessagesRoute = route.screen === 'messages' && canPrefetchMemberData;
+  const isBoothLiveRoute =
+    (route.screen === 'photobooth-live' || route.screen === 'virtual-studio') && canPrefetchMemberData;
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col lg:flex-row">
@@ -202,7 +224,8 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         <nav aria-label="Primary navigation" className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
           {PRIMARY_NAV_ITEMS.map((item) => {
             const isActive = route.activeNav === item.id;
-            const showBadge = item.id === 'messages' && totalMessageBadge > 0;
+            const showMsgBadge = item.id === 'messages' && totalMessageBadge > 0;
+            const showFeedBadge = item.id === 'feed' && feedUnreadCount > 0;
             return (
               <Link
                 key={item.id}
@@ -222,12 +245,19 @@ function AppShellLayout({ children }: { children: ReactNode }) {
                   {NAV_ICONS[item.id]}
                 </span>
                 <span className="truncate flex-1">{item.label}</span>
-                {showBadge ? (
+                {showMsgBadge ? (
                   <span
                     aria-label={`${totalMessageBadge} unread messages or requests`}
                     className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums"
                   >
                     {badgeLabel}
+                  </span>
+                ) : showFeedBadge ? (
+                  <span
+                    aria-label={`${feedUnreadCount} unread activity notifications`}
+                    className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums"
+                  >
+                    {feedBadgeLabel}
                   </span>
                 ) : null}
               </Link>
@@ -378,7 +408,8 @@ function AppShellLayout({ children }: { children: ReactNode }) {
 
               {PRIMARY_NAV_ITEMS.map((item) => {
                 const isActive = route.activeNav === item.id;
-                const showBadge = item.id === 'messages' && totalMessageBadge > 0;
+                const showMsgBadge = item.id === 'messages' && totalMessageBadge > 0;
+                const showFeedBadge = item.id === 'feed' && feedUnreadCount > 0;
                 return (
                   <Link
                     key={item.id}
@@ -395,9 +426,13 @@ function AppShellLayout({ children }: { children: ReactNode }) {
                       {NAV_ICONS[item.id]}
                     </span>
                     <span className="flex-1">{item.label}</span>
-                    {showBadge ? (
+                    {showMsgBadge ? (
                       <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums">
                         {badgeLabel}
+                      </span>
+                    ) : showFeedBadge ? (
+                      <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums">
+                        {feedBadgeLabel}
                       </span>
                     ) : null}
                   </Link>
@@ -457,14 +492,18 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         className={
           isMessagesRoute
             ? 'flex-1 min-w-0 pb-14 lg:pb-0'
-            : 'flex-1 min-w-0 pb-20 lg:pb-12'
+            : isBoothLiveRoute
+              ? 'flex-1 min-w-0 pb-16 lg:pb-4 overflow-x-hidden'
+              : 'flex-1 min-w-0 pb-20 lg:pb-12'
         }
       >
         <div
           className={
             isMessagesRoute
               ? 'max-w-7xl mx-auto px-0 sm:px-4 lg:px-6 py-0 sm:py-4 lg:py-5'
-              : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
+              : isBoothLiveRoute
+                ? 'max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 py-2 sm:py-3 lg:py-4'
+                : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
           }
         >
           <IncomingInviteBanner />

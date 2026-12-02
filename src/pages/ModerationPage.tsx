@@ -9,6 +9,8 @@ import {
   Image as ImageIcon,
   Loader2,
   Lock,
+  MessageSquare,
+  Newspaper,
   RefreshCw,
   Shield,
   ShieldAlert,
@@ -123,6 +125,25 @@ interface ModerationReportDetailView extends ModerationQueueItem {
     recipientUserId: string;
     sharedAt: string | null;
     revokedAt: string | null;
+  } | null;
+  postEvidence: {
+    postId: string;
+    photoId: string;
+    caption: string;
+    audience: string;
+    moderationStatus: string;
+    moderationReason: string | null;
+    deletedAt: string | null;
+    createdAt: string;
+  } | null;
+  commentEvidence: {
+    commentId: string;
+    postId: string;
+    bodyText: string;
+    moderationStatus: string;
+    moderationReason: string | null;
+    deletedAt: string | null;
+    createdAt: string;
   } | null;
   priorReportCountAgainstUser: number;
   actionsHistory: ModerationActionHistoryItem[];
@@ -243,9 +264,15 @@ export function ModerationPage() {
       if (type === 'revoke_share' && !detail?.shareEvidence && !detail?.mediaEvidence) {
         return false;
       }
+      if ((type === 'restrict_post' || type === 'restore_post') && !detail?.postEvidence) {
+        return false;
+      }
+      if ((type === 'restrict_comment' || type === 'restore_comment') && !detail?.commentEvidence) {
+        return false;
+      }
       return true;
     });
-  }, [isAdmin, detail?.mediaEvidence, detail?.shareEvidence]);
+  }, [isAdmin, detail?.mediaEvidence, detail?.shareEvidence, detail?.postEvidence, detail?.commentEvidence]);
 
   useEffect(() => {
     if (!availableActions.includes(actionType)) {
@@ -406,6 +433,8 @@ export function ModerationPage() {
           ...(actionType === 'restrict_account' ? { durationHours: parsedDuration } : {}),
           ...(detail.mediaEvidence ? { targetPhotoId: detail.mediaEvidence.photoId } : {}),
           ...(detail.shareEvidence ? { targetShareId: detail.shareEvidence.shareId } : {}),
+          ...(detail.postEvidence ? { targetPostId: detail.postEvidence.postId } : {}),
+          ...(detail.commentEvidence ? { targetCommentId: detail.commentEvidence.commentId } : {}),
         }),
       });
 
@@ -784,6 +813,64 @@ export function ModerationPage() {
                           Status: {detail.shareEvidence.status} · Dual consent:{' '}
                           {detail.shareEvidence.requiresDualConsent ? 'required' : 'owner'}
                         </span>
+                      </div>
+                    ) : null}
+
+                    {detail.postEvidence ? (
+                      <div className="p-3.5 rounded-xl border border-hairline bg-canvas space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-ink font-medium">
+                            <Newspaper className="w-4 h-4 text-shutter" aria-hidden="true" />
+                            <span>Reported Feed Post #{detail.postEvidence.postId.slice(0, 8)}</span>
+                          </div>
+                          <span
+                            className={[
+                              'px-2 py-0.5 rounded-md text-xs font-medium',
+                              detail.postEvidence.moderationStatus === 'restricted'
+                                ? 'bg-danger-tint text-danger'
+                                : 'bg-consent-tint text-consent',
+                            ].join(' ')}
+                          >
+                            Post: {detail.postEvidence.moderationStatus}
+                          </span>
+                        </div>
+                        <p className="font-mono text-muted">
+                          Audience: {detail.postEvidence.audience}
+                          {detail.postEvidence.deletedAt ? ' · Deleted' : ''} · Created{' '}
+                          {formatTimestamp(detail.postEvidence.createdAt)}
+                        </p>
+                        <p className="text-sm text-ink whitespace-pre-wrap leading-relaxed">
+                          {detail.postEvidence.caption || 'No caption on this post.'}
+                        </p>
+                      </div>
+                    ) : null}
+
+                    {detail.commentEvidence ? (
+                      <div className="p-3.5 rounded-xl border border-hairline bg-canvas space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-ink font-medium">
+                            <MessageSquare className="w-4 h-4 text-shutter" aria-hidden="true" />
+                            <span>Reported Comment #{detail.commentEvidence.commentId.slice(0, 8)}</span>
+                          </div>
+                          <span
+                            className={[
+                              'px-2 py-0.5 rounded-md text-xs font-medium',
+                              detail.commentEvidence.moderationStatus === 'restricted'
+                                ? 'bg-danger-tint text-danger'
+                                : 'bg-consent-tint text-consent',
+                            ].join(' ')}
+                          >
+                            Comment: {detail.commentEvidence.moderationStatus}
+                          </span>
+                        </div>
+                        <p className="font-mono text-muted">
+                          Post #{detail.commentEvidence.postId.slice(0, 8)}
+                          {detail.commentEvidence.deletedAt ? ' · Deleted' : ''} · Created{' '}
+                          {formatTimestamp(detail.commentEvidence.createdAt)}
+                        </p>
+                        <p className="text-sm text-ink whitespace-pre-wrap leading-relaxed">
+                          {detail.commentEvidence.bodyText}
+                        </p>
                       </div>
                     ) : null}
 

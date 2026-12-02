@@ -1,4 +1,5 @@
 import { getPhotoboothLayout } from '../photobooth/layouts';
+import { isValidBoothFrameId, type BoothFrameId } from '../photobooth/booth-frames';
 import type { PhotoboothLayoutId } from '../photobooth/types';
 import { DEFAULT_ADJUSTMENTS } from './filters';
 import { getFramePreset } from './frames';
@@ -58,6 +59,7 @@ export function createInitialRecipe(
     compositionCrop: { ...DEFAULT_CROP_TRANSFORM },
     slotTransforms: {},
     layers: [],
+    boothFrameId: 'none',
   };
 }
 
@@ -131,6 +133,16 @@ export function updateFrameCaption(recipe: StudioEditRecipe, caption: string): S
   return {
     ...recipe,
     frameCaption: caption.slice(0, 64),
+  };
+}
+
+export function updateBoothFrame(
+  recipe: StudioEditRecipe,
+  boothFrameId: BoothFrameId
+): StudioEditRecipe {
+  return {
+    ...recipe,
+    boothFrameId: isValidBoothFrameId(boothFrameId) ? boothFrameId : 'none',
   };
 }
 

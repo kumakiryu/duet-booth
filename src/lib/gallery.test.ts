@@ -317,6 +317,31 @@ test('Private storage key generation, validation, cursor pagination, metadata & 
   assert.equal(validateShareNote('Love this strip!').valid, true);
 
   assert.equal(validateEditRecipePayload({ version: 1, layoutId: 'four_photo_grid' }).valid, true);
+  assert.equal(
+    validateEditRecipePayload({
+      version: 1,
+      layoutId: 'four_photo_vertical_strip',
+      boothFilterId: 'warm',
+      boothFrameId: 'hello_kitty',
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateEditRecipePayload({
+      version: 1,
+      layoutId: 'four_photo_vertical_strip',
+      boothFrameId: 'unknown_frame_slug',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateEditRecipePayload({
+      version: 1,
+      layoutId: 'four_photo_vertical_strip',
+      boothFilterId: 'unknown_filter_slug',
+    }).valid,
+    false
+  );
   assert.equal(validateEditRecipePayload(['bad']).valid, false);
 
   // Cursor roundtrip

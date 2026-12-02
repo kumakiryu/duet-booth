@@ -1,16 +1,19 @@
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   blocks,
   connectionRequests,
   connections,
   conversations,
+  feedNotifications,
+  feedPosts,
   messageRequests,
   messages,
   moderationActions,
   photoAssets,
   photoShares,
   photos,
+  postComments,
   profiles,
   reports,
   safetyAuditEvents,
@@ -35,6 +38,7 @@ import {
 import { validateUsername } from '../lib/validation.ts';
 import { terminateAllActiveSessionsForUser } from './session-repository.ts';
 import { revokeAllSharesBetweenUsers } from './gallery-repository.ts';
+import { canViewerSeeFeedPostById } from './feed-repository.ts';
 import type { MediaStorageAdapter } from '../server/storage/types.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -309,6 +313,72 @@ export async function submitSafetyReport(
       }
     }
 
+    let resolvedPostId = input.postId ?? null;
+    const resolvedCommentId = input.commentId ?? null;
+    if (resolvedCommentId) {
+      const [commentRow] = await db
+        .select({
+          id: postComments.id,
+          postId: postComments.postId,
+          authorUserId: postComments.authorUserId,
+          deletedAt: postComments.deletedAt,
+        })
+        .from(postComments)
+        .where(eq(postComments.id, resolvedCommentId))
+        .limit(1);
+
+      if (!commentRow || commentRow.deletedAt !== null) {
+        throw new DomainError(404, 'INVALID_EVIDENCE_REFERENCE', 'Referenced comment was not found.');
+      }
+      if (commentRow.authorUserId !== target.userId) {
+        throw new DomainError(
+          400,
+          'INVALID_EVIDENCE_REFERENCE',
+          'Referenced comment does not belong to the reported account.'
+        );
+      }
+      if (resolvedPostId && resolvedPostId !== commentRow.postId) {
+        throw new DomainError(
+          400,
+          'INVALID_EVIDENCE_REFERENCE',
+          'Referenced comment does not belong to the specified feed post.'
+        );
+      }
+      resolvedPostId = commentRow.postId;
+    }
+
+    if (resolvedPostId) {
+      const [postRow] = await db
+        .select({
+          id: feedPosts.id,
+          authorUserId: feedPosts.authorUserId,
+          photoId: feedPosts.photoId,
+          deletedAt: feedPosts.deletedAt,
+        })
+        .from(feedPosts)
+        .where(eq(feedPosts.id, resolvedPostId))
+        .limit(1);
+
+      if (!postRow || postRow.deletedAt !== null) {
+        throw new DomainError(404, 'INVALID_EVIDENCE_REFERENCE', 'Referenced feed post was not found.');
+      }
+      if (!resolvedCommentId && postRow.authorUserId !== target.userId) {
+        throw new DomainError(
+          400,
+          'INVALID_EVIDENCE_REFERENCE',
+          'Referenced feed post does not belong to the reported account.'
+        );
+      }
+      const canSeePost = await canViewerSeeFeedPostById(reporterId, resolvedPostId);
+      if (!canSeePost) {
+        throw new DomainError(
+          403,
+          'INVALID_EVIDENCE_REFERENCE',
+          'You can only report feed posts or comments you are authorized to view.'
+        );
+      }
+    }
+
     const pair = canonicalConnectionPair(reporterId, target.userId);
     const now = new Date();
 
@@ -367,6 +437,8 @@ export async function submitSafetyReport(
           shareId: input.shareId,
           conversationId: resolvedConversationId,
           messageId: input.messageId ?? null,
+          postId: resolvedPostId,
+          commentId: resolvedCommentId,
           status: 'open',
           createdAt: now,
           updatedAt: now,
@@ -435,6 +507,22 @@ export async function submitSafetyReport(
               )
             )
           );
+
+        // Phase 14: Remove any pending feed notifications between blocked pair
+        await tx
+          .delete(feedNotifications)
+          .where(
+            or(
+              and(
+                eq(feedNotifications.recipientUserId, reporterId),
+                eq(feedNotifications.actorUserId, target.userId)
+              ),
+              and(
+                eq(feedNotifications.recipientUserId, target.userId),
+                eq(feedNotifications.actorUserId, reporterId)
+              )
+            )
+          );
       }
 
       return inserted;
@@ -457,6 +545,8 @@ export async function submitSafetyReport(
         hasShareRef: Boolean(input.shareId),
         hasConversationRef: Boolean(resolvedConversationId),
         hasMessageRef: Boolean(input.messageId),
+        hasPostRef: Boolean(resolvedPostId),
+        hasCommentRef: Boolean(resolvedCommentId),
       },
     });
 
@@ -619,6 +709,25 @@ export interface ModerationReportDetailView extends ModerationQueueItem {
     recipientUserId: string;
     sharedAt: string | null;
     revokedAt: string | null;
+  } | null;
+  postEvidence: {
+    postId: string;
+    photoId: string;
+    caption: string;
+    audience: string;
+    moderationStatus: string;
+    moderationReason: string | null;
+    deletedAt: string | null;
+    createdAt: string;
+  } | null;
+  commentEvidence: {
+    commentId: string;
+    postId: string;
+    bodyText: string;
+    moderationStatus: string;
+    moderationReason: string | null;
+    deletedAt: string | null;
+    createdAt: string;
   } | null;
   priorReportCountAgainstUser: number;
   actionsHistory: ModerationActionHistoryItem[];
@@ -883,6 +992,43 @@ export async function getModerationReportDetail(reportId: string): Promise<Moder
       }
     }
 
+    let postEvidence: ModerationReportDetailView['postEvidence'] = null;
+    if (row.postId) {
+      const [post] = await db.select().from(feedPosts).where(eq(feedPosts.id, row.postId)).limit(1);
+      if (post) {
+        postEvidence = {
+          postId: post.id,
+          photoId: post.photoId,
+          caption: post.caption,
+          audience: post.audience,
+          moderationStatus: post.moderationStatus,
+          moderationReason: post.moderationReason,
+          deletedAt: post.deletedAt ? post.deletedAt.toISOString() : null,
+          createdAt: post.createdAt.toISOString(),
+        };
+      }
+    }
+
+    let commentEvidence: ModerationReportDetailView['commentEvidence'] = null;
+    if (row.commentId) {
+      const [comment] = await db
+        .select()
+        .from(postComments)
+        .where(eq(postComments.id, row.commentId))
+        .limit(1);
+      if (comment) {
+        commentEvidence = {
+          commentId: comment.id,
+          postId: comment.postId,
+          bodyText: comment.bodyText,
+          moderationStatus: comment.moderationStatus,
+          moderationReason: comment.moderationReason,
+          deletedAt: comment.deletedAt ? comment.deletedAt.toISOString() : null,
+          createdAt: comment.createdAt.toISOString(),
+        };
+      }
+    }
+
     return {
       reportId: row.id,
       status: row.status as ReportStatus,
@@ -919,6 +1065,8 @@ export async function getModerationReportDetail(reportId: string): Promise<Moder
       sessionEvidence,
       mediaEvidence,
       shareEvidence,
+      postEvidence,
+      commentEvidence,
       priorReportCountAgainstUser: Number(priorCountRow?.count ?? 1),
       actionsHistory: actionRows.map((a) => {
         const mod = a.moderatorId ? userMap.get(a.moderatorId) : null;
@@ -1019,6 +1167,8 @@ export async function executeModerationAction(
 
     const effectivePhotoId = input.targetPhotoId ?? reportRow.photoId;
     const effectiveShareId = input.targetShareId ?? reportRow.shareId;
+    const effectivePostId = input.targetPostId ?? reportRow.postId;
+    const effectiveCommentId = input.targetCommentId ?? reportRow.commentId;
     const nextReportStatus = deriveNextReportStatusForAction(input.actionType);
 
     const txResult = await db.transaction(async (tx) => {
@@ -1176,6 +1326,78 @@ export async function executeModerationAction(
               )
             );
         }
+      } else if (input.actionType === 'restrict_post') {
+        if (!effectivePostId) {
+          throw new DomainError(
+            400,
+            'POST_TARGET_REQUIRED',
+            'This report does not reference a feed post to restrict.'
+          );
+        }
+        const updatedPosts = await tx
+          .update(feedPosts)
+          .set({
+            moderationStatus: 'restricted',
+            moderationReason: input.reason,
+            updatedAt: now,
+          })
+          .where(eq(feedPosts.id, effectivePostId))
+          .returning({ id: feedPosts.id });
+        if (updatedPosts.length === 0) {
+          throw new DomainError(404, 'POST_NOT_FOUND', 'Referenced feed post no longer exists.');
+        }
+      } else if (input.actionType === 'restore_post') {
+        if (!effectivePostId) {
+          throw new DomainError(
+            400,
+            'POST_TARGET_REQUIRED',
+            'This report does not reference a feed post to restore.'
+          );
+        }
+        await tx
+          .update(feedPosts)
+          .set({
+            moderationStatus: 'active',
+            moderationReason: null,
+            updatedAt: now,
+          })
+          .where(eq(feedPosts.id, effectivePostId));
+      } else if (input.actionType === 'restrict_comment' || input.actionType === 'restore_comment') {
+        if (!effectiveCommentId) {
+          throw new DomainError(
+            400,
+            'COMMENT_TARGET_REQUIRED',
+            'This report does not reference a post comment to moderate.'
+          );
+        }
+        const nextStatus = input.actionType === 'restrict_comment' ? 'restricted' : 'active';
+        const updatedComments = await tx
+          .update(postComments)
+          .set({
+            moderationStatus: nextStatus,
+            moderationReason: nextStatus === 'restricted' ? input.reason : null,
+            updatedAt: now,
+          })
+          .where(eq(postComments.id, effectiveCommentId))
+          .returning({ id: postComments.id, postId: postComments.postId });
+        if (updatedComments.length === 0) {
+          throw new DomainError(404, 'COMMENT_NOT_FOUND', 'Referenced comment no longer exists.');
+        }
+        const targetPostId = updatedComments[0].postId;
+        const [countRow] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(postComments)
+          .where(
+            and(
+              eq(postComments.postId, targetPostId),
+              isNull(postComments.deletedAt),
+              eq(postComments.moderationStatus, 'active')
+            )
+          );
+        await tx
+          .update(feedPosts)
+          .set({ commentCount: countRow?.count ?? 0, updatedAt: now })
+          .where(eq(feedPosts.id, targetPostId));
       }
 
       await tx
@@ -1196,6 +1418,8 @@ export async function executeModerationAction(
           targetUserId: targetUser.id,
           targetPhotoId: resolvedPhotoId,
           targetShareId: effectiveShareId,
+          targetPostId: effectivePostId,
+          targetCommentId: effectiveCommentId,
           moderatorId: actor.userId,
           actionType: input.actionType,
           reason: input.reason,
@@ -1203,6 +1427,8 @@ export async function executeModerationAction(
           metadata: sanitizeAuditMetadata({
             nextReportStatus,
             durationHours: input.durationHours,
+            targetPostId: effectivePostId,
+            targetCommentId: effectiveCommentId,
           }),
           createdAt: now,
         })

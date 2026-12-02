@@ -13,6 +13,7 @@ export interface FramePresetDefinition {
   /** Preview swatch styling */
   previewBg: string;
   previewBorder: string;
+  previewPattern?: string;
 }
 
 export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
@@ -120,6 +121,96 @@ export const FRAME_PRESETS: readonly FramePresetDefinition[] = [
     previewBg: '#E5ECE6',
     previewBorder: '#4F6E59',
   },
+  {
+    id: 'pastel_gingham',
+    name: 'Pastel Gingham',
+    description: 'Sweet woven strawberry-milk gingham picnic border with cream trim.',
+    backgroundHex: '#FFF5F8',
+    accentHex: '#F39DB8',
+    textHex: '#9C3B5C',
+    slotBorderHex: 'rgba(219, 108, 145, 0.35)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#FFF5F8',
+    previewBorder: '#F39DB8',
+    previewPattern:
+      'repeating-linear-gradient(0deg, rgba(243,157,184,0.34) 0 6px, transparent 6px 12px), repeating-linear-gradient(90deg, rgba(243,157,184,0.34) 0 6px, transparent 6px 12px)',
+  },
+  {
+    id: 'kawaii_checker',
+    name: 'Lilac Checker',
+    description: 'Playful lavender and vanilla checkerboard strip border.',
+    backgroundHex: '#F6F1FF',
+    accentHex: '#B695F5',
+    textHex: '#593A8E',
+    slotBorderHex: 'rgba(135, 96, 206, 0.32)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#F6F1FF',
+    previewBorder: '#B695F5',
+    previewPattern:
+      'conic-gradient(#D9C7FC 90deg, #FBF8FF 90deg 180deg, #D9C7FC 180deg 270deg, #FBF8FF 270deg)',
+  },
+  {
+    id: 'y2k_sparkle',
+    name: 'Y2K Chrome',
+    description: 'Glossy silver metallic gradient mat accented with 4-point cyber stars.',
+    backgroundHex: '#E6EAF2',
+    accentHex: '#7A89A8',
+    textHex: '#3A4660',
+    slotBorderHex: 'rgba(98, 114, 146, 0.38)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#E6EAF2',
+    previewBorder: '#8D9BB8',
+    previewPattern:
+      'linear-gradient(135deg, #FFFFFF 0%, #D4DCEB 38%, #F8FAFF 58%, #B9C5DC 100%)',
+  },
+  {
+    id: 'scrapbook_lace',
+    name: 'Scrapbook Lace',
+    description: 'Cozy cream paper mount with scalloped lace trim and stitched edge.',
+    backgroundHex: '#FFF9F0',
+    accentHex: '#D8A688',
+    textHex: '#7B543E',
+    slotBorderHex: 'rgba(181, 126, 95, 0.3)',
+    defaultThickness: 28,
+    supportsCaption: true,
+    previewBg: '#FFF9F0',
+    previewBorder: '#D8A688',
+    previewPattern:
+      'radial-gradient(circle at 6px 4px, rgba(216,166,136,0.45) 0 2px, transparent 2.5px), radial-gradient(circle at 6px calc(100% - 4px), rgba(216,166,136,0.45) 0 2px, transparent 2.5px)',
+  },
+  {
+    id: 'cherry_blossom',
+    name: 'Sakura Bloom',
+    description: 'Soft cherry-blossom blush border dusted with delicate spring petals.',
+    backgroundHex: '#FFF0F5',
+    accentHex: '#EA84A5',
+    textHex: '#8E3856',
+    slotBorderHex: 'rgba(222, 114, 150, 0.28)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#FFF0F5',
+    previewBorder: '#EA84A5',
+    previewPattern:
+      'radial-gradient(circle at 18% 25%, rgba(244,160,188,0.5) 0 18%, transparent 20%), radial-gradient(circle at 82% 78%, rgba(244,160,188,0.5) 0 18%, transparent 20%)',
+  },
+  {
+    id: 'starry_midnight',
+    name: 'Starry Night',
+    description: 'Deep twilight indigo print mat illuminated with golden starlight.',
+    backgroundHex: '#151A30',
+    accentHex: '#F3CF7A',
+    textHex: '#F5DFAA',
+    slotBorderHex: 'rgba(243, 207, 122, 0.36)',
+    defaultThickness: 26,
+    supportsCaption: true,
+    previewBg: '#151A30',
+    previewBorder: '#F3CF7A',
+    previewPattern:
+      'radial-gradient(circle at 22% 28%, rgba(243,207,122,0.85) 0 1.5px, transparent 2px), radial-gradient(circle at 78% 72%, rgba(243,207,122,0.85) 0 1.5px, transparent 2px)',
+  },
 ] as const;
 
 export function getFramePreset(id: FrameStyleId): FramePresetDefinition {
@@ -175,10 +266,11 @@ export function computeFrameInsets(
     };
   }
 
-  // Standard gallery / paper / editorial frames
+  // Standard gallery / paper / editorial / decorative output frames
   const pad = Math.max(minEdge * 0.025, unitPad);
-  const bottomExtra = frameId === 'classic_matte' || frameId === 'darkroom_obsidian' || frameId === 'editorial_hairline' || frameId === 'blush_paper' || frameId === 'sage_gallery'
-    ? Math.max(pad * 1.35, canvasHeight * 0.055)
+  const preset = getFramePreset(frameId);
+  const bottomExtra = preset.supportsCaption
+    ? Math.max(pad * 1.38, canvasHeight * 0.058)
     : pad;
   return {
     top: pad,

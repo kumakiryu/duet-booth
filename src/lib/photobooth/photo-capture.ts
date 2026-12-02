@@ -1,5 +1,17 @@
 import { createUniqueId } from './protocol';
 import type { CapturedFrame } from './types';
+import {
+  applyBoothFilterToRgba,
+  type BoothFilterSelection,
+} from './booth-filters';
+import {
+  getBoothFrame,
+  renderBoothFrameOnCanvas,
+  type BoothFrameId,
+  type FrameAssetCache,
+} from './booth-frames';
+import { renderVirtualStudioFrame } from '../virtual-studio/renderer';
+import type { VirtualStudioConfig } from '../virtual-studio/types';
 
 export interface VideoFrameSourceLike {
   readonly readyState: number;
@@ -16,6 +28,10 @@ export interface CaptureFrameOptions {
   readonly preferredMimeType?: 'image/webp' | 'image/jpeg' | 'image/png';
   readonly quality?: number;
   readonly maxDimension?: number;
+  readonly boothFilter?: BoothFilterSelection | null;
+  readonly boothFrameId?: BoothFrameId | null;
+  readonly frameAssetCache?: FrameAssetCache;
+  readonly virtualStudio?: VirtualStudioConfig | null;
 }
 
 export type CaptureFrameResult =
@@ -223,19 +239,54 @@ export class PhotoCaptureService {
         };
       }
 
-      ctx.save();
-      if (options.mirrored) {
-        ctx.translate(targetW, 0);
-        ctx.scale(-1, 1);
-      }
-      ctx.drawImage(options.video as unknown as CanvasImageSource, 0, 0, targetW, targetH);
-      ctx.restore();
+      renderVirtualStudioFrame({
+        ctx,
+        source: options.video as unknown as CanvasImageSource,
+        width: targetW,
+        height: targetH,
+        mirrored: Boolean(options.mirrored),
+        config: options.virtualStudio ?? null,
+      });
 
-      const { blob, mimeType } = await encodeCanvasToBlob(
-        canvas,
-        options.preferredMimeType ?? 'image/webp',
-        options.quality ?? 0.9
-      );
+      if (
+        options.boothFilter &&
+        options.boothFilter.id !== 'original' &&
+        options.boothFilter.intensity > 0
+      ) {
+        const imageData = ctx.getImageData(0, 0, targetW, targetH);
+        applyBoothFilterToRgba(
+          imageData.data,
+          targetW,
+          targetH,
+          options.boothFilter.id,
+          options.boothFilter.intensity
+        );
+        ctx.putImageData(imageData, 0, 0);
+      }
+
+      const activeFrame = getBoothFrame(options.boothFrameId);
+      const hasFrame = activeFrame.id !== 'none';
+      const preferredMime = options.preferredMimeType ?? 'image/webp';
+      const quality = options.quality ?? 0.9;
+
+      // When a decorative frame is active, capture the clean filtered photo first so multi-aspect
+      // strip layouts can crop the photo cleanly and apply exact-dimension frame art without clipping.
+      let unframedBlob: Blob | undefined;
+      if (hasFrame) {
+        const cleanEncoded = await encodeCanvasToBlob(canvas, preferredMime, quality);
+        unframedBlob = cleanEncoded.blob;
+        await renderBoothFrameOnCanvas(
+          ctx,
+          activeFrame.id,
+          0,
+          0,
+          targetW,
+          targetH,
+          options.frameAssetCache
+        );
+      }
+
+      const { blob, mimeType } = await encodeCanvasToBlob(canvas, preferredMime, quality);
 
       const objectUrl = this.registry.register(URL.createObjectURL(blob));
       return {
@@ -250,6 +301,8 @@ export class PhotoCaptureService {
           height: targetH,
           capturedAtLocalMs: Date.now(),
           mirrored: Boolean(options.mirrored),
+          unframedBlob,
+          boothFrameId: activeFrame.id,
         },
       };
     } catch (err) {

@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { Lock, LogOut, ShieldAlert, UserCheck } from 'lucide-react';
 import { useRouter } from './router/RouterProvider';
 import { AppShell } from './components/layout/AppShell';
@@ -41,6 +41,12 @@ const MessagesPage = lazy(() =>
 const ProfileCustomizePage = lazy(() =>
   import('./pages/ProfileCustomizePage').then((m) => ({ default: m.ProfileCustomizePage }))
 );
+const VirtualStudioPage = lazy(() =>
+  import('./pages/VirtualStudioPage').then((m) => ({ default: m.VirtualStudioPage }))
+);
+const FeedPage = lazy(() =>
+  import('./pages/FeedPage').then((m) => ({ default: m.FeedPage }))
+);
 
 const PUBLIC_SCREENS = new Set<ScreenId>([
   'landing',
@@ -54,6 +60,7 @@ const PUBLIC_SCREENS = new Set<ScreenId>([
 
 const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
   'home',
+  'feed',
   'discover',
   'random-match',
   'connections',
@@ -61,6 +68,7 @@ const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
   'connection-session',
   'messages',
   'photobooth',
+  'virtual-studio',
   'camera-setup',
   'photobooth-live',
   'photo-editor',
@@ -79,6 +87,7 @@ const SOCIAL_RESTRICTED_SCREENS = new Set<ScreenId>([
   'connection-session',
   'messages',
   'photobooth',
+  'virtual-studio',
   'camera-setup',
   'photobooth-live',
 ]);
@@ -211,9 +220,50 @@ function AccountRestrictedGate({
   );
 }
 
+function SyncRecoveryGate({ message }: { message: string | null }) {
+  const { navigate } = useRouter();
+  const { refreshAccount, logout } = useAuth();
+  const [retrying, setRetrying] = useState(false);
+
+  return (
+    <div className="py-10 max-w-xl mx-auto space-y-4">
+      <Alert tone="danger" title="Could not sync your account">
+        {message || 'Your session needs a quick refresh before loading your studio.'}
+      </Alert>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="primary"
+          loading={retrying}
+          icon={<ShieldAlert className="w-4 h-4" />}
+          onClick={async () => {
+            setRetrying(true);
+            try {
+              await refreshAccount();
+            } finally {
+              setRetrying(false);
+            }
+          }}
+        >
+          Retry Sync
+        </Button>
+        <Button
+          variant="secondary"
+          icon={<LogOut className="w-4 h-4" />}
+          onClick={async () => {
+            await logout();
+            navigate('/login');
+          }}
+        >
+          Sign Out
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ActiveScreen() {
   const { route } = useRouter();
-  const { firebaseUser, accountBundle, authLoading, syncError, refreshAccount } = useAuth();
+  const { firebaseUser, accountBundle, authLoading, syncError } = useAuth();
 
   const requiresAuth = !PUBLIC_SCREENS.has(route.screen);
 
@@ -224,21 +274,8 @@ function ActiveScreen() {
     if (!firebaseUser) {
       return <AuthGateView />;
     }
-    if (syncError && !accountBundle) {
-      return (
-        <div className="py-10 max-w-xl mx-auto space-y-4">
-          <Alert tone="danger" title="Could not sync your account">
-            {syncError}
-          </Alert>
-          <Button
-            variant="primary"
-            icon={<ShieldAlert className="w-4 h-4" />}
-            onClick={() => void refreshAccount()}
-          >
-            Retry Sync
-          </Button>
-        </div>
-      );
+    if (!accountBundle) {
+      return <SyncRecoveryGate message={syncError} />;
     }
     if (accountBundle?.account.ageVerificationStatus === 'underage_blocked') {
       return <UnderageRestrictionGate />;
@@ -280,6 +317,8 @@ function ActiveScreen() {
       return <OnboardingPage />;
     case 'home':
       return <HomePage />;
+    case 'feed':
+      return <FeedPage />;
     case 'discover':
       return <DiscoverPage />;
     case 'random-match':
@@ -294,6 +333,8 @@ function ActiveScreen() {
       return <MessagesPage initialConversationId={route.params.conversationId} />;
     case 'photobooth':
       return <PhotoboothHubPage />;
+    case 'virtual-studio':
+      return <VirtualStudioPage />;
     case 'camera-setup':
       return <CameraSetupPage />;
     case 'photobooth-live':

@@ -1,7 +1,7 @@
 # DuetBooth — Technical Architecture (Phase 0)
 
-**Version:** 1.1.0 (Phase 11 Complete — Social Messaging System)  
-**Status:** Approved — Phases 0–11 Complete & Verified (Cloud SQL PostgreSQL 26 Live Tables, Single Authenticated `/ws` Gateway for Signaling + Messaging, Private Object Storage via `MediaStorageAdapter`; Phases 12–14 NOT Started)
+**Version:** 1.4.0 + v1.3.2 Cute Photo Frames (Filter-First Photobooth & Optional Photo Frames)  
+**Status:** Approved — Phases 0–14 + v1.3.1 Filter-First Photobooth + v1.3.2 Cute Photo Frames Complete & Verified (Cloud SQL PostgreSQL 36 Live Tables, Single Authenticated `/ws` Gateway, Private Object Storage via `MediaStorageAdapter`; Phase 15+ NOT Started)
 
 ---
 
@@ -171,6 +171,9 @@
   - **WebSocket Messaging Extensions (`/ws`):** Client-to-server `message:send`, `message:read`, `message:typing`, `message:typing_stopped`; server-to-client `message:acknowledged`, `message:created`, `message:updated`, `message:deleted`, `message:reaction_updated`, `message:read`, `message:typing`, `message:typing_stopped`, `conversation:updated`, `conversation:unread_updated`, and `message_request:updated`.
   - **Persistence-First Delivery & Sync:** Messages are validated, persisted in Cloud SQL PostgreSQL (with `(conversation_id, sender_id, client_idempotency_key)` deduplication), and acknowledged (`message:acknowledged`) before broadcasting `message:created` to active participant sockets. Clients perform missed-message synchronization via `GET /api/messages/conversations/:id/messages?after=<iso>` on WebSocket reconnect and transparently fall back to REST if the socket is momentarily unavailable.
   - **Private Photo Attachment Access:** `authorizeAssetAccess` (`src/db/gallery-repository.ts`) authorizes active, non-blocked conversation participants strictly for `asset_id` and `thumbnail_asset_id` on active, non-deleted, non-restricted `message_attachments` (never exposing raw `source_asset_ids`). Deleting a photo, blocking a user, or deleting an account immediately transitions affected `message_attachments` to `'deleted'` / `'revoked'`.
+- **Activity & Social Feed (Live — Phase 14):**
+  - **14 REST Endpoints (`/api/feed*`, `/api/notifications*`):** `GET /api/feed` (`?filter=all|connections|mine`, `?cursor=`, `?limit=`), `POST /api/feed/posts`, `GET /api/feed/posts/:postId`, `PATCH /api/feed/posts/:postId`, `DELETE /api/feed/posts/:postId`, `POST /api/feed/posts/:postId/like`, `DELETE /api/feed/posts/:postId/like`, `GET /api/feed/posts/:postId/comments`, `POST /api/feed/posts/:postId/comments`, `PATCH /api/feed/comments/:commentId`, `DELETE /api/feed/comments/:commentId`, `GET /api/notifications`, `GET /api/notifications/summary`, and `POST /api/notifications/read`.
+  - **WebSocket Feed Notification Reuse (`/ws`):** Extends the existing authenticated `SignalingGateway` (`src/server/ws-signaling.ts`) with server-pushed `feed:notification` and `feed:unread_updated` envelopes (zero second WebSocket server).
 
 ---
 
@@ -192,6 +195,67 @@
    - Renders frame graphics, background texture, vector stickers, text overlays, and film date stamp in exact z-index order.
    - Exports via `canvas.toBlob(cb, mimeType, quality)` — defaults to `image/webp` (0.90) for compact private storage and offers `PNG` / `JPEG` / `WebP` for local download.
 
+### 4.3 Unified Profile & Customization Studio Rendering Architecture (Phase 12 Refinement)
+1. **Single Authoritative Renderer (`src/components/profile/UnifiedProfileView.tsx`):**
+   - Both the saved user profile (`/profile`, `/u/:username`) and the live Profile Customization Studio (`/settings/profile/customize`) render through `<UnifiedProfileView />` (with `ProfileCanvas.tsx` retained as a backward-compatible re-export). There is **no separate mock preview renderer**.
+   - Modular sub-components compose the unified Instagram-style hierarchy inside a single theme-tokenized container (`buildProfileThemeCssVars`):
+     - `ProfileHeader.tsx` — custom/preset cover banner with layout-specific heights, interactive or static `DecorationLayer`, approved intro typography/accents, responsive avatar + inline stats (`strips`, `connections`, `sparks`), bio, action buttons, and compact earned-badge pills.
+     - `ProfileHighlights.tsx` — theme-aware circular Highlights strip with horizontal scroll on mobile; auto-hides when empty.
+     - `ProfileFeaturedShelf.tsx` — optional shelf rendered **only** when configured featured strips, featured albums, or layout-pinned custom notes (`creator` / `editorial`) exist, adapting card geometry across all 5 layouts (`classic`, `editorial`, `scrapbook`, `gallery`, `creator`) with zero empty placeholder boxes.
+     - `ProfileTabs.tsx` — theme-aware hairline Instagram tabs (`Strips | Favorites | About` for own profile; `Shared Strips | About` for visitors) with interactive tab switching in both live profiles and Studio preview.
+     - `ProfilePhotoGrid.tsx` — responsive 3-column square photo grid (`grid-cols-3`) backed strictly by private `<AuthenticatedMediaImage />` endpoints.
+     - `ProfileAboutSections.tsx` — renders enabled, user-ordered information-heavy widgets (`about_me`, `interests`, `favorite_memories`, `profile_stats`, `achievement_badges`, and non-pinned `custom_text`) inside the `About` tab with zero duplication against the Featured Shelf.
+2. **Pure Layout & Resolution Engine (`src/lib/profile-layout-engine.ts`):**
+   - Decouples theme token mapping, banner height rules, empty-state suppression, Featured Shelf priority ordering, About-tab deduplication, and Studio category-to-tab guidance into deterministic pure functions unit-tested in `src/lib/profile-layout-engine.test.ts`.
+3. **Runtime Origin & Native Node.js 22 Boot Parity:**
+   - `src/lib/runtime-config.ts` routes Vite dev and local/preview hosts (`localhost`, `127.0.0.1`, `[::1]`, `*.run.app`, `*.scf.usercontent.goog`, `*.googleusercontent.com`, `*.cloudworkstations.dev`) to same-origin `/api/*` and `/ws`, reserving cross-origin `VITE_API_BASE_URL` for split-origin production deployments.
+   - Server/DB modules strictly mark TypeScript-only imports with `import type` so `node server.ts` boots cleanly under native Node.js 22 type-stripping (e.g., Render) without transpilation errors.
+
+### 4.10 Phase 13 — Virtual Photo Studio Architecture (`v1.3.0`)
+1. **Pure Virtual Studio Engine & Unified Canvas Renderer (`src/lib/virtual-studio/*`):**
+   - `types.ts` & `catalog.ts` define 8 curated environments (`neon_studio`, `cozy_room`, `dreamy_pastel`, `vintage_film_room`, `minimal_white_studio`, `sunset_lounge`, `arcade_night`, `seasonal_studio` with 4 seasonal palettes), 7 bounded lighting/atmosphere sliders (`brightness`, `warmth`, `colorTint`, `ambientGlow`, `vignette`, `softEffect`, `environmentIntensity`), 12 curated vector props (`StudioPropArt.tsx`), optional plain-text decorative captions, strict allowlist validators (`validateVirtualStudioConfig`, `validateStudioPresetInput`, `sanitizePlainStudioText`), monotonic revision conflict resolver (`resolveSharedStudioUpdate`), and GPU-accelerated `buildLivePreviewCssFilter`.
+   - Honestly distinguishes optical lighting washes, color grading, and framing overlays from camera person-segmentation background removal.
+   - `renderer.ts` (`renderVirtualStudioFrame`, `computeStudioStripTheme`) is shared directly by `PhotoCaptureService` (`src/lib/photobooth/photo-capture.ts`) and `PhotoCompositionService` (`src/lib/photobooth/composition.ts`), baking active environment atmospheres, lighting adjustments, vector props, captions, and harmonized strip borders directly into captured outputs before Phase 6 Creative Studio handoff or Phase 7 Private Gallery save.
+2. **Dedicated Studio & Shared Dual-Session Sync (`src/pages/VirtualStudioPage.tsx`, `src/pages/SessionPage.tsx`, `src/server/ws-signaling.ts`, `src/db/virtual-studio-repository.ts`):**
+   - `/booth/virtual` provides a default-off camera studio with sticky desktop preview, Compare Raw toggle, pointer/touch draggable `VirtualStudioOverlayLayer`, 4-tab `VirtualStudioControlsPanel` (`Scenes`, `Lighting`, `Props`, `Presets`), integrated Phase 5 `PhotoboothCapturePanel`, and Phase 6 Creative Studio handoff.
+   - Dual sessions in `SessionPage.tsx` reuse the existing authenticated `/ws` `SignalingGateway` (`session:studio_update` → `session:studio_state`) backed by transactional `FOR UPDATE` revision locking on `sessions.virtual_studio_state` / `sessions.virtual_studio_revision` and REST fallback `GET/PUT /api/sessions/:sessionId/virtual-studio` — no duplicate session system.
+   - Owner-scoped private presets persist in Cloud SQL `studio_presets` (`GET/POST /api/studio-presets`, `PATCH/DELETE /api/studio-presets/:presetId`, capped at 24 per user).
+
+#### 4.10.1 Photobooth Simplification & Filter-First Architecture (`v1.3.1`)
+1. **Shared Deterministic Filter Pipeline (`src/lib/photobooth/booth-filters.ts`, `src/lib/studio/pixel-processor.ts`, `src/lib/photobooth/photo-capture.ts`):**
+   - `applyFilterProfileToRgba` is exported from Phase 6's `src/lib/studio/pixel-processor.ts` and reused directly by `applyBoothFilterToRgba` across 8 curated booth presets (`original`, `natural`, `warm`, `vintage`, `soft`, `vivid`, `bw`, `dreamy`), guaranteeing identical live-to-capture aesthetics with zero duplicated pixel math and zero mutation of Phase 6's 10-preset Studio registry.
+   - Live video preview applies GPU-composited `buildBoothFilterCss(selection)` strictly to the `<video>` element (keeping the default-off `"Camera is off"` card untinted). At capture time, `PhotoCaptureService.captureFromVideo` accepts optional `boothFilter` and bakes `applyBoothFilterToRgba` directly onto the offscreen capture canvas before multi-shot layout composition, Creative Studio handoff, or Private Gallery save.
+2. **Camera-First, Single-Screen UI & Dual-Session Parity (`src/components/photobooth/BoothFilterStrip.tsx`, `BoothLayoutPicker.tsx`, `PhotoboothCapturePanel.tsx`, `src/pages/PhotoboothPages.tsx`, `src/pages/SessionPage.tsx`, `src/components/layout/AppShell.tsx`):**
+   - `PhotoboothLivePage` uses a full-viewport compact shell (`isBoothLiveRoute` in `AppShell.tsx`) so the camera viewfinder, docked 8-filter carousel (`BoothFilterStrip` with optional intensity slider), compact visual layout selector (`BoothLayoutPicker` — mobile strip + slide-up sheet, desktop 2×4 rail), and prominent `Take Photo` shutter fit above the fold on mobile (`390×844` & `360×740`) and desktop (`1440×900`) with `0px` horizontal overflow.
+   - `SessionPage.tsx` replaces user-facing Virtual Studio overlays/controls with `BoothFilterStrip` wired into dual-session `PhotoCaptureService` capture options.
+3. **Backward Compatibility Preservation (`src/pages/VirtualStudioPage.tsx`):**
+   - `/booth/virtual` renders `<PhotoboothLivePage />` directly so legacy links/bookmarks never break. All Phase 13 DB tables/columns (`studio_presets`, `sessions.virtual_studio_*`, `feed_posts.studio_environment_id`), backend endpoints, historical capture metadata rendering (`FeedPostCard.tsx`), and Phase 13 automated tests remain fully intact.
+
+#### 4.10.2 Optional Cute Photo Frames Architecture (`v1.3.2`)
+1. **Authoritative Frame Registry & Licensing Abstraction (`src/lib/photobooth/booth-frames.ts`):**
+   - Defines 7 entries (`none` / `Original` + 6 planned Sanrio-themed slots: `hello_kitty` / `Red Ribbon`, `my_melody` / `Pink Blossom`, `kuromi` / `Berry Night`, `cinnamoroll` / `Cloud Sky`, `pompompurin` / `Pudding Gold`, `pochacco` / `Mint Sport`).
+   - Every themed entry explicitly declares `licensingStatus: 'placeholder'`, `plannedThemeSlot`, `authorizedAssetPath` (`/assets/frames/licensed/<slug>.png`), `licensedAssetUrl`, and optional orientation-specific `licensedAssetUrls` (`portrait`, `landscape`, `square`).
+   - `resolveLicensedFrameAssetUrl` automatically routes to orientation-appropriate licensed transparent PNGs once authorized assets are supplied, while `computeNonStretchingOverlayRect` preserves aspect ratio without distorting frame artwork.
+   - `FrameAssetCache` bounds cached `HTMLImageElement` instances (LRU) and supports explicit `.dispose()` cleanup on unmount to prevent memory leaks.
+2. **1:1 Live Preview, Capture & Multi-Photo Composition Parity (`BoothFrameOverlay.tsx`, `photo-capture.ts`, `composition.ts`):**
+   - `<BoothFrameOverlay />` renders the active frame on a DPR-scaled transparent `<canvas>` (`ResizeObserver`, zero continuous animation loop, canvas reset on `'none'`/unmount) using the exact same `renderBoothFrameOnCanvas` function invoked during capture and strip export.
+   - `PhotoCaptureService.captureFromVideo` first encodes a temporary in-memory `unframedBlob` (filter baked, frame unbaked) and then renders `renderBoothFrameOnCanvas` onto the captured canvas for `frame.blob` so individual shots genuinely bake in both filter and frame.
+   - `PhotoCompositionService.compose` reads `unframedBlob` when present (revoking its temporary Object URL in `try/finally`), cover-crops into each layout slot, and invokes `renderBoothFrameOnCanvas` at exact slot dimensions `(dx, dy, dw, dh)` across all 8 layouts (portrait & landscape, solo & dual) paired with harmonious `computeFrameStripTheme` strip paper styling so corner motifs are never clipped or stretched.
+3. **Compact Selector & Lightweight Metadata Persistence (`BoothFrameStrip.tsx`, `PhotoboothPages.tsx`, `SessionPage.tsx`, `StudioPage.tsx`, `src/lib/gallery.ts`):**
+   - Solo `/booth/live` and Dual `/session/:id` integrate a compact `Filters | Frames` switcher directly inside the docked capture deck with miniature framed thumbnails, `Original` (No Frame), and a mobile `All frames` bottom sheet.
+   - Only lightweight validated metadata (`boothFrameId`, `boothFilterId`) is persisted inside `photos.edit_recipe` (`jsonb`, validated via `validateEditRecipePayload` in `src/lib/gallery.ts`), requiring zero database migrations and keeping all binaries strictly in private Supabase Storage (`duet-booth`). Studio handoff sets outer `frameId: 'none'` when a booth frame is already baked in to prevent double-framing.
+
+### 4.11 Phase 14 — Activity & Social Feed Architecture (`v1.4.0`)
+1. **Pure Feed Domain & Keyset Pagination (`src/lib/feed.ts`, `src/lib/feed.test.ts`):**
+   - Decouples audience validation (`connections_only | everyone | only_me`), plain-text caption & comment validation (`<= 500` chars, strict HTML/script markup rejection), opaque base64url keyset cursor encoding/decoding (`(createdAt, id)`), 15-minute comment edit-window evaluation, deduplicated notification key construction (`buildNotificationDedupKey`), and viewer authorization helpers (`canViewerSeeFeedPost`, `canPublishPostAudience`) into deterministic pure functions (8/8 unit tests).
+2. **Transactional Feed Repository & Batched Zero-N+1 Queries (`src/db/feed-repository.ts`):**
+   - `listFeedPosts` executes indexed keyset queries excluding deleted/restricted posts, deleted/restricted underlying `photos`, and bidirectionally blocked authors; hydrates author profiles, batched `viewerHasLiked` flags, and recent connection activity events in O(1) batched queries with zero duplicate rows across pagination or refresh.
+   - `createFeedPost` enforces explicit photo ownership, active non-deleted/non-restricted photo status, dual-capture co-participant consent (`DUAL_CONSENT_REQUIRED`), hidden-profile `'everyone'` restriction (`HIDDEN_PROFILE_PUBLIC_POST_DISALLOWED`), and automatically extracts `studioEnvironmentId` from `photos.editRecipe.virtualStudio.environmentId`.
+   - `setPostLikeState`, `createPostComment`, `updatePostComment`, and `deletePostComment` maintain server-authoritative `like_count` and `comment_count` inside PostgreSQL transactions, emit deduplicated `feed_notifications` (`ON CONFLICT (dedup_key) DO NOTHING`, respecting `activity_notifications_enabled`, never notifying self or blocked users), and push live updates via `SignalingGateway.emitFeedNotification` / `emitFeedUnreadUpdated`.
+3. **Live Private Media Re-Authorization & Safety Integration (`src/db/gallery-repository.ts`, `src/db/safety-repository.ts`, `src/db/profile-customization-repository.ts`):**
+   - `authorizeAssetAccess` dynamically re-checks `feed_posts` visibility (active post, active photo, audience match, zero bidirectional blocks, non-hidden author profile) before streaming `primary_asset_id` / `thumbnail_asset_id` via `/api/media/:assetId` — raw `source_asset_ids` and storage keys are never exposed.
+   - Blocking a user immediately hides posts/comments/media and purges cross-user `feed_notifications` (`purgeFeedNotificationsBetweenUsers`); deleting a photo cascades/invalidates feed posts immediately; `POST /api/reports` and `ModerationPage.tsx` inspect and enforce `feed_post` and `post_comment` targets (`restrict_post`, `restore_post`, `restrict_comment`, `restore_comment`) with audit logging.
+
 ---
 
 ## 5. Performance Budgets & Reliability Targets
@@ -212,13 +276,13 @@
 1. **Unit Tests (`node:test` via `tsx --test`):**
    - Compatibility matching engine (interest overlap, cohort isolation, block exclusion).
    - Session state machine transitions, TTL expirations, and consent gates.
-   - Filter math, layout geometry calculators, and undo/redo history reducer.
-   - Input validation schemas & rate limiter logic.
+   - Filter math, layout geometry calculators, Virtual Photo Studio catalogs/validators/conflict resolution (`virtual-studio.test.ts`), and undo/redo history reducer.
+   - Input validation schemas, runtime origin resolution, profile customization catalogs/badges, unified profile layout engine (`profile-layout-engine.test.ts`), feed domain & cursor/privacy/notification helpers (`feed.test.ts`), and rate limiter logic.
 2. **Integration Tests:**
-   - Express API route authorization checks (401 unauthenticated, 403 cross-user private photo/profile access, 403 minor-adult cross-cohort attempt, 429 rate-limit response).
-   - WebSocket signaling handshake, room isolation, and synchronized countdown event ordering.
+   - Express API route authorization checks (401 unauthenticated, 403 cross-user private photo/profile/preset/post access, 403 minor-adult cross-cohort attempt, 409 revision conflict, 429 rate-limit response) across 10 live Cloud SQL suites (`api`, `social`, `session`, `gallery`, `safety`, `qa-regression`, `messaging`, `profile-customization`, `virtual-studio`, `feed`).
+   - WebSocket signaling handshake, room isolation, real-time messaging, shared Virtual Studio sync & late-join resync, live feed notification delivery (`feed:notification`, `feed:unread_updated`), and synchronized countdown event ordering.
 3. **Browser & E2E Tests (Playwright):**
-   - Full UI journeys on desktop (`1440×900`) and mobile (`390×844`).
+   - Full UI journeys on desktop (`1440×900`) and mobile (`390×844`), including Studio preview vs saved profile visual parity, `/booth/virtual` preset persistence, and `/feed` + Privacy Center Activity & Feed Privacy Light/Darkroom responsive QA.
    - Camera permission & capture pipeline verified using Chromium's `--use-fake-device-for-media-stream` + `--use-fake-ui-for-media-stream` (real `MediaStream` API path, zero mocked app logic).
    - Two-context dual-session test verifying invite -> accept -> consent -> synchronized countdown -> leave/block termination.
 

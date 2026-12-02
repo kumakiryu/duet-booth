@@ -4,6 +4,8 @@
  * local capture readiness, remote participant readiness, and shot data.
  */
 
+import type { BoothFrameId } from './booth-frames';
+
 export const CAPTURE_STATES = [
   'idle',
   'preparing',
@@ -112,6 +114,10 @@ export interface CapturedFrame {
   readonly height: number;
   readonly capturedAtLocalMs: number;
   readonly mirrored: boolean;
+  /** Optional clean filtered photo blob before frame overlay so multi-aspect strip slots never clip frame edges */
+  readonly unframedBlob?: Blob;
+  /** Selected decorative photo frame baked into `blob` (v1.3.2) */
+  readonly boothFrameId?: BoothFrameId;
 }
 
 export type ShotSlotStatus = 'pending' | 'countdown' | 'capturing' | 'captured' | 'failed';
@@ -195,5 +201,6 @@ export interface CompositionResult {
   readonly totalSlotCount: number;
   readonly missingSlotIndices: readonly number[];
   readonly includesRemoteFrames: boolean;
+  readonly boothFrameId?: BoothFrameId;
   readonly generatedAtMs: number;
 }

@@ -1,9 +1,9 @@
 # DuetBooth — Database Architecture & Schema (Phase 0)
 
-**Version:** 1.1.0 (Phase 11 Complete & Verified — 26 Live Tables in Cloud SQL PostgreSQL)  
-**Status:** Phases 2–11 Relational Schema (26 Live Tables) Applied & Verified in Cloud SQL (`ai-studio-fe770920`, `asia-southeast1`) with Zero `BYTEA` Columns, Full FK/CHECK/Partial-Unique Index Integrity, and Zero Leftover Test Rows; Private Image Binaries Stored Exclusively in Private Object Storage via `MediaStorageAdapter` (Primary Target: Supabase Storage `duet-booth`) — Cloud SQL Remains Sole Relational Database (Phases 12–14 NOT Started)  
+**Version:** 1.4.0 + v1.3.2 Cute Photo Frames (36 Live Tables in Cloud SQL PostgreSQL — Zero Destructive Schema Changes)  
+**Status:** Phases 2–14 Relational Schema (36 Live Tables) Applied & Verified in Cloud SQL (`ai-studio-fe770920`, `asia-southeast1`) with Zero `BYTEA` Columns, Full FK/CHECK/Partial-Unique Index Integrity, Idempotent 36-Table `bootstrap.sql` Sync, and Zero Leftover Test Rows; `v1.3.1` & `v1.3.2` Preserve All Existing Tables & Columns with Zero Migrations Needed (`boothFrameId` / `boothFilterId` stored as lightweight validated metadata inside `photos.edit_recipe` JSONB); Private Image Binaries Stored Exclusively in Private Object Storage via `MediaStorageAdapter` (Primary Target: Supabase Storage `duet-booth`) — Cloud SQL Remains Sole Relational Database (Phase 15+ NOT Started)  
 **Target Engine:** PostgreSQL 16+ (Cloud SQL for PostgreSQL via Drizzle ORM)  
-**Deployed in Phases 2–11 (`src/db/schema.ts` — 26 Tables):** `users`, `profiles`, `interests` (24 seeded rows), `user_interests`, `privacy_preferences` (extended in Phase 11 with 5 messaging privacy columns), `blocks`, `connection_requests`, `connections`, `sessions`, `session_invitations`, `session_participants`, `session_events`, `photo_assets`, `photos`, `photo_shares`, `photo_consents`, `photo_cleanup_jobs`, `reports` (extended in Phase 11 with `conversation_id`, `message_id`, and `reports_target_type_v2_check` adding `'message'`), `moderation_actions`, `safety_audit_events`, and **6 new Phase 11 live tables**: `conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, and `message_attachments`. Layout/filter/frame/sticker registries remain code-defined (`src/lib/photobooth/layouts.ts`, `src/lib/studio/*`).
+**Deployed in Phases 2–14 (`src/db/schema.ts` — 36 Tables):** `users`, `profiles`, `interests` (24 seeded rows), `user_interests`, `privacy_preferences` (extended in Phase 11 with 5 messaging privacy columns and Phase 14 with `show_activity_in_feed` + `activity_notifications_enabled`), `blocks`, `connection_requests`, `connections`, `sessions` (extended in Phase 13 with `virtual_studio_state` + `virtual_studio_revision`), `session_invitations`, `session_participants`, `session_events`, `photo_assets`, `photos`, `photo_shares`, `photo_consents`, `photo_cleanup_jobs`, `reports` (extended in Phase 11 with `conversation_id`/`message_id` and Phase 14 with `post_id`/`comment_id` + `reports_target_type_v3_check`), `moderation_actions` (extended in Phase 14 with `target_post_id`/`target_comment_id` + `moderation_actions_type_v2_check`), `safety_audit_events`, Phase 11 messaging tables (`conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, `message_attachments`), Phase 12 profile customization tables (`profile_customizations`, `profile_widgets`, `profile_featured_items`, `profile_decorations`), Phase 13 studio presets (`studio_presets`), and **5 new Phase 14 live tables**: `feed_posts`, `post_reactions`, `post_comments`, `feed_activity_events`, and `feed_notifications`. Layout/filter/frame/sticker/studio registries remain code-defined (`src/lib/photobooth/layouts.ts`, `src/lib/photobooth/booth-filters.ts`, `src/lib/photobooth/booth-frames.ts`, `src/lib/studio/*`, `src/lib/virtual-studio/*`).
 
 ---
 
@@ -123,6 +123,8 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `allow_message_requests` | `TEXT` | `NOT NULL DEFAULT 'eligible_users'` `CHECK (allow_message_requests IN ('connections_only','eligible_users','nobody'))` | Phase 11: Controls whether non-connected eligible users can send message requests. |
 | `message_notifications_enabled` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Phase 11: Global messaging notifications preference. |
 | `hide_message_previews` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Phase 11: Masks latest message preview text in conversation lists and summaries. |
+| `show_activity_in_feed` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Phase 14: Controls whether lightweight connection activity events appear in connections' feeds. |
+| `activity_notifications_enabled` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Phase 14: Controls whether feed likes, comments, replies, and connection activity create `feed_notifications`. |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 ---
@@ -301,7 +303,7 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `primary_asset_id` | `UUID` | `NOT NULL, FK -> photo_assets(id) ON DELETE CASCADE` | Full-resolution rendered composition in private storage. |
 | `thumbnail_asset_id` | `UUID` | `NULL, FK -> photo_assets(id) ON DELETE SET NULL` | Optimized gallery grid thumbnail. |
 | `source_asset_ids` | `UUID[]` | `NOT NULL DEFAULT '{}'::uuid[]` | Preserved source frame assets enabling non-destructive Studio re-editing. |
-| `edit_recipe` | `JSONB` | `NULL` | Full Phase 6 `StudioEditRecipe` JSONB for non-destructive reopening. |
+| `edit_recipe` | `JSONB` | `NULL` | Full Phase 6 `StudioEditRecipe` JSONB for non-destructive reopening, including optional validated `v1.3.1` / `v1.3.2` capture metadata (`boothFilterId`, `boothFrameId`). Zero image binaries stored here. |
 | `is_favorite` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Fast indexed favorite toggle. |
 | `collection_name` | `TEXT` | `NOT NULL DEFAULT 'Unsorted'` `CHECK (char_length(collection_name) BETWEEN 1 AND 60)` | User album/collection organization. |
 | `idempotency_key` | `TEXT` | `NULL` | Partial unique `(owner_user_id, idempotency_key)` prevents duplicate uploads on retry. |
@@ -378,10 +380,12 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `reported_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
 | `session_id` | `UUID` | `NULL, FK -> sessions(id) ON DELETE SET NULL` | Session context if reported in-booth. |
 | `conversation_id` | `UUID` | `NULL, FK -> conversations(id) ON DELETE SET NULL` | Phase 11: Conversation context when reporting a message. |
-| `message_id` | `UUID` | `NULL, FK -> messages(id) ON DELETE SET NULL` | Phase 11: Specific reported message reference (`reports_target_type_v2_check` allows `'message'`). |
+| `message_id` | `UUID` | `NULL, FK -> messages(id) ON DELETE SET NULL` | Phase 11: Specific reported message reference. |
+| `post_id` | `UUID` | `NULL, FK -> feed_posts(id) ON DELETE SET NULL` | Phase 14: Specific reported feed post (`reports_target_type_v3_check` adds `'feed_post'`, `'post_comment'`). |
+| `comment_id` | `UUID` | `NULL, FK -> post_comments(id) ON DELETE SET NULL` | Phase 14: Specific reported post comment reference. |
 | `category` | `TEXT` | `NOT NULL` `CHECK (category IN ('harassment','inappropriate_content','underage_concern','impersonation','spam','non_consensual_sharing','privacy_violation','other'))` | |
 | `description` | `TEXT` | `NOT NULL DEFAULT ''` `CHECK (char_length(description) <= 1000)` | |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'open'` `CHECK (status IN ('open','under_review','needs_more_review','resolved','dismissed'))` | |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'open'` `CHECK (status IN ('open','reviewing','needs_more_review','resolved','dismissed'))` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
@@ -391,9 +395,13 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
 | `report_id` | `UUID` | `NULL, FK -> reports(id) ON DELETE SET NULL` | |
 | `target_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `target_photo_id` | `UUID` | `NULL, FK -> photos(id) ON DELETE SET NULL` | Optional restricted/restored photo target. |
+| `target_share_id` | `UUID` | `NULL, FK -> photo_shares(id) ON DELETE SET NULL` | Optional revoked share target. |
+| `target_post_id` | `UUID` | `NULL` | Phase 14: Optional restricted/restored feed post target. |
+| `target_comment_id` | `UUID` | `NULL` | Phase 14: Optional restricted/restored feed comment target. |
 | `moderator_id` | `UUID` | `NULL, FK -> users(id) ON DELETE SET NULL` | NULL for automated rate-limit/safety triggers. |
-| `action_type` | `TEXT` | `NOT NULL` `CHECK (action_type IN ('warning','cooldown_24h','discovery_restrict','session_restrict','suspend','reinstate'))` | |
-| `reason` | `TEXT` | `NOT NULL` | |
+| `action_type` | `TEXT` | `NOT NULL` `CHECK` (`moderation_actions_type_v2_check`) | Covers report triage, account standing, media/share actions, and Phase 14 `'restrict_post'`, `'restore_post'`, `'restrict_comment'`, `'restore_comment'`. |
+| `reason` | `TEXT` | `NOT NULL` `CHECK (char_length(reason) BETWEEN 1 AND 1000)` | |
 | `expires_at` | `TIMESTAMPTZ` | `NULL` | For temporary restrictions/cooldowns. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
@@ -519,6 +527,101 @@ All primary keys use `UUID` (`gen_random_uuid()`) unless noted as lookup slugs, 
 | `messages` | `INDEX (conversation_id, created_at, id)`, `UNIQUE (conversation_id, sender_id, client_idempotency_key) WHERE client_idempotency_key IS NOT NULL` | Keyset cursor pagination, `?after=` reconnect sync, and idempotent send dedup. |
 | `message_reactions` | `UNIQUE (message_id, user_id, emoji)`, `INDEX (message_id)` | Fast reaction summary grouping & toggle. |
 | `message_attachments` | `INDEX (message_id)`, `INDEX (conversation_id, status)`, `INDEX (photo_id)` | Participant media authorization & instant revocation on photo delete/block. |
+| `profile_customizations` | `PK (user_id)`, `INDEX (theme_id)`, `INDEX (banner_asset_id)` | Fast single-row customization lookup per profile & private banner asset authorization. |
+| `profile_widgets` | `INDEX (user_id, sort_order)` | Ordered About-tab and Featured-shelf widget retrieval per profile. |
+| `profile_featured_items` | `INDEX (user_id, sort_order)`, `INDEX (photo_id)` | Ordered featured strip/album resolution & instant cleanup on photo deletion. |
+| `profile_decorations` | `INDEX (user_id, placement, z_index)` | Ordered header/banner curated SVG decoration placement. |
+| `studio_presets` | `INDEX (user_id, updated_at)` | Fast owner-scoped private Virtual Photo Studio preset listing sorted by recency. |
+| `feed_posts` | `INDEX (created_at, id)`, `INDEX (author_user_id, created_at)`, `INDEX (photo_id)`, `INDEX (audience, moderation_status, created_at)` | Reverse-chronological keyset feed pagination, author profile feeds, instant photo-delete lookup, and audience/moderation filtering. |
+| `post_reactions` | `UNIQUE (post_id, user_id)`, `INDEX (post_id, created_at)`, `INDEX (user_id, created_at)` | Server-authoritative idempotent like/unlike uniqueness and batched `viewerHasLiked` lookups. |
+| `post_comments` | `INDEX (post_id, created_at, id)`, `INDEX (author_user_id, created_at)` | Chronological keyset pagination per post and author comment lookup. |
+| `feed_activity_events` | `INDEX (actor_user_id, created_at)`, `INDEX (created_at, id)` | Lightweight connection activity stream retrieval. |
+| `feed_notifications` | `UNIQUE (dedup_key)`, `INDEX (recipient_user_id, is_read, created_at)`, `INDEX (actor_user_id)` | Deduplicated notifications, fast unread counts & cursor pagination, and instant block-based purge. |
+
+#### 31. `studio_presets` (Deployed in Phase 13 — Private User Virtual Studio Presets)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Preset UUID. |
+| `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | Strictly owner-scoped; invisible to other users. |
+| `name` | `TEXT` | `NOT NULL` `CHECK (char_length(name) BETWEEN 1 AND 60)` | Plain-text preset label (rejects HTML/script markup). |
+| `environment_id` | `TEXT` | `NOT NULL` `CHECK (environment_id IN ('neon_studio','cozy_room','dreamy_pastel','vintage_film_room','minimal_white_studio','sunset_lounge','arcade_night','seasonal_studio'))` | Indexed summary of active environment. |
+| `layout_id` | `TEXT` | `NOT NULL DEFAULT 'classic_vertical_strip'` `CHECK (layout_id IN ('classic_vertical_strip','two_photo_horizontal','three_photo_vertical','four_photo_grid','four_photo_vertical_strip','asymmetric_editorial','two_column_collage','premium_six_story'))` | Preferred layout persisted with preset. |
+| `config` | `JSONB` | `NOT NULL` | Validated `VirtualStudioConfig` (7 bounded lighting controls, seasonal palette, up to 8 curated props, optional plain-text caption). |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+### 3.6 Activity & Social Feed (Deployed in Phase 14 — 5 Live Tables)
+
+#### 32. `feed_posts` (Explicitly Published Photobooth Memories)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Post UUID. |
+| `author_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | Post owner. |
+| `photo_id` | `UUID` | `NOT NULL, FK -> photos(id) ON DELETE CASCADE` | Source private gallery photo (owned by author). |
+| `primary_asset_id` | `UUID` | `NOT NULL, FK -> photo_assets(id) ON DELETE CASCADE` | Rendered strip asset served via `/api/media/:assetId`. |
+| `thumbnail_asset_id` | `UUID` | `NULL, FK -> photo_assets(id) ON DELETE SET NULL` | Optional thumbnail asset. |
+| `caption` | `TEXT` | `NOT NULL DEFAULT ''` `CHECK (char_length(caption) <= 500)` | Plain-text caption (HTML/script rejected). |
+| `audience` | `TEXT` | `NOT NULL DEFAULT 'connections_only'` `CHECK (audience IN ('connections_only','everyone','only_me'))` | Hidden profiles cannot publish `'everyone'`. |
+| `layout_id` | `TEXT` | `NOT NULL DEFAULT 'classic_vertical_strip'` | Authoritative photobooth layout identifier. |
+| `capture_mode` | `TEXT` | `NOT NULL DEFAULT 'solo'` `CHECK (capture_mode IN ('solo','dual'))` | |
+| `studio_environment_id` | `TEXT` | `NULL` | Optional Phase 13 Virtual Studio environment extracted from `photos.edit_recipe`. |
+| `moderation_status` | `TEXT` | `NOT NULL DEFAULT 'active'` `CHECK (moderation_status IN ('active','restricted'))` | Enforced live across feed, detail, and media reads. |
+| `moderation_reason` | `TEXT` | `NULL` | Staff moderation reason when restricted. |
+| `like_count` | `INTEGER` | `NOT NULL DEFAULT 0` `CHECK (like_count >= 0)` | Transactionally maintained server counter. |
+| `comment_count` | `INTEGER` | `NOT NULL DEFAULT 0` `CHECK (comment_count >= 0)` | Transactionally maintained server counter. |
+| `created_at` / `updated_at` / `deleted_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` / `NULL` | Soft-delete & keyset ordering. |
+
+#### 33. `post_reactions` (Server-Authoritative Likes)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `post_id` | `UUID` | `NOT NULL, FK -> feed_posts(id) ON DELETE CASCADE` | |
+| `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `reaction_type` | `TEXT` | `NOT NULL DEFAULT 'like'` `CHECK (reaction_type IN ('like'))` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| *Unique* | `(post_id, user_id)` | | Guarantees idempotent like/unlike counts. |
+
+#### 34. `post_comments` (Plain-Text Comments & Replies)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `post_id` | `UUID` | `NOT NULL, FK -> feed_posts(id) ON DELETE CASCADE` | |
+| `author_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `parent_comment_id` | `UUID` | `NULL` | Optional same-post parent comment for replies. |
+| `body_text` | `TEXT` | `NOT NULL` `CHECK (char_length(body_text) BETWEEN 1 AND 500)` | Plain-text body (HTML/script rejected). |
+| `moderation_status` | `TEXT` | `NOT NULL DEFAULT 'active'` `CHECK (moderation_status IN ('active','restricted'))` | |
+| `moderation_reason` | `TEXT` | `NULL` | |
+| `edited_at` / `deleted_at` | `TIMESTAMPTZ` | `NULL` | 15-minute author edit window; soft-delete. |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Chronological cursor ordering. |
+
+#### 35. `feed_activity_events` (Lightweight Connection Activity)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `actor_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `event_type` | `TEXT` | `NOT NULL` `CHECK (event_type IN ('post_published','album_shared','profile_updated'))` | Respects `privacy_preferences.show_activity_in_feed`. |
+| `audience` | `TEXT` | `NOT NULL DEFAULT 'connections_only'` `CHECK (audience IN ('connections_only','everyone'))` | |
+| `post_id` | `UUID` | `NULL, FK -> feed_posts(id) ON DELETE CASCADE` | Optional linked post. |
+| `summary_text` | `TEXT` | `NOT NULL` `CHECK (char_length(summary_text) BETWEEN 1 AND 200)` | Safe server-formatted summary. |
+| `metadata` | `JSONB` | `NOT NULL DEFAULT '{}'` | Structured non-PII context. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+#### 36. `feed_notifications` (Deduplicated Persisted Activity Notifications)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | |
+| `recipient_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | `CHECK (recipient_user_id <> actor_user_id)`. |
+| `actor_user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
+| `notification_type` | `TEXT` | `NOT NULL` `CHECK (notification_type IN ('post_liked','post_commented','comment_replied','connection_activity'))` | |
+| `post_id` / `comment_id` / `activity_event_id` | `UUID` | `NULL, FK ON DELETE CASCADE` | Target resource pointers. |
+| `dedup_key` | `TEXT` | `NOT NULL UNIQUE` | Prevents duplicate notifications on repeat triggers. |
+| `summary_text` | `TEXT` | `NOT NULL` `CHECK (char_length(summary_text) BETWEEN 1 AND 240)` | |
+| `is_read` / `read_at` | `BOOLEAN` / `TIMESTAMPTZ` | `NOT NULL DEFAULT FALSE` / `NULL` | Read state synced via `POST /api/notifications/read` & `/ws`. |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+> **Phase 14 36-Table Bootstrap Sync:** Phase 14 upgraded Cloud SQL PostgreSQL from 31 to **36 live tables** (`feed_posts`, `post_reactions`, `post_comments`, `feed_activity_events`, `feed_notifications`) plus extensions on `privacy_preferences`, `reports`, and `moderation_actions`. `src/db/bootstrap.sql` and `src/db/bootstrap.ts` are synchronized idempotently across all 36 tables and Phase 14 columns/constraints.
+>
+> **v1.3.1 Photobooth Simplification Backward-Compatibility Note:** The `v1.3.1` filter-first photobooth refinement is strictly client-side and UX-focused. **Zero tables or columns were dropped or modified** — `studio_presets`, `sessions.virtual_studio_state`, `sessions.virtual_studio_revision`, `photos.edit_recipe`, and `feed_posts.studio_environment_id` remain intact so historical saved captures, feed metadata, APIs, and Phase 13 tests continue operating without disruption. All 36 live Cloud SQL tables remain unchanged.
 
 ---
 
@@ -544,7 +647,10 @@ Because all client traffic terminates at our Express API (`server.ts`) rather th
 | **Live Video / Audio Streams** | `0 seconds` (ephemeral P2P WebRTC only) | Never recorded or persisted on server. |
 | **Declined Dual-Capture Shots** | `0 seconds` (discarded immediately) | Deleted from memory & temporary buffers if either participant declines save consent. |
 | **Private Gallery Items & Assets** | Indefinite (or user-configured 30 / 90 / 365 days via `privacy_preferences.photo_retention_days`) | Hard-deleted immediately on user delete or scheduled retention sweep (`expires_at <= NOW()`). |
-| **Session Metadata** | 90 days for session history | Anonymized/removed on account deletion. |
+| **Session Metadata & Shared Studio State** | 90 days for session history | Anonymized/removed on account deletion (`sessions.virtual_studio_state` cleared with session lifecycle). |
+| **Private Virtual Studio Presets (`studio_presets`)** | Persistent until deleted by owner or account deleted | Immediately hard-deleted on `DELETE /api/studio-presets/:presetId` or cascaded via `ON DELETE CASCADE` on `DELETE /api/me`. |
 | **Safety Reports & Moderation Actions** | 365 days minimum (safety compliance) | Reporter/target PII minimized upon account deletion while preserving anonymized abuse audit signals where required. |
 | **Private Messages & Requests** | Persistent until user deletes/hides or account is deleted | Deleting a photo or blocking immediately sets affected `message_attachments.status` to `'deleted'` / `'revoked'` and cancels pending `message_requests`; deleting an account cascades deletion across `conversations`, `conversation_participants`, `message_requests`, `messages`, `message_reactions`, and `message_attachments`. |
-| **Full Account Deletion (`DELETE /api/me`)** | Immediate execution | Terminates active WebSocket sessions, cascades deletion across `users`, `profiles`, `privacy_preferences`, `user_interests`, `connections`, `blocks`, `conversations`, `messages`, `message_requests`, `photos`, and owned `photo_assets`, and revokes auth identity. |
+| **Profile Customization & Private Banners** | Persistent until reset (`POST /api/me/profile-customization/reset`), replaced, or account deleted | Deleting a private photo immediately removes referencing `profile_featured_items`; replacing/removing/resetting a custom banner queues private storage cleanup via `MediaStorageAdapter`; deleting an account cascades across `profile_customizations`, `profile_widgets`, `profile_featured_items`, and `profile_decorations`. |
+| **Activity Feed Posts, Comments & Notifications** | Persistent until user deletes post/comment/photo or deletes account | Deleting an underlying `photos` row immediately removes/invalidates referencing `feed_posts`; blocking immediately hides cross-user posts/comments/media and purges cross-user `feed_notifications`; deleting an account cascades across `feed_posts`, `post_reactions`, `post_comments`, `feed_activity_events`, and `feed_notifications`. |
+| **Full Account Deletion (`DELETE /api/me`)** | Immediate execution | Terminates active WebSocket sessions, cascades deletion across all owned tables (`users`, `profiles`, `privacy_preferences`, `user_interests`, `connections`, `blocks`, `conversations`, `messages`, `message_requests`, `profile_customizations`, `profile_widgets`, `profile_featured_items`, `profile_decorations`, `studio_presets`, `feed_posts`, `post_reactions`, `post_comments`, `feed_activity_events`, `feed_notifications`, `photos`, and owned `photo_assets`), and revokes auth identity. |

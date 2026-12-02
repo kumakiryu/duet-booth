@@ -1,4 +1,4 @@
-import { ArrowRight, Camera, Compass, Images, Shield, Shuffle, Sliders, Users, Video } from 'lucide-react';
+import { ArrowRight, Camera, Compass, Images, Newspaper, Shield, Shuffle, Sliders, Users, Video } from 'lucide-react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Button } from '../components/ui/Button';
 import { Surface } from '../components/ui/Surface';
@@ -94,6 +94,13 @@ export function HomePage() {
             >
               Take Photos
             </Button>
+            <Button
+              variant="ghost"
+              icon={<Newspaper className="w-4 h-4" />}
+              onClick={() => navigate('/feed')}
+            >
+              Activity Feed
+            </Button>
           </div>
         }
       />
@@ -133,6 +140,37 @@ export function HomePage() {
             </Surface>
           </Link>
         ))}
+      </section>
+
+      {/* Activity Feed Editorial Strip */}
+      <section aria-label="Activity Feed">
+        <Link
+          to="/feed"
+          className="group block rounded-2xl focus-visible:outline-none"
+        >
+          <Surface
+            padding="md"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 group-hover:border-hairline-strong transition-colors duration-150"
+          >
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-subtle text-shutter shrink-0">
+                <Newspaper className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h2 className="font-display text-base font-semibold text-ink">
+                  Activity &amp; Social Feed
+                </h2>
+                <p className="text-sm text-muted leading-relaxed">
+                  Share favorite strips from your private gallery, catch up with connections, and react or comment.
+                </p>
+              </div>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-sm font-medium text-ink group-hover:text-shutter transition-colors duration-150 shrink-0">
+              <span>Open Feed</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </div>
+          </Surface>
+        </Link>
       </section>
 
       {/* Secondary Shortcuts (Compact & Uncluttered) */}

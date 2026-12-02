@@ -1,5 +1,21 @@
 import crypto from 'node:crypto';
 import { PHOTOBOOTH_LAYOUTS } from './photobooth/layouts.ts';
+import { isValidBoothFrameId } from './photobooth/booth-frames.ts';
+
+const VALID_BOOTH_FILTER_ID_SET = new Set<string>([
+  'original',
+  'natural',
+  'warm',
+  'vintage',
+  'soft',
+  'vivid',
+  'bw',
+  'dreamy',
+]);
+
+function isValidBoothFilterId(value: unknown): boolean {
+  return typeof value === 'string' && VALID_BOOTH_FILTER_ID_SET.has(value);
+}
 
 export const ALLOWED_MEDIA_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 export type AllowedMediaMimeType = (typeof ALLOWED_MEDIA_MIME_TYPES)[number];
@@ -497,6 +513,12 @@ export function validateEditRecipePayload(
   }
   if (typeof obj.layoutId !== 'string' || !VALID_LAYOUT_ID_SET.has(obj.layoutId)) {
     return { valid: false, recipe: null, error: 'Edit recipe contains an unknown layoutId.' };
+  }
+  if (obj.boothFrameId !== undefined && !isValidBoothFrameId(obj.boothFrameId)) {
+    return { valid: false, recipe: null, error: 'Edit recipe contains an unknown boothFrameId.' };
+  }
+  if (obj.boothFilterId !== undefined && !isValidBoothFilterId(obj.boothFilterId)) {
+    return { valid: false, recipe: null, error: 'Edit recipe contains an unknown boothFilterId.' };
   }
   return { valid: true, recipe: obj };
 }
