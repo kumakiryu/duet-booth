@@ -36,10 +36,19 @@ export function LiveCameraEffectCanvas({
   const scratchRef = useRef<CameraEffectScratchBuffers>({
     scratchCanvas: null,
     srcBuffer: null,
+    lumBuffer: null,
   });
 
   useEffect(() => {
     if (!active || effectId === 'none') {
+      const scratch = scratchRef.current;
+      if (scratch.scratchCanvas) {
+        scratch.scratchCanvas.width = 0;
+        scratch.scratchCanvas.height = 0;
+        scratch.scratchCanvas = null;
+      }
+      scratch.srcBuffer = null;
+      scratch.lumBuffer = null;
       return;
     }
 
@@ -120,6 +129,7 @@ export function LiveCameraEffectCanvas({
         scratch.scratchCanvas = null;
       }
       scratch.srcBuffer = null;
+      scratch.lumBuffer = null;
     };
   }, []);
 

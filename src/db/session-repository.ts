@@ -1672,8 +1672,6 @@ export async function verifySignalingAuthorization(
     }
 > {
   try {
-    await expireStaleSessionsAndInvitations();
-
     const [sess] = await db
       .select()
       .from(sessions)
@@ -1700,6 +1698,19 @@ export async function verifySignalingAuthorization(
         allowed: false,
         code: 'SESSION_TERMINAL',
         error: `Session has already ${status}.`,
+      };
+    }
+
+    const now = new Date();
+    if (
+      (status === 'invitation_pending' && sess.invitationExpiresAt <= now) ||
+      sess.sessionExpiresAt <= now
+    ) {
+      await expireStaleSessionsAndInvitations(now);
+      return {
+        allowed: false,
+        code: 'SESSION_TERMINAL',
+        error: 'Session has expired.',
       };
     }
 

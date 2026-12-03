@@ -65,6 +65,32 @@ export class SignalingClient {
     }
   }
 
+  /**
+   * Re-authenticates an active WebSocket connection with a freshly issued ID token
+   * without dropping the transport or disrupting an active live session.
+   */
+  public async reauthenticate(): Promise<boolean> {
+    if (this.closedManually || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      const token = await this.getToken();
+      if (!token) {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.close(4001, 'NO_TOKEN');
+        }
+        return false;
+      }
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'auth', token }));
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   public connect() {
     this.closedManually = false;
     if (
@@ -119,11 +145,14 @@ export class SignalingClient {
       }
 
       if (parsed.type === 'auth:ok') {
+        const wasConnected = this.status === 'connected';
         this.reconnectAttempts = 0;
-        this.setStatus('connected');
-        this.startHeartbeat();
-        if (this.joinedSessionId) {
-          this.sendRaw({ type: 'session:join', sessionId: this.joinedSessionId });
+        if (!wasConnected) {
+          this.setStatus('connected');
+          this.startHeartbeat();
+          if (this.joinedSessionId) {
+            this.sendRaw({ type: 'session:join', sessionId: this.joinedSessionId });
+          }
         }
         this.flushQueue();
       } else if (parsed.type === 'pong') {

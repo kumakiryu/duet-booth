@@ -135,3 +135,97 @@ test('every registered camera effect (all 24) runs deterministically without cor
     }
   }
 });
+
+function computeRgbaFingerprint(buf: Uint8ClampedArray): string {
+  // Deterministic 64-bit-ish two-lane FNV/DJB digest to detect accidental duplicate effects
+  let h1 = 2166136261 >>> 0;
+  let h2 = 5381 >>> 0;
+  for (let i = 0; i < buf.length; i++) {
+    h1 ^= buf[i];
+    h1 = Math.imul(h1, 16777619) >>> 0;
+    h2 = ((h2 << 5) + h2 + buf[i]) >>> 0;
+  }
+  return `${h1.toString(16)}:${h2.toString(16)}`;
+}
+
+test('all 24 camera effects produce 24 pairwise distinct outputs (zero broken duplicates)', () => {
+  const w = 36;
+  const h = 24;
+  // Asymmetric rich pattern (distinct quadrants, luminance gradient, strong edges)
+  const src = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inBox = x > 6 && x < 16 && y > 4 && y < 14;
+      src[i] = inBox ? 240 : Math.round((x / (w - 1)) * 220);
+      src[i + 1] = Math.round((y / (h - 1)) * 230);
+      src[i + 2] = ((x * 7 + y * 13) % 255);
+      src[i + 3] = 255;
+    }
+  }
+
+  const seen = new Map<string, string>();
+  for (const fx of CAMERA_EFFECTS) {
+    const dst = new Uint8ClampedArray(src.length);
+    applyCameraEffectToRgba(src, dst, w, h, fx.id);
+    const fp = computeRgbaFingerprint(dst);
+    assert.equal(
+      seen.has(fp),
+      false,
+      `Effect "${fx.id}" produced identical output to "${seen.get(fp)}"`
+    );
+    seen.set(fp, fx.id);
+  }
+  assert.equal(seen.size, 24);
+});
+
+test('all 24 effects render cleanly in both portrait (18x32) and landscape (32x18) orientations', () => {
+  const orientations: Array<[number, number]> = [
+    [18, 32],
+    [32, 18],
+  ];
+  for (const [w, h] of orientations) {
+    const src = makeTestPattern(w, h);
+    const scratchLum = new Uint8Array(w * h);
+    for (const fx of CAMERA_EFFECTS) {
+      const dst = new Uint8ClampedArray(src.length);
+      applyCameraEffectToRgba(src, dst, w, h, fx.id, scratchLum);
+      assert.equal(dst.length, w * h * 4);
+      for (let i = 3; i < dst.length; i += 4) {
+        assert.equal(dst[i], 255, `Alpha invalid for ${fx.id} at ${w}x${h}`);
+      }
+    }
+  }
+});
+
+test('rapid repeated switching across all 24 effects (120 switches) preserves capture output consistency and scratch buffer isolation', () => {
+  const w = 24;
+  const h = 18;
+  const src = makeTestPattern(w, h);
+  const srcSnapshot = new Uint8ClampedArray(src);
+  const scratchLum = new Uint8Array(w * h);
+  const baseline = new Map<string, Uint8ClampedArray>();
+
+  // Record clean baseline per effect
+  for (const fx of CAMERA_EFFECTS) {
+    const out = new Uint8ClampedArray(src.length);
+    applyCameraEffectToRgba(src, out, w, h, fx.id);
+    baseline.set(fx.id, out);
+  }
+
+  // Rapidly cycle through all 24 effects 5 times (120 switches) reusing a single destination & lum buffer
+  const dst = new Uint8ClampedArray(src.length);
+  for (let round = 0; round < 5; round++) {
+    for (const fx of CAMERA_EFFECTS) {
+      applyCameraEffectToRgba(src, dst, w, h, fx.id, scratchLum);
+      assert.deepEqual(
+        dst,
+        baseline.get(fx.id),
+        `Output drift detected for ${fx.id} on rapid switch round ${round + 1}`
+      );
+    }
+  }
+  // Confirm source frame was never mutated
+  assert.deepEqual(src, srcSnapshot);
+});
+

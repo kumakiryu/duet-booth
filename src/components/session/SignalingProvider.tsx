@@ -30,16 +30,19 @@ interface SignalingContextValue {
 const SignalingContext = createContext<SignalingContextValue | null>(null);
 
 export function SignalingProvider({ children }: { children: ReactNode }) {
-  const { firebaseUser, accountBundle } = useAuth();
+  const { firebaseUser, accountBundle, tokenRefreshSeq } = useAuth();
   const [status, setStatus] = useState<SignalingConnectionState>('disconnected');
   const [rttMs, setRttMs] = useState<number | null>(null);
 
   const clientRef = useRef<SignalingClient | null>(null);
   const listenersRef = useRef<Set<WsEventListener>>(new Set());
   const activeSessionRef = useRef<string | null>(null);
+  const firebaseUserRef = useRef(firebaseUser);
+  firebaseUserRef.current = firebaseUser;
 
+  const authUid = firebaseUser?.uid ?? null;
   const isEligible = Boolean(
-    firebaseUser &&
+    authUid &&
       accountBundle &&
       accountBundle.account.ageVerified18Plus &&
       accountBundle.account.onboardingCompleted &&
@@ -47,7 +50,8 @@ export function SignalingProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    if (!isEligible) {
+    if (!isEligible || !authUid) {
+      activeSessionRef.current = null;
       if (clientRef.current) {
         clientRef.current.disconnect();
         clientRef.current = null;
@@ -59,8 +63,8 @@ export function SignalingProvider({ children }: { children: ReactNode }) {
 
     const client = new SignalingClient({
       getToken: async () => {
-        const user = auth.currentUser ?? firebaseUser;
-        if (!user) return null;
+        const user = auth.currentUser ?? firebaseUserRef.current;
+        if (!user || user.uid !== authUid) return null;
         return user.getIdToken();
       },
       onStatusChange: (nextStatus, nextRtt) => {
@@ -85,12 +89,21 @@ export function SignalingProvider({ children }: { children: ReactNode }) {
     client.connect();
 
     return () => {
+      activeSessionRef.current = null;
       client.disconnect();
       if (clientRef.current === client) {
         clientRef.current = null;
       }
     };
-  }, [isEligible, firebaseUser]);
+  }, [isEligible, authUid]);
+
+  // Revalidate refreshed ID tokens over the live WebSocket without tearing down the session
+  useEffect(() => {
+    if (tokenRefreshSeq === 0 || !isEligible || !clientRef.current) {
+      return;
+    }
+    void clientRef.current.reauthenticate();
+  }, [tokenRefreshSeq, isEligible]);
 
   const send = useCallback((payload: Record<string, unknown>): boolean => {
     return clientRef.current ? clientRef.current.send(payload) : false;

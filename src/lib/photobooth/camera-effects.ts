@@ -329,7 +329,8 @@ export function applyCameraEffectToRgba(
   dst: Uint8ClampedArray,
   width: number,
   height: number,
-  effectId: CameraEffectId
+  effectId: CameraEffectId,
+  scratchLumBuf?: Uint8Array | null
 ): void {
   if (width <= 0 || height <= 0) return;
 
@@ -653,7 +654,11 @@ export function applyCameraEffectToRgba(
   }
 
   if (effectId === 'comic_sketch') {
-    const lumBuf = new Uint8Array(width * height);
+    const pixelCount = width * height;
+    const lumBuf =
+      scratchLumBuf && scratchLumBuf.length === pixelCount
+        ? scratchLumBuf
+        : new Uint8Array(pixelCount);
     for (let i = 0, p = 0; i < src.length; i += 4, p++) {
       lumBuf[p] = (src[i] * 77 + src[i + 1] * 150 + src[i + 2] * 29) >> 8;
     }
@@ -706,6 +711,7 @@ export function applyCameraEffectToRgba(
 export interface CameraEffectScratchBuffers {
   scratchCanvas?: HTMLCanvasElement | null;
   srcBuffer?: Uint8ClampedArray | null;
+  lumBuffer?: Uint8Array | null;
 }
 
 function getScratchCanvas(
@@ -873,6 +879,16 @@ export function applyCameraEffectToCanvas(
     }
   }
   srcCopy.set(imgData.data);
-  applyCameraEffectToRgba(srcCopy, imgData.data, width, height, effectId);
+  let lumBuf = scratch?.lumBuffer ?? null;
+  if (effectId === 'comic_sketch') {
+    const pixelCount = width * height;
+    if (!lumBuf || lumBuf.length !== pixelCount) {
+      lumBuf = new Uint8Array(pixelCount);
+      if (scratch) {
+        scratch.lumBuffer = lumBuf;
+      }
+    }
+  }
+  applyCameraEffectToRgba(srcCopy, imgData.data, width, height, effectId, lumBuf);
   ctx.putImageData(imgData, 0, 0);
 }

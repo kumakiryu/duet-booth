@@ -132,6 +132,8 @@ interface AuthContextValue {
   authLoading: boolean;
   syncError: string | null;
   syncStatusMessage: string | null;
+  /** Increments each time Firebase emits a refreshed ID token for the active user */
+  tokenRefreshSeq: number;
   signInWithGoogle: () => Promise<AccountBundle | null>;
   signInWithEmail: (email: string, password: string) => Promise<AccountBundle>;
   registerWithEmail: (email: string, password: string) => Promise<AccountBundle>;
@@ -291,8 +293,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authLoading, setAuthLoading] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncStatusMessage, setSyncStatusMessage] = useState<string | null>(null);
+  const [tokenRefreshSeq, setTokenRefreshSeq] = useState(0);
 
   const mountedRef = useRef(true);
+  const firebaseUserRef = useRef<FirebaseUser | null>(null);
+  firebaseUserRef.current = firebaseUser;
+  const lastAuthUidRef = useRef<string | null>(null);
   const inFlightSyncRef = useRef<{ uid: string; promise: Promise<AccountBundle> } | null>(null);
 
   useEffect(() => {
@@ -405,6 +411,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onIdTokenChanged(auth, async (user) => {
       window.clearTimeout(watchdogTimer);
       if (!active) return;
+
+      const prevUid = lastAuthUidRef.current;
+      const nextUid = user?.uid ?? null;
+      const isAccountSwitch = Boolean(prevUid && nextUid && prevUid !== nextUid);
+      const isSameUserTokenRefresh = Boolean(prevUid && nextUid && prevUid === nextUid);
+      lastAuthUidRef.current = nextUid;
+
       setFirebaseUser(user);
 
       if (!user) {
@@ -419,8 +432,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (isAccountSwitch) {
+        // Strictly purge previous account's in-memory and session caches on direct account switch
+        inFlightSyncRef.current = null;
+        clearCachedAccountBundle();
+        clearMediaCache();
+        clearQueryCache();
+        setAccountBundle(null);
+        setSyncError(null);
+        setSyncStatusMessage(null);
+      }
+
+      if (isSameUserTokenRefresh) {
+        setTokenRefreshSeq((seq) => seq + 1);
+      }
+
       // Instant stale-while-revalidate hydration for returning users / reloads
-      const cachedBundle = readCachedAccountBundle(user.uid);
+      const cachedBundle = !isAccountSwitch ? readCachedAccountBundle(user.uid) : null;
       if (cachedBundle) {
         setAccountBundle(cachedBundle);
         setSyncError(null);
@@ -432,7 +460,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         if (!active) return;
         setSyncStatusMessage(null);
-        if (!cachedBundle) {
+        const isAuthRejection =
+          err instanceof ApiRequestError && (err.status === 401 || err.status === 403);
+        if (isAuthRejection) {
+          // Never allow expired, invalid, revoked, or unauthorized cached identities to persist
+          clearCachedAccountBundle();
+          clearMediaCache();
+          clearQueryCache();
+          setAccountBundle(null);
+          setSyncError(err.message);
+        } else if (!cachedBundle) {
           const message =
             err instanceof Error
               ? err.message
@@ -451,13 +488,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [syncWithBackend]);
 
-  const apiFetch = useCallback(
-    async <T,>(path: string, init?: RequestInit): Promise<T> => {
-      const currentUser = auth.currentUser ?? firebaseUser;
-      return performAuthorizedFetch<T>(currentUser, path, init);
-    },
-    [firebaseUser]
-  );
+  const apiFetch = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
+    const currentUser = auth.currentUser ?? firebaseUserRef.current;
+    return performAuthorizedFetch<T>(currentUser, path, init);
+  }, []);
 
   const refreshAccount = useCallback(async (): Promise<AccountBundle | null> => {
     const currentUser = auth.currentUser ?? firebaseUser;
@@ -544,6 +578,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async (): Promise<void> => {
     inFlightSyncRef.current = null;
+    lastAuthUidRef.current = null;
+    clearCachedAccountBundle();
     clearMediaCache();
     clearQueryCache();
     await signOut(auth);
@@ -559,6 +595,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authLoading,
       syncError,
       syncStatusMessage,
+      tokenRefreshSeq,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
@@ -574,6 +611,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authLoading,
       syncError,
       syncStatusMessage,
+      tokenRefreshSeq,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,

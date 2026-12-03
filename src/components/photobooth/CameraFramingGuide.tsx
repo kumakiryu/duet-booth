@@ -53,7 +53,7 @@ export function CameraFramingGuide({
   return (
     <div
       aria-hidden="true"
-      className="absolute inset-0 pointer-events-none select-none overflow-hidden"
+      className="absolute inset-0 z-15 pointer-events-none select-none overflow-hidden"
     >
       {/* Dimmed outer crop masks showing exact regions trimmed by the layout slot */}
       {guide.topPct > 0.5 ? (

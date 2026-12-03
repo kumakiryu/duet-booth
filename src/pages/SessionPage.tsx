@@ -671,7 +671,7 @@ function SessionHubView() {
 }
 
 function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
-  const { apiFetch, accountBundle, firebaseUser } = useAuth();
+  const { apiFetch, accountBundle } = useAuth();
   const { route, navigate } = useRouter();
   const { pushToast } = useToast();
   const { isDarkroom, toggleTheme } = useTheme();
@@ -2012,13 +2012,13 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                 {shutterFlash ? (
                   <div
                     aria-hidden="true"
-                    className="absolute inset-0 bg-white/85 pointer-events-none transition-opacity duration-150"
+                    className="absolute inset-0 z-20 bg-white/85 pointer-events-none transition-opacity duration-150"
                   />
                 ) : null}
                 {captureSnap?.state === 'countdown' && captureSnap.countdownDisplaySecond !== null ? (
                   <div
                     aria-hidden="true"
-                    className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center pointer-events-none"
+                    className="absolute inset-0 z-20 bg-black/35 flex flex-col items-center justify-center pointer-events-none"
                   >
                     <span className="font-display text-6xl font-bold text-white drop-shadow">
                       {captureSnap.countdownDisplaySecond === 0

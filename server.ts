@@ -58,7 +58,7 @@ async function startServer() {
     string,
     { claims: { uid: string; email?: string; emailVerified: boolean }; validUntilMs: number }
   >();
-  const TOKEN_CACHE_TTL_MS = 300_000;
+  const TOKEN_CACHE_TTL_MS = 60_000;
   const TOKEN_CACHE_MAX = 500;
 
   const verifyToken = async (token: string) => {
@@ -136,6 +136,11 @@ async function startServer() {
   mountApiRoutes(app, {
     verifyToken,
     deleteAuthIdentity: async (uid) => {
+      for (const [key, entry] of tokenVerifyCache.entries()) {
+        if (entry.claims.uid === uid) {
+          tokenVerifyCache.delete(key);
+        }
+      }
       await adminAuth.deleteUser(uid);
     },
     signaling,

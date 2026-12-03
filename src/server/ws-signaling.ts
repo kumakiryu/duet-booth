@@ -635,16 +635,78 @@ export class SignalingGateway {
     }
   }
 
+  /**
+   * Strictly revalidates a refreshed ID token on an already-authenticated WebSocket.
+   * - Preserves the live session when the refreshed token matches the same active 18+ identity.
+   * - Immediately revokes and closes the socket if the token is expired/invalid, belongs to a
+   *   different account (identity mismatch), or the account is no longer active/eligible.
+   */
+  private async reauthenticateSocket(client: AuthenticatedClient, token: string): Promise<void> {
+    try {
+      const claims = await this.verifyToken(token);
+      if (!claims?.uid || !claims.email) {
+        this.sendJson(client.socket, {
+          type: 'error',
+          code: 'UNAUTHORIZED',
+          error: 'Refreshed authentication token is invalid or incomplete.',
+        });
+        client.socket.close(4001, 'UNAUTHORIZED');
+        return;
+      }
+
+      if (claims.uid !== client.authUid) {
+        this.sendJson(client.socket, {
+          type: 'error',
+          code: 'IDENTITY_MISMATCH',
+          error: 'Account identity changed. Reconnecting with the new account is required.',
+        });
+        client.socket.close(4001, 'IDENTITY_MISMATCH');
+        return;
+      }
+
+      const dbUser = await upsertUserFromAuth(claims.uid, claims.email, {
+        emailVerified: claims.emailVerified === true,
+      });
+
+      if (dbUser.accountStatus !== 'active') {
+        this.disconnectRestrictedUser(client.userId, dbUser.accountStatus);
+        return;
+      }
+
+      if (dbUser.ageVerificationStatus === 'underage_blocked' || !dbUser.ageVerified18Plus) {
+        this.disconnectRestrictedUser(client.userId, 'age_restriction');
+        return;
+      }
+
+      if (!dbUser.onboardingCompleted) {
+        this.disconnectRestrictedUser(client.userId, 'onboarding_required');
+        return;
+      }
+
+      client.isAlive = true;
+      client.missedHeartbeats = 0;
+      this.sendJson(client.socket, {
+        type: 'auth:ok',
+        userId: client.userId,
+        serverTime: Date.now(),
+      });
+    } catch {
+      this.sendJson(client.socket, {
+        type: 'error',
+        code: 'UNAUTHORIZED',
+        error: 'Refreshed authentication token verification failed.',
+      });
+      client.socket.close(4001, 'UNAUTHORIZED');
+    }
+  }
+
   private async handleAuthenticatedMessage(client: AuthenticatedClient, message: ClientWsMessage) {
     try {
       switch (message.type) {
-        case 'auth':
-          this.sendJson(client.socket, {
-            type: 'auth:ok',
-            userId: client.userId,
-            serverTime: Date.now(),
-          });
+        case 'auth': {
+          await this.reauthenticateSocket(client, message.token);
           return;
+        }
 
         case 'ping':
           this.sendJson(client.socket, {

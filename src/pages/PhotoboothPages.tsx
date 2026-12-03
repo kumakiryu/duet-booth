@@ -618,7 +618,12 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
     };
   }, []);
 
+  const isReviewViewOpen =
+    captureSnap.shots.length > 0 &&
+    (captureSnap.state === 'reviewing' || captureSnap.state === 'completed');
+
   useEffect(() => {
+    if (isReviewViewOpen) return;
     const el = videoRef.current;
     if (!el) return;
     const stream = cameraSnap.media.cameraEnabled
@@ -631,6 +636,7 @@ export function PhotoboothLivePage({ sessionId }: { sessionId?: string }) {
       void el.play().catch(() => {});
     }
   }, [
+    isReviewViewOpen,
     cameraSnap.media.cameraEnabled,
     cameraSnap.media.activeVideoTrackCount,
     cameraSnap.media.activeVideoDeviceId,
