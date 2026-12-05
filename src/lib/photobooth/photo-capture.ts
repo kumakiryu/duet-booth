@@ -226,7 +226,7 @@ export class PhotoCaptureService {
       };
     }
 
-    const maxDim = options.maxDimension ?? 1600;
+    const maxDim = options.maxDimension ?? 1920;
     const scale = Math.min(1, maxDim / Math.max(check.width, check.height));
     const targetW = Math.max(1, Math.round(check.width * scale));
     const targetH = Math.max(1, Math.round(check.height * scale));
@@ -244,6 +244,8 @@ export class PhotoCaptureService {
           error: 'Could not initialize 2D graphics context for photo capture.',
         };
       }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
       renderVirtualStudioFrame({
         ctx,
@@ -278,7 +280,7 @@ export class PhotoCaptureService {
       const activeFrame = getBoothFrame(options.boothFrameId);
       const hasFrame = activeFrame.id !== 'none';
       const preferredMime = options.preferredMimeType ?? 'image/webp';
-      const quality = options.quality ?? 0.9;
+      const quality = options.quality ?? 0.94;
 
       // When a decorative frame is active, capture the clean filtered photo first so multi-aspect
       // strip layouts can crop the photo cleanly and apply exact-dimension frame art without clipping.

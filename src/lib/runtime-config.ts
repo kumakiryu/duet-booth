@@ -62,6 +62,22 @@ export function normalizeWsBaseUrl(raw?: string | null): string {
   }
 }
 
+function isCapacitorNativeRuntime(
+  browserLocation?: { protocol?: string } | null
+): boolean {
+  if (browserLocation?.protocol === 'capacitor:') {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (window.location?.protocol === 'capacitor:') {
+    return true;
+  }
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return typeof cap?.isNativePlatform === 'function' ? Boolean(cap.isNativePlatform()) : false;
+}
+
 /**
  * Returns true when the frontend is served directly by the full-stack DuetBooth
  * Express server (local development, Vite middleware mode, or Cloud Run / AI Studio
@@ -69,9 +85,12 @@ export function normalizeWsBaseUrl(raw?: string | null): string {
  * not be rerouted to a separate Render backend.
  */
 export function isSameOriginHosted(
-  browserLocation?: { host?: string; hostname?: string } | null,
+  browserLocation?: { host?: string; hostname?: string; protocol?: string } | null,
   env?: RuntimeUrlEnv
 ): boolean {
+  if (isCapacitorNativeRuntime(browserLocation)) {
+    return false;
+  }
   if (env?.DEV === true) {
     return true;
   }

@@ -1,6 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import {
   applyCameraEffectToCanvas,
+  computeCrispPreviewDimensions,
+  isGpuFastPathEffect,
   type CameraEffectId,
   type CameraEffectScratchBuffers,
 } from '../../lib/photobooth/camera-effects';
@@ -11,7 +13,7 @@ interface LiveCameraEffectCanvasProps {
   active: boolean;
   mirrored?: boolean;
   cssFilter?: string;
-  /** Cap internal preview canvas width (lower for dual online sessions to keep WebRTC silky smooth) */
+  /** Cap internal preview canvas width (GPU effects stay full HD; pixel effects adapt gently if needed) */
   maxPreviewWidth?: number;
   /** Target live preview FPS (automatically adapts downward if main-thread frame time rises) */
   targetFps?: number;
@@ -20,8 +22,9 @@ interface LiveCameraEffectCanvasProps {
 /**
  * Real-time WebcamToy-style live preview canvas layered seamlessly over the live `<video>` stream.
  * - Zero CPU overhead when `effectId === 'none'` or `active === false`.
- * - Reuses scratch canvas & typed-array buffers across frames (zero per-frame GC spikes).
- * - Uses adaptive frame pacing so heavy pixel effects never starve WebRTC or WebSocket heartbeats.
+ * - Separates hardware-accelerated GPU canvas (`quadcam`, mirrors, kaleidoscope, 9-cam, flip)
+ *   from `willReadFrequently` pixel-pipeline canvas so GPU effects stay razor-sharp at native HD.
+ * - Uses DPR-aware resolution + gentle adaptive pacing so effects stay crisp without starving WebRTC.
  */
 export function LiveCameraEffectCanvas({
   videoRef,
@@ -29,8 +32,8 @@ export function LiveCameraEffectCanvas({
   active,
   mirrored = false,
   cssFilter = 'none',
-  maxPreviewWidth = 360,
-  targetFps = 24,
+  maxPreviewWidth = 1280,
+  targetFps = 30,
 }: LiveCameraEffectCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scratchRef = useRef<CameraEffectScratchBuffers>({
@@ -38,6 +41,8 @@ export function LiveCameraEffectCanvas({
     srcBuffer: null,
     lumBuffer: null,
   });
+
+  const gpuFastPath = isGpuFastPathEffect(effectId);
 
   useEffect(() => {
     if (!active || effectId === 'none') {
@@ -55,8 +60,11 @@ export function LiveCameraEffectCanvas({
     let rafId = 0;
     let lastRenderMs = 0;
     let cancelled = false;
-    const baseIntervalMs = Math.max(33, Math.round(1000 / Math.max(10, targetFps)));
+    const baseIntervalMs = Math.max(16, Math.round(1000 / Math.max(10, targetFps)));
     let dynamicIntervalMs = baseIntervalMs;
+    let adaptiveScale = 1;
+    let slowFrameStreak = 0;
+    let fastFrameStreak = 0;
 
     const renderFrame = (now: number) => {
       if (cancelled) return;
@@ -80,17 +88,29 @@ export function LiveCameraEffectCanvas({
       lastRenderMs = now;
       const frameStart = performance.now();
 
-      const scale = Math.min(1, maxPreviewWidth / Math.max(video.videoWidth, video.videoHeight));
-      const w = Math.max(2, Math.round(video.videoWidth * scale));
-      const h = Math.max(2, Math.round(video.videoHeight * scale));
+      const { width: w, height: h } = computeCrispPreviewDimensions({
+        videoWidth: video.videoWidth,
+        videoHeight: video.videoHeight,
+        effectId,
+        maxPreviewWidth,
+        displayWidth: canvas.clientWidth,
+        displayHeight: canvas.clientHeight,
+        devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+        adaptiveScale,
+      });
 
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
 
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = gpuFastPath
+        ? canvas.getContext('2d', { alpha: false })
+        : canvas.getContext('2d', { willReadFrequently: true, alpha: false });
       if (!ctx) return;
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
       ctx.save();
       if (mirrored) {
@@ -102,12 +122,27 @@ export function LiveCameraEffectCanvas({
 
       applyCameraEffectToCanvas(ctx, w, h, effectId, scratchRef.current);
 
-      // Adaptive pacing: if this frame took >14ms on CPU, back off slightly so main thread stays responsive
+      // Gentle adaptive safeguard: stay at full crisp resolution on normal hardware,
+      // and only back off if multiple consecutive frames take >22ms on a constrained CPU.
       const elapsed = performance.now() - frameStart;
-      if (elapsed > 14) {
-        dynamicIntervalMs = Math.min(110, Math.round(elapsed * 3.2));
+      if (elapsed > 22) {
+        slowFrameStreak += 1;
+        fastFrameStreak = 0;
+        dynamicIntervalMs = Math.min(90, Math.round(elapsed * 2.4));
+        if (!gpuFastPath && slowFrameStreak >= 4 && adaptiveScale > 0.65) {
+          adaptiveScale = Math.max(0.65, Number((adaptiveScale - 0.1).toFixed(2)));
+          slowFrameStreak = 0;
+        }
       } else {
+        slowFrameStreak = 0;
         dynamicIntervalMs = baseIntervalMs;
+        if (elapsed < 10 && adaptiveScale < 1) {
+          fastFrameStreak += 1;
+          if (fastFrameStreak >= 20) {
+            adaptiveScale = Math.min(1, Number((adaptiveScale + 0.1).toFixed(2)));
+            fastFrameStreak = 0;
+          }
+        }
       }
     };
 
@@ -118,7 +153,7 @@ export function LiveCameraEffectCanvas({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [active, effectId, mirrored, videoRef, maxPreviewWidth, targetFps]);
+  }, [active, effectId, gpuFastPath, mirrored, videoRef, maxPreviewWidth, targetFps]);
 
   useEffect(() => {
     const scratch = scratchRef.current;
@@ -139,6 +174,7 @@ export function LiveCameraEffectCanvas({
 
   return (
     <canvas
+      key={gpuFastPath ? 'gpu-effect-canvas' : 'cpu-effect-canvas'}
       ref={canvasRef}
       aria-hidden="true"
       data-testid="booth-effect-canvas"

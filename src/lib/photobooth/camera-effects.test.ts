@@ -5,6 +5,7 @@ import {
   DEFAULT_CAMERA_EFFECT_ID,
   applyCameraEffectToRgba,
   computeBulgeSourceCoords,
+  computeCrispPreviewDimensions,
   computeFisheyeSourceCoords,
   computePinchSourceCoords,
   computeStretchSourceCoords,
@@ -12,6 +13,7 @@ import {
   computeTunnelSourceCoords,
   computeWobbleSourceCoords,
   getCameraEffect,
+  isGpuFastPathEffect,
   isValidCameraEffectId,
   mapLuminanceToThermalRgb,
 } from './camera-effects';
@@ -228,4 +230,58 @@ test('rapid repeated switching across all 24 effects (120 switches) preserves ca
   // Confirm source frame was never mutated
   assert.deepEqual(src, srcSnapshot);
 });
+
+test('computeCrispPreviewDimensions keeps HD cameras sharp across GPU, warp, and art effects without upscaling', () => {
+  // Solo 720p webcam on a desktop viewport
+  const gpuDims = computeCrispPreviewDimensions({
+    videoWidth: 1280,
+    videoHeight: 720,
+    effectId: 'quadcam',
+    maxPreviewWidth: 1280,
+    displayWidth: 960,
+    displayHeight: 540,
+    devicePixelRatio: 2,
+  });
+  assert.equal(isGpuFastPathEffect('quadcam'), true);
+  assert.equal(gpuDims.width, 1280);
+  assert.equal(gpuDims.height, 720);
+
+  const warpDims = computeCrispPreviewDimensions({
+    videoWidth: 1280,
+    videoHeight: 720,
+    effectId: 'fisheye',
+    maxPreviewWidth: 1280,
+    displayWidth: 960,
+    displayHeight: 540,
+    devicePixelRatio: 2,
+  });
+  assert.equal(warpDims.width, 960);
+  assert.equal(warpDims.height, 540);
+
+  const artDims = computeCrispPreviewDimensions({
+    videoWidth: 1280,
+    videoHeight: 720,
+    effectId: 'thermal',
+    maxPreviewWidth: 1280,
+    displayWidth: 960,
+    displayHeight: 540,
+    devicePixelRatio: 2,
+  });
+  assert.equal(artDims.width, 800);
+  assert.equal(artDims.height, 450);
+
+  // Never upscales past native low-res camera dimensions
+  const nativeBound = computeCrispPreviewDimensions({
+    videoWidth: 640,
+    videoHeight: 480,
+    effectId: 'mirror_h',
+    maxPreviewWidth: 1280,
+    displayWidth: 1000,
+    displayHeight: 750,
+    devicePixelRatio: 2,
+  });
+  assert.equal(nativeBound.width, 640);
+  assert.equal(nativeBound.height, 480);
+});
+
 

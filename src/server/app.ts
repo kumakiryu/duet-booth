@@ -311,7 +311,11 @@ function parseAllowedCorsOrigins(): Set<string> {
       if (!trimmed) continue;
       try {
         const parsed = new URL(trimmed);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        if (
+          parsed.protocol === 'http:' ||
+          parsed.protocol === 'https:' ||
+          parsed.protocol === 'capacitor:'
+        ) {
           allowed.add(parsed.origin.toLowerCase());
         }
       } catch {
@@ -353,7 +357,11 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
       let normalizedOrigin = '';
       try {
         const parsed = new URL(requestOrigin);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        if (
+          parsed.protocol === 'http:' ||
+          parsed.protocol === 'https:' ||
+          parsed.protocol === 'capacitor:'
+        ) {
           normalizedOrigin = parsed.origin.toLowerCase();
         }
       } catch {

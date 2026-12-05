@@ -1998,8 +1998,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   active={mediaSnap.cameraEnabled}
                   mirrored={mirrorLocalPreview}
                   cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
-                  maxPreviewWidth={280}
-                  targetFps={18}
+                  maxPreviewWidth={960}
+                  targetFps={24}
                 />
                 {mediaSnap.cameraEnabled && showFramingGuide && captureSnap ? (
                   <CameraFramingGuide
@@ -2075,8 +2075,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
                   active={remoteVideoTrackCount > 0}
                   mirrored={false}
                   cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
-                  maxPreviewWidth={280}
-                  targetFps={18}
+                  maxPreviewWidth={960}
+                  targetFps={24}
                 />
                 <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
                 {remoteVideoTrackCount === 0 ? (

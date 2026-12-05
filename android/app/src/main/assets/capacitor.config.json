@@ -1,0 +1,27 @@
+{
+	"appId": "app.duetbooth.mobile",
+	"appName": "duet-booth",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"iosScheme": "capacitor",
+		"allowNavigation": [
+			"*.firebaseapp.com",
+			"*.googleapis.com",
+			"accounts.google.com",
+			"*.supabase.co",
+			"*.run.app",
+			"*.onrender.com",
+			"*.vercel.app"
+		]
+	},
+	"android": {
+		"backgroundColor": "#0E0F12",
+		"allowMixedContent": false
+	},
+	"ios": {
+		"backgroundColor": "#0E0F12",
+		"contentInset": "automatic",
+		"allowsLinkPreview": false
+	}
+}

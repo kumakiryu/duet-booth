@@ -240,14 +240,19 @@ for (let i = 0; i < 256; i++) {
 
 type WarpEffectId = 'fisheye' | 'bulge' | 'pinch' | 'stretch' | 'swirl' | 'tunnel' | 'dent';
 
-/**
- * Cached coordinate lookup tables for radial/geometric warp effects so live preview
- * performs a single flat Int32Array lookup per pixel instead of trigonometry every frame.
- */
-const warpLutCache = new Map<string, Int32Array>();
-const MAX_LUT_ENTRIES = 24;
+export function isGpuFastPathEffect(id: CameraEffectId): boolean {
+  return (
+    id === 'quadcam' ||
+    id === 'grid_3x3' ||
+    id === 'mirror_h' ||
+    id === 'mirror_v' ||
+    id === 'quad_mirror' ||
+    id === 'kaleidoscope' ||
+    id === 'upside_down'
+  );
+}
 
-function isWarpEffect(id: CameraEffectId): id is WarpEffectId {
+export function isWarpLensEffect(id: CameraEffectId): id is WarpEffectId {
   return (
     id === 'fisheye' ||
     id === 'bulge' ||
@@ -257,6 +262,66 @@ function isWarpEffect(id: CameraEffectId): id is WarpEffectId {
     id === 'tunnel' ||
     id === 'dent'
   );
+}
+
+/**
+ * Computes crisp, DPR-aware internal canvas dimensions for live camera effects
+ * without ever upscaling past the camera's true native resolution or starving WebRTC.
+ */
+export function computeCrispPreviewDimensions(options: {
+  videoWidth: number;
+  videoHeight: number;
+  effectId: CameraEffectId;
+  maxPreviewWidth?: number;
+  displayWidth?: number;
+  displayHeight?: number;
+  devicePixelRatio?: number;
+  adaptiveScale?: number;
+}): { width: number; height: number } {
+  const { videoWidth, videoHeight, effectId } = options;
+  if (videoWidth <= 0 || videoHeight <= 0) {
+    return { width: 2, height: 2 };
+  }
+
+  const nativeMax = Math.max(videoWidth, videoHeight);
+  const callerCap = options.maxPreviewWidth ?? 1280;
+
+  // Effect-tier sharpness ceilings: GPU fast paths stay full HD, Uint32Array warps stay sharp 960p-class,
+  // and heavier per-pixel art filters stay crisp ~800p-class (4-5x sharper than legacy 280/360px caps).
+  const tierCap = isGpuFastPathEffect(effectId)
+    ? Math.min(1280, callerCap)
+    : isWarpLensEffect(effectId)
+      ? Math.min(960, callerCap)
+      : Math.min(800, callerCap);
+
+  // Match actual rendered CSS size * DPR (up to 2x) when available so we don't blur on Retina
+  // or waste pixels rendering larger than the tile on small screens.
+  const dpr = Math.max(1, Math.min(2, options.devicePixelRatio ?? 1));
+  const displayMax = Math.max(options.displayWidth ?? 0, options.displayHeight ?? 0);
+  const targetMax =
+    displayMax > 0
+      ? Math.min(nativeMax, tierCap, Math.max(540, Math.round(displayMax * dpr)))
+      : Math.min(nativeMax, tierCap);
+
+  const adaptive = Math.max(0.55, Math.min(1, options.adaptiveScale ?? 1));
+  const finalMax = Math.max(2, Math.round(targetMax * adaptive));
+  const scale = Math.min(1, finalMax / nativeMax);
+
+  return {
+    width: Math.max(2, Math.round(videoWidth * scale)),
+    height: Math.max(2, Math.round(videoHeight * scale)),
+  };
+}
+
+/**
+ * Cached pixel-index lookup tables for radial/geometric warp effects so live preview
+ * performs a single flat 32-bit word copy per pixel instead of trigonometry every frame.
+ */
+const warpLutCache = new Map<string, Int32Array>();
+const MAX_LUT_ENTRIES = 24;
+
+function isWarpEffect(id: CameraEffectId): id is WarpEffectId {
+  return isWarpLensEffect(id);
 }
 
 function getWarpLookupTable(effectId: WarpEffectId, width: number, height: number): Int32Array {
@@ -304,7 +369,7 @@ function getWarpLookupTable(effectId: WarpEffectId, width: number, height: numbe
       }
       const srcX = Math.max(0, Math.min(maxX, Math.round((mapped.sx + 1) * halfW)));
       const srcY = Math.max(0, Math.min(maxY, Math.round((mapped.sy + 1) * halfH)));
-      lut[rowOff + x] = (srcY * width + srcX) * 4;
+      lut[rowOff + x] = srcY * width + srcX;
     }
   }
 
@@ -342,13 +407,26 @@ export function applyCameraEffectToRgba(
   if (isWarpEffect(effectId)) {
     const lut = getWarpLookupTable(effectId, width, height);
     const total = width * height;
-    for (let i = 0; i < total; i++) {
-      const s = lut[i];
-      const d = i * 4;
-      dst[d] = src[s];
-      dst[d + 1] = src[s + 1];
-      dst[d + 2] = src[s + 2];
-      dst[d + 3] = src[s + 3];
+    if (
+      (src.byteOffset & 3) === 0 &&
+      (dst.byteOffset & 3) === 0 &&
+      src.byteLength >= total * 4 &&
+      dst.byteLength >= total * 4
+    ) {
+      const src32 = new Uint32Array(src.buffer, src.byteOffset, total);
+      const dst32 = new Uint32Array(dst.buffer, dst.byteOffset, total);
+      for (let i = 0; i < total; i++) {
+        dst32[i] = src32[lut[i]];
+      }
+    } else {
+      for (let i = 0; i < total; i++) {
+        const s = lut[i] * 4;
+        const d = i * 4;
+        dst[d] = src[s];
+        dst[d + 1] = src[s + 1];
+        dst[d + 2] = src[s + 2];
+        dst[d + 3] = src[s + 3];
+      }
     }
     return;
   }
@@ -754,18 +832,14 @@ export function applyCameraEffectToCanvas(
   if (effectId === 'none' || width <= 0 || height <= 0) return;
 
   // GPU-native fast paths (zero getImageData CPU readback!)
-  if (
-    effectId === 'quadcam' ||
-    effectId === 'grid_3x3' ||
-    effectId === 'mirror_h' ||
-    effectId === 'mirror_v' ||
-    effectId === 'quad_mirror' ||
-    effectId === 'kaleidoscope' ||
-    effectId === 'upside_down'
-  ) {
+  if (isGpuFastPathEffect(effectId)) {
     const temp = getScratchCanvas(width, height, scratch);
     if (temp) {
       const { canvas: snap, ctx: snapCtx, ephemeral } = temp;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      snapCtx.imageSmoothingEnabled = true;
+      snapCtx.imageSmoothingQuality = 'high';
       snapCtx.clearRect(0, 0, width, height);
       snapCtx.drawImage(ctx.canvas, 0, 0, width, height);
 
