@@ -7,6 +7,7 @@ import { PageLoadingFallback } from './components/ui/Skeleton';
 import { EmptyState } from './components/ui/EmptyState';
 import { Button } from './components/ui/Button';
 import { Alert } from './components/ui/Alert';
+import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 const LandingPage = lazy(() =>
   import('./pages/LandingPage').then((m) => ({ default: m.LandingPage }))
 );
@@ -18,6 +19,9 @@ const RegisterPage = lazy(() =>
 );
 const OnboardingPage = lazy(() =>
   import('./pages/AuthPages').then((m) => ({ default: m.OnboardingPage }))
+);
+const AuthActionPage = lazy(() =>
+  import('./pages/AuthActionPage').then((m) => ({ default: m.AuthActionPage }))
 );
 const HomePage = lazy(() =>
   import('./pages/HomePage').then((m) => ({ default: m.HomePage }))
@@ -91,6 +95,7 @@ const PUBLIC_SCREENS = new Set<ScreenId>([
   'landing',
   'login',
   'register',
+  'auth-action',
   'onboarding',
   'settings',
   'safety-center',
@@ -352,6 +357,8 @@ function ActiveScreen() {
       return <LoginPage />;
     case 'register':
       return <RegisterPage />;
+    case 'auth-action':
+      return <AuthActionPage />;
     case 'onboarding':
       return <OnboardingPage />;
     case 'home':
@@ -414,8 +421,18 @@ export default function App() {
   );
 
   if (route.shell === 'app') {
-    return <AppShell>{content}</AppShell>;
+    return (
+      <>
+        <AppShell>{content}</AppShell>
+        <OfflineIndicator />
+      </>
+    );
   }
 
-  return content;
+  return (
+    <>
+      {content}
+      <OfflineIndicator />
+    </>
+  );
 }

@@ -176,9 +176,29 @@ import {
   type TokenVerifier,
 } from './middleware/auth.ts';
 
+import {
+  buildBrandedResetActionUrl,
+  isValidEmailAddress,
+  resolveEmailSenderConfig,
+  resolveSafeAppOrigin,
+  sendBrandedPasswordResetEmail,
+  type EmailSenderConfig,
+} from './auth-email.ts';
+
 export interface ApiAppDependencies {
   verifyToken: TokenVerifier;
   deleteAuthIdentity: (uid: string) => Promise<void>;
+  generatePasswordResetLink?: (
+    email: string,
+    actionCodeSettings?: { url: string; handleCodeInApp?: boolean }
+  ) => Promise<string>;
+  sendPasswordResetEmail?: (options: {
+    toEmail: string;
+    actionUrl: string;
+    config: EmailSenderConfig;
+  }) => Promise<void>;
+  emailEnv?: Record<string, string | undefined>;
+  passwordResetRateLimiter?: SlidingWindowRateLimiter;
   signaling?: SignalingGateway;
   iceEnv?: Record<string, string | undefined>;
   inviteRateLimiter?: SlidingWindowRateLimiter;
@@ -390,6 +410,8 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
     deps.feedCommentRateLimiter ?? new SlidingWindowRateLimiter(60, 15 * 60_000);
   const feedReactionRateLimiter =
     deps.feedReactionRateLimiter ?? new SlidingWindowRateLimiter(120, 15 * 60_000);
+  const passwordResetRateLimiter =
+    deps.passwordResetRateLimiter ?? new SlidingWindowRateLimiter(5, 15 * 60_000);
   const mediaStorage = deps.mediaStorage ?? createMediaStorageAdapter();
   const maxUploadBytes = deps.maxUploadBytes ?? resolveMaxUploadBytes();
   const defaultSignedUrlTtlSeconds = deps.signedUrlTtlSeconds ?? resolveSignedUrlTtlSeconds();
@@ -616,6 +638,104 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
       res.json({ interests: items });
     } catch (error) {
       handleApiError(res, error);
+    }
+  });
+
+  // Branded duet-booth password reset endpoint (rate-limited, anti-enumeration)
+  router.post('/auth/password-reset', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (!isValidEmailAddress(rawEmail)) {
+      return res.status(400).json({
+        error: 'Enter a valid email address.',
+        code: 'INVALID_EMAIL',
+      });
+    }
+
+    const clientIp = (req.ip || req.socket.remoteAddress || 'unknown').trim();
+    const emailHash = crypto
+      .createHash('sha256')
+      .update(rawEmail.toLowerCase())
+      .digest('hex')
+      .slice(0, 16);
+
+    const ipRate = passwordResetRateLimiter.checkAndConsume(`ip:${clientIp}`);
+    const emailRate = passwordResetRateLimiter.checkAndConsume(`email:${emailHash}`);
+    if (!ipRate.allowed || !emailRate.allowed) {
+      const retryMs = Math.max(ipRate.retryAfterMs, emailRate.retryAfterMs, 1000);
+      res.setHeader('Retry-After', String(Math.ceil(retryMs / 1000)));
+      return res.status(429).json({
+        error: 'Too many password reset requests. Please wait a few minutes and try again.',
+        code: 'PASSWORD_RESET_RATE_LIMITED',
+      });
+    }
+
+    const emailEnv = deps.emailEnv ?? process.env;
+    const senderConfig = resolveEmailSenderConfig(emailEnv);
+
+    if (!senderConfig.configured || !deps.generatePasswordResetLink) {
+      return res.status(200).json({
+        ok: true,
+        delivery: 'fallback_client',
+      });
+    }
+
+    const appOrigin = resolveSafeAppOrigin({
+      requestOrigin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      hostHeader: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+      protocol:
+        req.headers['x-forwarded-proto'] === 'https' || req.secure ? 'https' : 'http',
+      env: emailEnv,
+    });
+
+    if (!appOrigin) {
+      return res.status(200).json({
+        ok: true,
+        delivery: 'fallback_client',
+      });
+    }
+
+    try {
+      const firebaseLink = await deps.generatePasswordResetLink(rawEmail, {
+        url: `${appOrigin}/login`,
+        handleCodeInApp: false,
+      });
+      const brandedActionUrl = buildBrandedResetActionUrl(firebaseLink, appOrigin);
+      const sendFn = deps.sendPasswordResetEmail ?? sendBrandedPasswordResetEmail;
+      await sendFn({
+        toEmail: rawEmail,
+        actionUrl: brandedActionUrl,
+        config: senderConfig,
+      });
+      return res.status(200).json({
+        ok: true,
+        delivery: 'custom_branded',
+      });
+    } catch (error) {
+      const code =
+        typeof (error as { code?: unknown })?.code === 'string'
+          ? (error as { code: string }).code
+          : '';
+      // Never disclose whether an email address is registered
+      if (code === 'auth/user-not-found' || code === 'auth/invalid-email') {
+        return res.status(200).json({
+          ok: true,
+          delivery: 'custom_branded',
+        });
+      }
+      console.error(
+        JSON.stringify(
+          sanitizeErrorForLog(error, {
+            route: 'POST /api/auth/password-reset',
+            method: 'POST',
+          })
+        )
+      );
+      // Fall back safely so users can still reset their password if provider delivery is temporarily degraded
+      return res.status(200).json({
+        ok: true,
+        delivery: 'fallback_client',
+      });
     }
   });
 

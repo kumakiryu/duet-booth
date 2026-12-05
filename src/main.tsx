@@ -7,6 +7,11 @@ import { ThemeProvider } from './theme/ThemeProvider.tsx';
 import { ToastProvider } from './components/ui/Toast.tsx';
 import { AuthProvider } from './auth/AuthProvider.tsx';
 import { RouterProvider } from './router/RouterProvider.tsx';
+import { registerSW } from 'virtual:pwa-register';
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  registerSW({ immediate: true });
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

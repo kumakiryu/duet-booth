@@ -28,6 +28,7 @@ import { useToast } from '../ui/Toast';
 import { BrandWordmark } from './BrandWordmark';
 import { SignalingProvider, useSignaling } from '../session/SignalingProvider';
 import { IncomingInviteBanner } from '../session/IncomingInviteBanner';
+import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import type { MessagingUnreadSummary } from '../messaging/types';
 
 const NAV_ICONS: Record<PrimaryNavId, ReactNode> = {
@@ -304,6 +305,8 @@ function AppShellLayout({ children }: { children: ReactNode }) {
             <span>Safety Center</span>
           </Link>
 
+          <PWAInstallButton variant="sidebar" />
+
           <button
             type="button"
             onClick={toggleTheme}
@@ -439,6 +442,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
                 );
               })}
               <div className="pt-3 mt-3 border-t border-hairline space-y-1">
+                <PWAInstallButton variant="drawer" onAction={() => setDrawerOpen(false)} />
                 <Link
                   to="/settings/privacy"
                   className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60"
@@ -514,7 +518,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
       {/* Mobile Compact Bottom Navigation */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-surface/95 backdrop-blur-sm border-t border-hairline grid grid-cols-5"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-14 pb-safe bg-surface/95 backdrop-blur-sm border-t border-hairline grid grid-cols-5"
       >
         {mobilePrimaryItems.map((item) => {
           const isActive = route.activeNav === item.id;

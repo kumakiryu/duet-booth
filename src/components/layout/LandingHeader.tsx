@@ -3,6 +3,7 @@ import { Menu, X } from 'lucide-react';
 import { Link, useRouter } from '../../router/RouterProvider';
 import { BrandWordmark } from './BrandWordmark';
 import { Button } from '../ui/Button';
+import { PWAInstallButton } from '../pwa/PWAInstallButton';
 
 const LANDING_LINKS = [
   { id: 'experience', label: 'Experience', to: '#experience' },
@@ -78,7 +79,10 @@ export function LandingHeader() {
           })}
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="hidden sm:block">
+            <PWAInstallButton variant="header" />
+          </div>
           <Button
             variant="primary"
             size="md"
@@ -129,7 +133,8 @@ export function LandingHeader() {
               );
             })}
           </nav>
-          <div className="pt-2 border-t border-hairline">
+          <div className="pt-2 border-t border-hairline space-y-2">
+            <PWAInstallButton variant="drawer" onAction={() => setMobileMenuOpen(false)} />
             <Button
               variant="primary"
               size="md"

@@ -143,6 +143,8 @@ async function startServer() {
       }
       await adminAuth.deleteUser(uid);
     },
+    generatePasswordResetLink: (email, actionCodeSettings) =>
+      adminAuth.generatePasswordResetLink(email, actionCodeSettings),
     signaling,
     mediaStorage,
     maxUploadBytes: storageConfig.maxUploadBytes,
@@ -166,7 +168,12 @@ async function startServer() {
           index: false,
           maxAge: '7d',
           setHeaders: (res, filePath) => {
-            if (filePath.endsWith('.html')) {
+            if (
+              filePath.endsWith('.html') ||
+              filePath.endsWith('sw.js') ||
+              filePath.endsWith('registerSW.js') ||
+              filePath.endsWith('.webmanifest')
+            ) {
               res.setHeader('Cache-Control', 'no-cache');
             }
           },

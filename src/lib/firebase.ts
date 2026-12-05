@@ -14,6 +14,8 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
   signOut,
   type Auth,
   type AuthError,
@@ -73,6 +75,8 @@ export {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
   signOut,
 };
 
@@ -116,6 +120,10 @@ export function formatFirebaseAuthError(error: unknown): string {
           : 'this domain';
       return `Google Sign-In is blocked because "${host}" is not in Firebase Authentication → Settings → Authorized domains for project "${firebaseConfig.projectId}". Add this domain in the Firebase Console and retry.`;
     }
+    case 'auth/expired-action-code':
+      return 'This password reset link has expired. Request a fresh link from the sign-in screen.';
+    case 'auth/invalid-action-code':
+      return 'This password reset link is invalid or has already been used. Request a fresh link to continue.';
     case 'auth/network-request-failed':
       return 'Network error while reaching authentication servers. Check your connection and retry.';
     default:

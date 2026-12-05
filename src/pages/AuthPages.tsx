@@ -309,8 +309,8 @@ export function LoginPage() {
       <Modal
         open={resetOpen}
         onClose={() => setResetOpen(false)}
-        title="Reset your password"
-        description="We will send a password recovery link through Firebase Authentication."
+        title="Reset your duet-booth password"
+        description="Enter your account email and we'll send a duet-booth password reset link."
       >
         <form onSubmit={handlePasswordReset} noValidate className="space-y-4">
           <Input

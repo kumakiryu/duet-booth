@@ -569,9 +569,60 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const sendPasswordReset = useCallback(async (email: string): Promise<void> => {
+    const trimmed = email.trim();
     try {
-      await sendPasswordResetEmail(auth, email.trim());
+      const response = await fetch(resolveApiUrl('/api/auth/password-reset'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmed }),
+      });
+
+      if (response.status === 429) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          body.error || 'Too many password reset requests. Please wait a few minutes and try again.'
+        );
+      }
+
+      if (response.status === 400) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Enter a valid email address.');
+      }
+
+      if (response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          ok?: boolean;
+          delivery?: 'custom_branded' | 'fallback_client';
+        };
+        if (body.delivery === 'custom_branded') {
+          return;
+        }
+      }
     } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message.includes('Too many') || error.message.includes('valid email'))
+      ) {
+        throw error;
+      }
+      // Fall through to Firebase client SDK if the API is temporarily unreachable
+    }
+
+    try {
+      const actionUrl =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `${window.location.origin}/login`
+          : undefined;
+      await sendPasswordResetEmail(
+        auth,
+        trimmed,
+        actionUrl ? { url: actionUrl, handleCodeInApp: false } : undefined
+      );
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code ?? '';
+      if (code === 'auth/user-not-found') {
+        return;
+      }
       throw new Error(formatFirebaseAuthError(error));
     }
   }, []);

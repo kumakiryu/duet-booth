@@ -15,6 +15,7 @@ export type ScreenId =
   | 'landing'
   | 'register'
   | 'login'
+  | 'auth-action'
   | 'onboarding'
   | 'home'
   | 'feed'
@@ -68,6 +69,8 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'landing', pattern: '/', title: 'DuetBooth — Social Discovery & Digital Photobooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Phase 1' },
   { id: 'register', pattern: '/register', title: 'Create Account — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
   { id: 'login', pattern: '/login', title: 'Sign In — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
+  { id: 'auth-action', pattern: '/auth/action', title: 'Reset Password — duet-booth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
+  { id: 'auth-action', pattern: '/reset-password', title: 'Reset Password — duet-booth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
   { id: 'onboarding', pattern: '/onboarding', title: 'Complete Setup — DuetBooth', shell: 'auth', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'home', pattern: '/home', title: 'Home — DuetBooth', shell: 'app', navId: 'home', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'feed', pattern: '/feed', title: 'Activity Feed — DuetBooth', shell: 'app', navId: 'feed', requiresAuth: true, phaseTarget: 'Phase 14' },
