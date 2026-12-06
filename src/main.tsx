@@ -8,8 +8,13 @@ import { ToastProvider } from './components/ui/Toast.tsx';
 import { AuthProvider } from './auth/AuthProvider.tsx';
 import { RouterProvider } from './router/RouterProvider.tsx';
 import { registerSW } from 'virtual:pwa-register';
+import { isCapacitorNativeRuntime } from './lib/runtime-config.ts';
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator &&
+  !isCapacitorNativeRuntime()
+) {
   registerSW({ immediate: true });
 }
 

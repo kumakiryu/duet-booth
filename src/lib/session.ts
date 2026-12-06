@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { validateVirtualStudioConfig } from './virtual-studio/catalog.ts';
 import type { VirtualStudioConfig } from './virtual-studio/types.ts';
+import { normalizeAllowedOrigin, parseAllowedOriginsSet } from './origin-utils.ts';
 
 /**
  * Pure Phase 4 Real-Time Session & Signaling Logic:
@@ -735,52 +736,48 @@ export function isAllowedWsOrigin(params: {
     return Boolean(params.allowMissingOrigin);
   }
 
+  const normalizedOrigin = normalizeAllowedOrigin(origin);
+  if (!normalizedOrigin) {
+    return false;
+  }
+
   let parsedOrigin: URL;
   try {
-    parsedOrigin = new URL(origin);
+    parsedOrigin = new URL(normalizedOrigin);
   } catch {
     return false;
   }
 
-  if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
-    return false;
-  }
+  // Same-host check applies only to standard HTTP(S) browser origins (never capacitor://localhost vs local server)
+  if (parsedOrigin.protocol === 'http:' || parsedOrigin.protocol === 'https:') {
+    const allowedHosts = new Set<string>();
+    const addHost = (raw?: string) => {
+      if (!raw) return;
+      const cleaned = raw.split(',')[0]?.trim().toLowerCase();
+      if (cleaned) allowedHosts.add(cleaned);
+    };
 
-  const allowedHosts = new Set<string>();
-  const addHost = (raw?: string) => {
-    if (!raw) return;
-    const cleaned = raw.split(',')[0]?.trim().toLowerCase();
-    if (cleaned) allowedHosts.add(cleaned);
-  };
+    addHost(params.host);
+    addHost(params.forwardedHost);
 
-  addHost(params.host);
-  addHost(params.forwardedHost);
+    if (params.appUrl) {
+      try {
+        const u = new URL(params.appUrl);
+        allowedHosts.add(u.host.toLowerCase());
+      } catch {
+        // Ignore malformed APP_URL placeholder
+      }
+    }
 
-  if (params.appUrl) {
-    try {
-      const u = new URL(params.appUrl);
-      allowedHosts.add(u.host.toLowerCase());
-    } catch {
-      // Ignore malformed APP_URL placeholder
+    if (allowedHosts.has(parsedOrigin.host.toLowerCase())) {
+      return true;
     }
   }
 
-  if (allowedHosts.has(parsedOrigin.host.toLowerCase())) {
-    return true;
-  }
-
   if (params.extraAllowedOrigins) {
-    for (const entry of params.extraAllowedOrigins.split(',')) {
-      const trimmed = entry.trim();
-      if (!trimmed) continue;
-      try {
-        const allowedUrl = new URL(trimmed);
-        if (allowedUrl.origin.toLowerCase() === parsedOrigin.origin.toLowerCase()) {
-          return true;
-        }
-      } catch {
-        // Ignore malformed entry
-      }
+    const allowedExtras = parseAllowedOriginsSet([params.extraAllowedOrigins]);
+    if (allowedExtras.has(normalizedOrigin)) {
+      return true;
     }
   }
 

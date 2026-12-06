@@ -5,6 +5,7 @@ import {
   Gavel,
   Home,
   Images,
+  LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
@@ -22,13 +23,14 @@ import { Link, useRouter } from '../../router/RouterProvider';
 import { PRIMARY_NAV_ITEMS, type PrimaryNavId } from '../../router/routes';
 import { useTheme } from '../../theme/ThemeProvider';
 import { useAuth } from '../../auth/AuthProvider';
-import { isStaffRole } from '../../lib/safety';
+import { isAdminRole, isStaffRole } from '../../lib/safety';
 import { fetchCachedQuery, getCachedQuery } from '../../lib/query-cache';
 import { useToast } from '../ui/Toast';
 import { BrandWordmark } from './BrandWordmark';
 import { SignalingProvider, useSignaling } from '../session/SignalingProvider';
 import { IncomingInviteBanner } from '../session/IncomingInviteBanner';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { isActiveSessionWorkspaceRoute } from '../../lib/photobooth/workspace-state';
 import type { MessagingUnreadSummary } from '../messaging/types';
 
 const NAV_ICONS: Record<PrimaryNavId, ReactNode> = {
@@ -93,6 +95,11 @@ function AppShellLayout({ children }: { children: ReactNode }) {
     ? `@${accountBundle.profile.username}`
     : firebaseUser?.email ?? null;
   const isStaff = Boolean(accountBundle && isStaffRole(accountBundle.account.role));
+  const isAdmin = Boolean(
+    accountBundle &&
+      isAdminRole(accountBundle.account.role) &&
+      accountBundle.account.accountStatus === 'active'
+  );
   const canPrefetchMemberData = Boolean(
     firebaseUser?.uid &&
       accountBundle?.account.onboardingCompleted &&
@@ -151,6 +158,10 @@ function AppShellLayout({ children }: { children: ReactNode }) {
 
   const prefetchDestination = useCallback(
     (path: string) => {
+      if (path.startsWith('/admin')) {
+        void import('../../pages/admin/AdminDashboard').catch(() => {});
+        return;
+      }
       if (path.startsWith('/moderation')) {
         void import('../../pages/ModerationPage').catch(() => {});
         return;
@@ -201,8 +212,10 @@ function AppShellLayout({ children }: { children: ReactNode }) {
   );
 
   const isMessagesRoute = route.screen === 'messages' && canPrefetchMemberData;
+  const isCameraWorkspaceRoute =
+    isActiveSessionWorkspaceRoute(route.screen, route.params.id) && canPrefetchMemberData;
   const isBoothLiveRoute =
-    (route.screen === 'photobooth-live' || route.screen === 'virtual-studio') && canPrefetchMemberData;
+    (isCameraWorkspaceRoute || route.screen === 'virtual-studio') && canPrefetchMemberData;
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col lg:flex-row">
@@ -271,6 +284,18 @@ function AppShellLayout({ children }: { children: ReactNode }) {
             <div className="px-3.5 py-1.5 text-xs font-mono text-muted truncate" title={identityLabel}>
               {identityLabel}
             </div>
+          ) : null}
+
+          {isAdmin ? (
+            <Link
+              to="/admin"
+              onMouseEnter={() => prefetchDestination('/admin')}
+              onFocus={() => prefetchDestination('/admin')}
+              className="min-h-10 px-3.5 py-2 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60 transition-colors duration-150 whitespace-nowrap"
+            >
+              <LayoutDashboard className="w-4 h-4 shrink-0 text-shutter" aria-hidden="true" />
+              <span>Admin Dashboard</span>
+            </Link>
           ) : null}
 
           {isStaff ? (
@@ -344,35 +369,37 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Compact Top Bar (56px) */}
-      <header className="lg:hidden sticky top-0 z-40 h-14 bg-surface/95 backdrop-blur-sm border-b border-hairline px-4 flex items-center justify-between gap-4">
-        <BrandWordmark to="/" className="text-lg" />
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={
-              isDarkroom ? 'Switch to Warm Studio Light theme' : 'Switch to Darkroom Capture Mode'
-            }
-            className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-muted hover:text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer"
-          >
-            {isDarkroom ? (
-              <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
-            ) : (
-              <Moon className="w-4 h-4" aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            aria-label="Open navigation menu"
-            aria-expanded={drawerOpen}
-            className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer"
-          >
-            <Menu className="w-5 h-5" aria-hidden="true" />
-          </button>
-        </div>
-      </header>
+      {/* Mobile & Tablet Compact Top Bar (56px) — hidden inside active camera workspace which has its own compact top bar */}
+      {!isCameraWorkspaceRoute ? (
+        <header className="lg:hidden sticky top-0 z-40 h-14 bg-surface/95 backdrop-blur-sm border-b border-hairline px-4 flex items-center justify-between gap-4">
+          <BrandWordmark to="/" className="text-lg" />
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={
+                isDarkroom ? 'Switch to Warm Studio Light theme' : 'Switch to Darkroom Capture Mode'
+              }
+              className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-muted hover:text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer"
+            >
+              {isDarkroom ? (
+                <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={drawerOpen}
+              className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+      ) : null}
 
       {/* Mobile / Tablet Slide-Over Navigation Drawer */}
       {drawerOpen ? (
@@ -457,6 +484,15 @@ function AppShellLayout({ children }: { children: ReactNode }) {
                   <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Report &amp; Safety</span>
                 </Link>
+                {isAdmin ? (
+                  <Link
+                    to="/admin"
+                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60"
+                  >
+                    <LayoutDashboard className="w-4 h-4 shrink-0 text-shutter" aria-hidden="true" />
+                    <span>Admin Dashboard</span>
+                  </Link>
+                ) : null}
                 {isStaff ? (
                   <Link
                     to="/moderation"
@@ -496,18 +532,22 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         className={
           isMessagesRoute
             ? 'flex-1 min-w-0 pb-14 lg:pb-0'
-            : isBoothLiveRoute
-              ? 'flex-1 min-w-0 pb-16 lg:pb-4 overflow-x-hidden'
-              : 'flex-1 min-w-0 pb-20 lg:pb-12'
+            : isCameraWorkspaceRoute
+              ? 'flex-1 min-w-0 pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-0 overflow-x-hidden'
+              : isBoothLiveRoute
+                ? 'flex-1 min-w-0 pb-16 lg:pb-4 overflow-x-hidden'
+                : 'flex-1 min-w-0 pb-20 lg:pb-12'
         }
       >
         <div
           className={
             isMessagesRoute
               ? 'max-w-7xl mx-auto px-0 sm:px-4 lg:px-6 py-0 sm:py-4 lg:py-5'
-              : isBoothLiveRoute
-                ? 'max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 py-2 sm:py-3 lg:py-4'
-                : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
+              : isCameraWorkspaceRoute
+                ? 'max-w-[1440px] mx-auto px-2 sm:px-4 lg:px-5 py-1.5 sm:py-2 lg:py-3'
+                : isBoothLiveRoute
+                  ? 'max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 py-2 sm:py-3 lg:py-4'
+                  : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
           }
         >
           <IncomingInviteBanner />

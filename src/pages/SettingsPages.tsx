@@ -394,6 +394,32 @@ export function SettingsPage() {
         </div>
       ) : null}
 
+      <Surface padding="md" className="space-y-3">
+        <div className="space-y-1">
+          <h2 className="font-display text-base font-semibold text-ink">
+            Privacy, Safety &amp; Support
+          </h2>
+          <p className="text-sm text-muted">
+            Review DuetBooth policies, child-safety standards, account deletion details, or help
+            resources anytime.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" onClick={() => navigate('/privacy')}>
+            Privacy Policy
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => navigate('/child-safety')}>
+            Child Safety Standards
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => navigate('/delete-account')}>
+            Account Deletion Info
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => navigate('/support')}>
+            Support
+          </Button>
+        </div>
+      </Surface>
+
       <Modal
         open={deleteModalOpen}
         onClose={() => {

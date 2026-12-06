@@ -1,3 +1,5 @@
+import { inspectAllowedOriginsList } from './origin-utils.ts';
+
 export type ReadinessLevel = 'ready' | 'advisory' | 'degraded';
 
 export interface ReadinessCheck {
@@ -37,33 +39,7 @@ export interface StructuredErrorLog {
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{4,64}$/;
 
 function parseValidOrigins(raw: string | undefined): { valid: string[]; invalidCount: number; hasWildcard: boolean } {
-  if (!raw || !raw.trim()) {
-    return { valid: [], invalidCount: 0, hasWildcard: false };
-  }
-  const valid: string[] = [];
-  let invalidCount = 0;
-  let hasWildcard = false;
-
-  for (const part of raw.split(',')) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    if (trimmed === '*') {
-      hasWildcard = true;
-      invalidCount += 1;
-      continue;
-    }
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        valid.push(parsed.origin.toLowerCase());
-      } else {
-        invalidCount += 1;
-      }
-    } catch {
-      invalidCount += 1;
-    }
-  }
-  return { valid, invalidCount, hasWildcard };
+  return inspectAllowedOriginsList(raw);
 }
 
 /**

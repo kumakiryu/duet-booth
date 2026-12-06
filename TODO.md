@@ -1,6 +1,6 @@
 # DuetBooth — Engineering Backlog (TODO)
 
-**Current Status:** Phase 14 (`v1.4.0`) + Photobooth Simplification & UX Refinement (`v1.3.1` — Filter-First Experience) Complete & Verified. Phase 15+ has NOT been started (awaiting explicit authorization).
+**Current Status:** Phase 15 (`v1.5.0` — Admin Dashboard & Platform Management) Complete & Verified. Phase 16+ has NOT been started (awaiting explicit authorization).
 
 ---
 
@@ -129,6 +129,14 @@
 - [x] Streamline booth copy (`"Choose a layout."`, `"Pick a filter."`, `"Waiting for your friend..."`, `"Your photo is ready!"`, `Take Photo`, `Ready`, `Retake`, `Keep Photo`, `Try Again`) and replace dual-session Virtual Studio UI in `SessionPage.tsx` with live `BoothFilterStrip` filtering.
 - [x] Verify **168/168 automated `node:test` tests**, production build, TypeScript lint (`tsc --noEmit`), and Round 1–2 authenticated headless Chromium QA across mobile (`390×844` & `360×740`) and desktop (`1440×900`) Warm Studio Light & Darkroom Capture Mode with `0px` horizontal overflow, all 4 core elements above the fold, and `0` leftover Cloud SQL QA rows.
 
+## Phase 15 — Admin Dashboard & Platform Management (Completed — v1.5.0)
+- [x] Implement pure deterministic Admin RBAC, input/pagination/date/range validators, masked email helper, and secret-free health report builder (`src/lib/admin.ts`, `isAdminRole` in `src/lib/safety.ts`) with 6/6 `node:test` unit tests (`src/lib/admin.test.ts`).
+- [x] Add strict server-side `requireAdmin` middleware (`src/server/middleware/auth.ts`, rejecting unauthenticated, ordinary member, moderator, underage-blocked, and non-active accounts while auditing `'admin_access_denied'`) and harden `ADMIN_BOOTSTRAP_EMAILS` active-standing check in `src/db/repository.ts`.
+- [x] Build transactional zero-N+1 Cloud SQL `src/db/admin-repository.ts` over existing 36-table schema (zero schema migration required) with `pg_advisory_xact_lock` last-active-admin protection, self-change prevention, 18+ restore guard, and audited `moderation_actions` + `safety_audit_events`.
+- [x] Mount 11 protected `/api/admin/*` endpoints (`overview`, `users`, `users/:userId`, `users/:userId/disable`, `users/:userId/restore`, `staff`, `staff/:userId/role`, `moderation/summary`, `analytics`, `health`, `audit-logs`) with `Cache-Control: private, no-store`, dedicated rate limiters, and immediate WS/session/token-cache eviction on disable (`src/server/app.ts`, `server.ts`).
+- [x] Build dedicated lazy-loaded `/admin/*` Admin Dashboard (`src/pages/admin/*`, `AdminShell`, `AdminChart`, 7 sections, `AdminRestrictedGate`, account-switch state reset key, admin-only nav link in `AppShell.tsx`) connected to (not replacing) `/moderation`, with zero private gallery/message browsing and zero impersonation.
+- [x] Verify **208/208 automated `node:test` tests across 41 test files** (including 18-scenario live Cloud SQL/Express/WS `src/server/admin-api.test.ts`), `npm run build` (separate lazy `AdminDashboard` chunk), `tsc --noEmit` (`0` errors), and Round 1–2 authenticated desktop (`1440×900`) & mobile (`390×844`) Light/Darkroom Chromium verification with `0` console errors, `0px` horizontal overflow, and `0` leftover QA rows.
+
 ## Future Phases (NOT Started — Awaiting Explicit Authorization)
-- [ ] **Phase 15+:** Not started; awaiting explicit authorization.
+- [ ] **Phase 16+:** Not started; awaiting explicit authorization.
 - [ ] **Future Scalability (Post-Phase 11):** Add Redis or Postgres `LISTEN/NOTIFY` pub/sub fan-out if deploying multiple horizontal Node.js instances for `/ws` messaging/signaling/notifications.

@@ -256,13 +256,27 @@
    - `authorizeAssetAccess` dynamically re-checks `feed_posts` visibility (active post, active photo, audience match, zero bidirectional blocks, non-hidden author profile) before streaming `primary_asset_id` / `thumbnail_asset_id` via `/api/media/:assetId` — raw `source_asset_ids` and storage keys are never exposed.
    - Blocking a user immediately hides posts/comments/media and purges cross-user `feed_notifications` (`purgeFeedNotificationsBetweenUsers`); deleting a photo cascades/invalidates feed posts immediately; `POST /api/reports` and `ModerationPage.tsx` inspect and enforce `feed_post` and `post_comment` targets (`restrict_post`, `restore_post`, `restrict_comment`, `restore_comment`) with audit logging.
 
+### 4.12 Phase 15 — Admin Dashboard & Platform Management Architecture (`v1.5.0`)
+1. **Strict Server-Side Admin RBAC & Pure Domain Validation (`src/lib/admin.ts`, `src/lib/safety.ts`, `src/server/middleware/auth.ts`, `src/db/repository.ts`):**
+   - `evaluateAdminAccess` and Express `requireAdmin` enforce `role === 'admin'`, `accountStatus === 'active'`, `ageVerified18Plus === true`, `onboardingCompleted === true`, and `ageVerificationStatus !== 'underage_blocked'`. Unauthenticated requests return `401`, while members, moderators (`role === 'moderator'`), and restricted/disabled accounts receive `403 ADMIN_FORBIDDEN` and emit `'admin_access_denied'` into `safety_audit_events`.
+   - `ADMIN_BOOTSTRAP_EMAILS` auto-promotion in `upsertUserFromAuth` verifies both `emailVerified === true` and `user.accountStatus === 'active'`, preventing disabled accounts from self-restoring through bootstrap claims.
+   - `evaluateAdminRoleChangePermission` and `evaluateAdminAccountActionPermission` deterministically block self-demotion, self-disable, demoting/disabling the last active administrator, and restoring underage-blocked accounts.
+2. **Zero-N+1 Transactional Cloud SQL Admin Repository & 11 Protected Endpoints (`src/db/admin-repository.ts`, `src/server/app.ts`, `server.ts`):**
+   - Reuses the existing 36-table Cloud SQL schema with **zero database migrations**. All overview, user directory, staff list (`DISTINCT ON` last recorded staff action), moderation summary, privacy-conscious analytics (`7d`/`30d`/`90d` series from real `users`, `connections`, `sessions`, `photos`, `feed_posts`, and non-deleted `messages` counts only — zero message body or private gallery inspection), and read-only `safety_audit_events` queries use parameterized Drizzle SQL aggregates.
+   - Role and account-status mutations (`POST /api/admin/staff/:userId/role`, `POST /api/admin/users/:userId/disable`, `POST /api/admin/users/:userId/restore`) acquire PostgreSQL transactional advisory lock `pg_advisory_xact_lock(hashtext('duetbooth:admin:role_and_status'))`, record `moderation_actions` and `safety_audit_events`, and on disable immediately terminate active sessions (`terminateAllActiveSessionsForUser`), disconnect active `/ws` sockets (`4003`), and evict cached Firebase ID tokens (`invalidateUserTokenCache`).
+   - All 11 `/api/admin/*` endpoints set `Cache-Control: private, no-store`, enforce `requireAuth, requireAdmin`, apply sliding-window read/mutation rate limiters, and serve strictly secret-free health diagnostics (`buildAdminSystemHealthReport`, never exposing credentials, DSNs, keys, or raw env vars).
+3. **Code-Split `/admin/*` Workspace Connected to `/moderation` (`src/pages/admin/*`, `src/router/routes.ts`, `src/App.tsx`, `src/components/layout/AppShell.tsx`):**
+   - `AdminDashboard` is lazily loaded via `React.lazy()` into a dedicated Vite chunk (`AdminDashboard-*.js`), keeping admin UI code out of public and standard member bundles.
+   - Separate `ShellKind = 'admin'` renders `AdminShell` (desktop sidebar, breadcrumb bar, mobile slide-over drawer, Warm Studio Light / Darkroom Capture Mode toggle, quick navigation to `/moderation` without replacing it, and Return to DuetBooth) across 7 routes (`/admin`, `/admin/users`, `/admin/staff`, `/admin/moderation`, `/admin/analytics`, `/admin/health`, `/admin/audit`).
+   - `<AdminDashboard key={accountBundle?.account.id ?? 'admin'} />` clears all client-side admin state immediately on account switch, while `AppShell.tsx` shows the Admin Dashboard link exclusively to active administrators.
+
 ---
 
 ## 5. Performance Budgets & Reliability Targets
 
 | Metric | Target | Enforcement Strategy |
 | --- | --- | --- |
-| Initial App Bundle (gzipped) | `< 250 KB` initial route | Route-level `React.lazy()` code-splitting (Studio, Gallery, Settings lazy-loaded). |
+| Initial App Bundle (gzipped) | `< 250 KB` initial route | Route-level `React.lazy()` code-splitting (Studio, Gallery, Settings, AdminDashboard lazy-loaded). |
 | Live Camera Preview Frame Rate | `>= 30 fps` on mid-range laptop/phone | Default 720p@30fps cap; GPU CSS filters during preview; no per-frame `getImageData` in live loop. |
 | Synchronized Capture Skew | `<= 150 ms` between peers | Clock-offset sync via RTT measurement + server-scheduled capture epoch. |
 | Photo Export Latency (4-strip) | `< 800 ms` | Offscreen canvas composition + bounded max export dimensions (`<= 2400px` long edge). |
@@ -277,12 +291,12 @@
    - Compatibility matching engine (interest overlap, cohort isolation, block exclusion).
    - Session state machine transitions, TTL expirations, and consent gates.
    - Filter math, layout geometry calculators, Virtual Photo Studio catalogs/validators/conflict resolution (`virtual-studio.test.ts`), and undo/redo history reducer.
-   - Input validation schemas, runtime origin resolution, profile customization catalogs/badges, unified profile layout engine (`profile-layout-engine.test.ts`), feed domain & cursor/privacy/notification helpers (`feed.test.ts`), and rate limiter logic.
+   - Input validation schemas, runtime origin resolution, profile customization catalogs/badges, unified profile layout engine (`profile-layout-engine.test.ts`), feed domain & cursor/privacy/notification helpers (`feed.test.ts`), Admin RBAC/validators/health builders (`admin.test.ts`), router coverage (`routes.test.ts`), and rate limiter logic.
 2. **Integration Tests:**
-   - Express API route authorization checks (401 unauthenticated, 403 cross-user private photo/profile/preset/post access, 403 minor-adult cross-cohort attempt, 409 revision conflict, 429 rate-limit response) across 10 live Cloud SQL suites (`api`, `social`, `session`, `gallery`, `safety`, `qa-regression`, `messaging`, `profile-customization`, `virtual-studio`, `feed`).
-   - WebSocket signaling handshake, room isolation, real-time messaging, shared Virtual Studio sync & late-join resync, live feed notification delivery (`feed:notification`, `feed:unread_updated`), and synchronized countdown event ordering.
+   - Express API route authorization checks (401 unauthenticated, 403 cross-user private photo/profile/preset/post/admin access, 403 moderator-on-admin rejection, 403 minor-adult cross-cohort attempt, 409 revision conflict, 429 rate-limit response) across 11 live Cloud SQL suites (`api`, `social`, `session`, `gallery`, `safety`, `qa-regression`, `messaging`, `profile-customization`, `virtual-studio`, `feed`, `admin-api`).
+   - WebSocket signaling handshake, room isolation, real-time messaging, shared Virtual Studio sync & late-join resync, live feed notification delivery (`feed:notification`, `feed:unread_updated`), immediate WS eviction on admin account disable, and synchronized countdown event ordering.
 3. **Browser & E2E Tests (Playwright):**
-   - Full UI journeys on desktop (`1440×900`) and mobile (`390×844`), including Studio preview vs saved profile visual parity, `/booth/virtual` preset persistence, and `/feed` + Privacy Center Activity & Feed Privacy Light/Darkroom responsive QA.
+   - Full UI journeys on desktop (`1440×900`) and mobile (`390×844`), including Studio preview vs saved profile visual parity, `/booth/live` filter/frame capture, `/feed` + Privacy Center Light/Darkroom QA, and `/admin/*` unauth/moderator gate & 7-route responsive verification.
    - Camera permission & capture pipeline verified using Chromium's `--use-fake-device-for-media-stream` + `--use-fake-ui-for-media-stream` (real `MediaStream` API path, zero mocked app logic).
    - Two-context dual-session test verifying invite -> accept -> consent -> synchronized countdown -> leave/block termination.
 

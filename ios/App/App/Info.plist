@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>duet-booth</string>
+	<string>DuetBooth</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -18,17 +18,38 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.duetbooth.mobile</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>app.duetbooth.mobile</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>DuetBooth uses your camera to take solo photo strips and live synchronized photos with friends or matched partners. Your camera always starts off until you turn it on.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>DuetBooth uses your microphone only when you turn on voice audio during a live dual photobooth session.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>DuetBooth saves your customized photo strips and studio prints to your photo library when you choose to export them.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>DuetBooth accesses your photo library only when you choose an image to upload as your profile avatar or banner.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>armv7</string>
+		<string>arm64</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
@@ -45,13 +66,5 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>duet-booth uses your camera for solo and synchronized dual photobooth sessions.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>duet-booth uses your microphone when you opt in to voice audio during live dual sessions.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>duet-booth accesses your photo library when you upload a profile avatar or banner.</string>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>duet-booth saves your customized photo strips and prints to your photo library when you export them.</string>
 </dict>
 </plist>

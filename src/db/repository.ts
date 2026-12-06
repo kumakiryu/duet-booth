@@ -179,8 +179,8 @@ export async function upsertUserFromAuth(
       touchLastActiveInBackground(existing.id, now);
     }
 
-    // If an explicit server-configured & verified bootstrap admin email signed in while still 'member', promote once server-side
-    if (shouldBootstrapAdmin && user.role === 'member') {
+    // If an explicit server-configured & verified bootstrap admin email signed in while still 'member' and active, promote once server-side
+    if (shouldBootstrapAdmin && user.role === 'member' && user.accountStatus === 'active') {
       const promoted = await db
         .update(users)
         .set({ role: 'admin', updatedAt: now })

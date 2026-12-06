@@ -22,7 +22,12 @@ import {
   signInWithRedirect,
   signOut,
 } from '../lib/firebase';
-import { resolveApiUrl } from '../lib/runtime-config';
+import {
+  getCapacitorPlatform,
+  isCapacitorNativeRuntime,
+  resolveApiUrl,
+} from '../lib/runtime-config';
+import { resolvePasswordResetContinueUrl } from '../lib/native-bridge';
 import { isRetryableSyncError, withRetry } from '../lib/resilience';
 import { clearMediaCache } from '../lib/media-cache';
 import { clearQueryCache } from '../lib/query-cache';
@@ -213,6 +218,7 @@ async function performAuthorizedFetch<T>(
   options?: { timeoutMs?: number }
 ): Promise<T> {
   const headers = new Headers(init.headers);
+  headers.set('X-DuetBooth-Platform', getCapacitorPlatform());
   if (user) {
     // Firebase ID token stays strictly in memory via Firebase Auth SDK
     const token = await withTimeout(
@@ -515,6 +521,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [firebaseUser, syncWithBackend]);
 
   const signInWithGoogle = useCallback(async (): Promise<AccountBundle | null> => {
+    if (isCapacitorNativeRuntime()) {
+      throw new Error(
+        'Google Sign-In inside the native mobile app requires native OAuth setup. Please sign in with your email and password.'
+      );
+    }
     try {
       const credential = await signInWithPopup(auth, googleAuthProvider);
       return await syncWithBackend(credential.user);
@@ -609,10 +620,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      const actionUrl =
-        typeof window !== 'undefined' && window.location?.origin
-          ? `${window.location.origin}/login`
-          : undefined;
+      const actionUrl = resolvePasswordResetContinueUrl();
       await sendPasswordResetEmail(
         auth,
         trimmed,

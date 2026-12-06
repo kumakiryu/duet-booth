@@ -43,6 +43,14 @@ test('matchRoute resolves all static screens with correct shell and activeNav', 
     ['/settings', 'settings', 'app', 'settings'],
     ['/settings/privacy', 'privacy-center', 'app', 'settings'],
     ['/safety', 'safety-center', 'app', 'settings'],
+    ['/moderation', 'moderation', 'app', 'settings'],
+    ['/admin', 'admin-overview', 'admin', null],
+    ['/admin/users', 'admin-users', 'admin', null],
+    ['/admin/staff', 'admin-staff', 'admin', null],
+    ['/admin/moderation', 'admin-moderation', 'admin', null],
+    ['/admin/analytics', 'admin-analytics', 'admin', null],
+    ['/admin/health', 'admin-health', 'admin', null],
+    ['/admin/audit', 'admin-audit', 'admin', null],
   ];
 
   for (const [path, expectedScreen, expectedShell, expectedNav] of cases) {

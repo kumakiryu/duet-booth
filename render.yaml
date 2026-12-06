@@ -12,9 +12,9 @@ services:
       - key: NODE_ENV
         value: production
       - key: CORS_ALLOWED_ORIGINS
-        value: https://duet-booth.vercel.app
+        value: https://duet-booth.vercel.app,https://localhost,capacitor://localhost
       - key: WS_ALLOWED_ORIGINS
-        value: https://duet-booth.vercel.app
+        value: https://duet-booth.vercel.app,https://localhost,capacitor://localhost
       - key: SQL_HOST
         sync: false
       - key: SQL_PORT

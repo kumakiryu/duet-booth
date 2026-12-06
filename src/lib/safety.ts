@@ -429,6 +429,10 @@ export function isStaffRole(role: string): role is 'moderator' | 'admin' {
   return role === 'moderator' || role === 'admin';
 }
 
+export function isAdminRole(role: string): role is 'admin' {
+  return role === 'admin';
+}
+
 export interface ModerationPermissionCheck {
   allowed: boolean;
   code?: string;

@@ -11,6 +11,7 @@ import { Surface } from '../components/ui/Surface';
 import { useToast } from '../components/ui/Toast';
 import { Link, useRouter } from '../router/RouterProvider';
 import { resolveApiUrl } from '../lib/runtime-config';
+import { isNativeApp } from '../lib/native-bridge';
 import {
   ApiRequestError,
   BOOTH_MODE_LABELS,
@@ -221,22 +222,26 @@ export function LoginPage() {
           </Alert>
         ) : null}
 
-        <Button
-          variant="secondary"
-          size="lg"
-          className="w-full"
-          loading={googleLoading}
-          disabled={submitting}
-          onClick={handleGoogleSignIn}
-        >
-          Continue with Google
-        </Button>
+        {!isNativeApp() ? (
+          <>
+            <Button
+              variant="secondary"
+              size="lg"
+              className="w-full"
+              loading={googleLoading}
+              disabled={submitting}
+              onClick={handleGoogleSignIn}
+            >
+              Continue with Google
+            </Button>
 
-        <div className="relative flex items-center py-1">
-          <div className="flex-1 border-t border-hairline" />
-          <span className="px-3 text-xs text-muted">or sign in with email</span>
-          <div className="flex-1 border-t border-hairline" />
-        </div>
+            <div className="relative flex items-center py-1">
+              <div className="flex-1 border-t border-hairline" />
+              <span className="px-3 text-xs text-muted">or sign in with email</span>
+              <div className="flex-1 border-t border-hairline" />
+            </div>
+          </>
+        ) : null}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <Input
@@ -304,13 +309,25 @@ export function LoginPage() {
             Back to overview
           </Link>
         </div>
+
+        <div className="pt-3 border-t border-hairline flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted">
+          <Link to="/privacy" className="hover:text-ink transition-colors">
+            Privacy Policy
+          </Link>
+          <Link to="/child-safety" className="hover:text-ink transition-colors">
+            Child Safety
+          </Link>
+          <Link to="/support" className="hover:text-ink transition-colors">
+            Support
+          </Link>
+        </div>
       </div>
 
       <Modal
         open={resetOpen}
         onClose={() => setResetOpen(false)}
-        title="Reset your duet-booth password"
-        description="Enter your account email and we'll send a duet-booth password reset link."
+        title="Reset your DuetBooth password"
+        description="Enter your account email and we'll send a DuetBooth password reset link."
       >
         <form onSubmit={handlePasswordReset} noValidate className="space-y-4">
           <Input
@@ -455,22 +472,26 @@ export function RegisterPage() {
       subtitle="Start with Google Sign-In or Email and Password, then personalize your profile and interests."
     >
       <div className="space-y-5">
-        <Button
-          variant="secondary"
-          size="lg"
-          className="w-full"
-          loading={googleLoading}
-          disabled={submitting}
-          onClick={handleGoogleSignUp}
-        >
-          Sign up with Google
-        </Button>
+        {!isNativeApp() ? (
+          <>
+            <Button
+              variant="secondary"
+              size="lg"
+              className="w-full"
+              loading={googleLoading}
+              disabled={submitting}
+              onClick={handleGoogleSignUp}
+            >
+              Sign up with Google
+            </Button>
 
-        <div className="relative flex items-center py-1">
-          <div className="flex-1 border-t border-hairline" />
-          <span className="px-3 text-xs text-muted">or register with email</span>
-          <div className="flex-1 border-t border-hairline" />
-        </div>
+            <div className="relative flex items-center py-1">
+              <div className="flex-1 border-t border-hairline" />
+              <span className="px-3 text-xs text-muted">or register with email</span>
+              <div className="flex-1 border-t border-hairline" />
+            </div>
+          </>
+        ) : null}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <Input
@@ -552,6 +573,18 @@ export function RegisterPage() {
           </span>
           <Link to="/" className="font-medium text-muted hover:text-ink">
             Back to overview
+          </Link>
+        </div>
+
+        <div className="pt-3 border-t border-hairline flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted">
+          <Link to="/privacy" className="hover:text-ink transition-colors">
+            Privacy Policy
+          </Link>
+          <Link to="/child-safety" className="hover:text-ink transition-colors">
+            Child Safety (18+)
+          </Link>
+          <Link to="/support" className="hover:text-ink transition-colors">
+            Support
           </Link>
         </div>
       </div>

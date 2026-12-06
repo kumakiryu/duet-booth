@@ -190,3 +190,41 @@ export function requireModeratorOrAdmin(req: AuthRequest, res: Response, next: N
 
   return next();
 }
+
+/**
+ * Strictly enforces server-side RBAC for Admin Dashboard endpoints (/api/admin/*).
+ * Only active, 18+ verified, onboarded users with role === 'admin' in PostgreSQL are permitted.
+ * Moderators and ordinary members are explicitly denied and audited.
+ */
+export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+  const user = req.authUser;
+  if (!user) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'UNAUTHORIZED' });
+  }
+
+  const authorized =
+    user.role === 'admin' &&
+    user.accountStatus === 'active' &&
+    user.ageVerified18Plus &&
+    user.ageVerificationStatus !== 'underage_blocked' &&
+    user.onboardingCompleted;
+
+  if (!authorized) {
+    void recordSafetyAuditEvent({
+      eventType: 'admin_access_denied',
+      actorUserId: user.userId,
+      outcome: 'denied',
+      metadata: {
+        role: user.role,
+        accountStatus: user.accountStatus,
+        path: req.path,
+      },
+    });
+    return res.status(403).json({
+      error: 'Restricted area. Authorized administrator role is required.',
+      code: 'ADMIN_FORBIDDEN',
+    });
+  }
+
+  return next();
+}

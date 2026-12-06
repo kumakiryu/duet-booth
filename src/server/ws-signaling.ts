@@ -75,6 +75,7 @@ export class SignalingGateway {
   // One active signaling connection per authenticated user (prevents duplicate connections)
   private readonly clientsByUserId = new Map<string, AuthenticatedClient>();
   private readonly clientBySocket = new Map<WebSocket, AuthenticatedClient>();
+  private readonly socketOrigins = new WeakMap<WebSocket, string>();
   // Active rooms: sessionId -> Set<userId>
   private readonly rooms = new Map<string, Set<string>>();
   // Pending reconnect grace timers keyed by `${sessionId}:${userId}`
@@ -155,6 +156,9 @@ export class SignalingGateway {
       }
 
       this.wss.handleUpgrade(req, socket, head, (ws) => {
+        if (typeof req.headers.origin === 'string') {
+          this.socketOrigins.set(ws, req.headers.origin.trim().toLowerCase());
+        }
         this.wss.emit('connection', ws, req);
       });
     };
@@ -909,6 +913,20 @@ export class SignalingGateway {
         }
 
         case 'random_match:join': {
+          const origin = this.socketOrigins.get(client.socket) ?? '';
+          const iosRandomMatchEnabled =
+            String(process.env.RANDOM_MATCH_IOS_ENABLED ?? 'true')
+              .trim()
+              .toLowerCase() !== 'false';
+          if (origin.startsWith('capacitor://') && !iosRandomMatchEnabled) {
+            this.sendJson(client.socket, {
+              type: 'error',
+              code: 'FEATURE_DISABLED_FOR_PLATFORM',
+              error:
+                'Random Match is currently disabled on this iOS build. Use Solo Booth or invite a mutual connection in Together Booth.',
+            });
+            return;
+          }
           await this.handleRandomMatchJoin(client);
           return;
         }

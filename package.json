@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.5.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -14,14 +14,22 @@
     "db:push": "drizzle-kit push --config=src/db/drizzle.config.ts",
     "db:seed": "node src/db/seed-interests.ts",
     "mobile:sync": "vite build && cap sync",
+    "mobile:copy": "cap copy",
+    "mobile:doctor": "cap doctor",
     "mobile:android": "cap open android",
     "mobile:ios": "cap open ios"
   },
   "dependencies": {
     "@capacitor/android": "7",
+    "@capacitor/app": "7",
+    "@capacitor/browser": "7",
     "@capacitor/cli": "7",
     "@capacitor/core": "7",
     "@capacitor/ios": "7",
+    "@capacitor/keyboard": "7",
+    "@capacitor/share": "7",
+    "@capacitor/splash-screen": "7",
+    "@capacitor/status-bar": "7",
     "@google/genai": "^2.4.0",
     "@supabase/supabase-js": "^2.119.2",
     "@tailwindcss/vite": "^4.3.3",

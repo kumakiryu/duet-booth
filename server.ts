@@ -133,14 +133,20 @@ async function startServer() {
     wsPath: '/ws',
   });
 
+  const invalidateUserTokenCache = (uid: string) => {
+    for (const [key, entry] of tokenVerifyCache.entries()) {
+      if (entry.claims.uid === uid) {
+        tokenVerifyCache.delete(key);
+      }
+    }
+  };
+
   mountApiRoutes(app, {
     verifyToken,
+    invalidateUserTokenCache,
+    isFirebaseConfigured: () => Boolean(adminAuth?.app?.options?.projectId),
     deleteAuthIdentity: async (uid) => {
-      for (const [key, entry] of tokenVerifyCache.entries()) {
-        if (entry.claims.uid === uid) {
-          tokenVerifyCache.delete(key);
-        }
-      }
+      invalidateUserTokenCache(uid);
       await adminAuth.deleteUser(uid);
     },
     generatePasswordResetLink: (email, actionCodeSettings) =>
@@ -151,12 +157,22 @@ async function startServer() {
     signedUrlTtlSeconds: storageConfig.signedUrlTtlSeconds,
   });
 
+  const httpServer = http.createServer(app);
+  let viteServer: { close: () => Promise<void> } | null = null;
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: {
+          server: httpServer,
+          path: '/__vite_hmr',
+        },
+      },
       appType: 'spa',
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -190,7 +206,6 @@ async function startServer() {
     }
   }
 
-  const httpServer = http.createServer(app);
   signaling.attach(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
@@ -215,6 +230,13 @@ async function startServer() {
       await signaling.shutdown();
     } catch (err) {
       console.error(JSON.stringify(sanitizeErrorForLog(err, { route: 'shutdown:signaling' })));
+    }
+    if (viteServer) {
+      try {
+        await viteServer.close();
+      } catch (err) {
+        console.error(JSON.stringify(sanitizeErrorForLog(err, { route: 'shutdown:vite' })));
+      }
     }
     await new Promise<void>((resolve) => {
       httpServer.close(() => resolve());

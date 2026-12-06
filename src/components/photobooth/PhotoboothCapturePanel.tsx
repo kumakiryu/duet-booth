@@ -62,6 +62,8 @@ interface PhotoboothCapturePanelProps {
   boothFilterId?: BoothFilterId;
   /** Optional shared asset cache for licensed transparent PNG frames. */
   frameAssetCache?: FrameAssetCache;
+  /** Optional callback to return to the live camera workspace from review mode. */
+  onBackToCamera?: () => void;
   /** Optional backward-compatible metadata for historical dual captures. */
   virtualStudio?: VirtualStudioConfig | null;
 }
@@ -93,6 +95,7 @@ export function PhotoboothCapturePanel({
   boothFrameId = 'none',
   boothFilterId = 'original',
   frameAssetCache,
+  onBackToCamera,
   virtualStudio = null,
 }: PhotoboothCapturePanelProps) {
   const [composition, setComposition] = useState<CompositionResult | null>(null);
@@ -620,37 +623,80 @@ export function PhotoboothCapturePanel({
       {snapshot.shots.length > 0 ? (
         <div className="space-y-4">
           {reviewOnly ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2
-                  id="photobooth-review-heading"
-                  className="font-display text-lg font-semibold text-ink"
+            <div className="space-y-3">
+              {mode === 'dual' && snapshot.pendingRetakeInvite ? (
+                <Alert
+                  tone="warning"
+                  title={`Retake Photo ${snapshot.pendingRetakeInvite.shotIndex + 1}?`}
                 >
-                  Your photo is ready!
-                </h2>
-                <p className="text-xs text-muted">
-                  Keep it, retake any shot, or open it in Studio.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {snapshot.state === 'reviewing' ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{peerDisplayName} asked to retake this shot.</span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon={<RotateCcw className="w-3.5 h-3.5" />}
+                        onClick={() => coordinator.respondToRetake(true)}
+                      >
+                        Retake
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<X className="w-3.5 h-3.5" />}
+                        onClick={() =>
+                          coordinator.respondToRetake(false, 'Let us keep this photo.')
+                        }
+                      >
+                        Keep Photo
+                      </Button>
+                    </div>
+                  </div>
+                </Alert>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2
+                    id="photobooth-review-heading"
+                    className="font-display text-lg font-semibold text-ink"
+                  >
+                    Your photo is ready!
+                  </h2>
+                  <p className="text-xs text-muted">
+                    Keep it, retake any shot, or open it in Studio.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onBackToCamera ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Camera className="w-4 h-4" />}
+                      onClick={onBackToCamera}
+                    >
+                      Camera
+                    </Button>
+                  ) : null}
+                  {snapshot.state === 'reviewing' ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={<CheckCircle2 className="w-4 h-4" />}
+                      onClick={() => coordinator.confirmCompleted()}
+                    >
+                      Keep Photo
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
-                    variant="primary"
-                    icon={<CheckCircle2 className="w-4 h-4" />}
-                    onClick={() => coordinator.confirmCompleted()}
+                    variant="secondary"
+                    icon={<RotateCcw className="w-4 h-4" />}
+                    onClick={() => coordinator.restartSequence()}
                   >
-                    Keep Photo
+                    Try Again
                   </Button>
-                ) : null}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<RotateCcw className="w-4 h-4" />}
-                  onClick={() => coordinator.restartSequence()}
-                >
-                  Try Again
-                </Button>
+                </div>
               </div>
             </div>
           ) : null}

@@ -62,7 +62,9 @@ export function normalizeWsBaseUrl(raw?: string | null): string {
   }
 }
 
-function isCapacitorNativeRuntime(
+export type ClientPlatform = 'android' | 'ios' | 'web';
+
+export function isCapacitorNativeRuntime(
   browserLocation?: { protocol?: string } | null
 ): boolean {
   if (browserLocation?.protocol === 'capacitor:') {
@@ -74,8 +76,48 @@ function isCapacitorNativeRuntime(
   if (window.location?.protocol === 'capacitor:') {
     return true;
   }
-  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-  return typeof cap?.isNativePlatform === 'function' ? Boolean(cap.isNativePlatform()) : false;
+  const win = window as unknown as {
+    androidBridge?: unknown;
+    webkit?: { messageHandlers?: { bridge?: unknown } };
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  if (win.androidBridge || win.webkit?.messageHandlers?.bridge) {
+    return true;
+  }
+  return typeof win.Capacitor?.isNativePlatform === 'function'
+    ? Boolean(win.Capacitor.isNativePlatform())
+    : false;
+}
+
+export function getCapacitorPlatform(
+  browserLocation?: { protocol?: string } | null
+): ClientPlatform {
+  if (browserLocation?.protocol === 'capacitor:') {
+    return 'ios';
+  }
+  if (typeof window !== 'undefined') {
+    if (window.location?.protocol === 'capacitor:') {
+      return 'ios';
+    }
+    const win = window as unknown as {
+      androidBridge?: unknown;
+      webkit?: { messageHandlers?: { bridge?: unknown } };
+      Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+    };
+    if (win.androidBridge) {
+      return 'android';
+    }
+    if (win.webkit?.messageHandlers?.bridge) {
+      return 'ios';
+    }
+    if (typeof win.Capacitor?.getPlatform === 'function') {
+      const p = String(win.Capacitor.getPlatform()).toLowerCase();
+      if (p === 'android' || p === 'ios') {
+        return p;
+      }
+    }
+  }
+  return 'web';
 }
 
 /**
@@ -126,7 +168,7 @@ export function isSameOriginHosted(
 export function resolveApiUrl(
   path: string,
   env: RuntimeUrlEnv = readViteEnv(),
-  browserLocation?: { host?: string; hostname?: string } | null
+  browserLocation?: { host?: string; hostname?: string; protocol?: string } | null
 ): string {
   if (/^https?:\/\//i.test(path)) {
     return path;

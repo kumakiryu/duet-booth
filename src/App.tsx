@@ -1,6 +1,7 @@
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Lock, LogOut, ShieldAlert, UserCheck } from 'lucide-react';
 import { useRouter } from './router/RouterProvider';
+import { useTheme } from './theme/ThemeProvider';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/feedback/ErrorBoundary';
 import { PageLoadingFallback } from './components/ui/Skeleton';
@@ -8,8 +9,28 @@ import { EmptyState } from './components/ui/EmptyState';
 import { Button } from './components/ui/Button';
 import { Alert } from './components/ui/Alert';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
+import {
+  hideNativeSplashScreen,
+  isNativeApp,
+  minimizeOrExitNativeApp,
+  registerNativeLifecycleListeners,
+  shouldExitOnAndroidBackButton,
+  syncNativeStatusBar,
+} from './lib/native-bridge';
 const LandingPage = lazy(() =>
   import('./pages/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
+const PublicPrivacyPolicyPage = lazy(() =>
+  import('./pages/PublicCompliancePages').then((m) => ({ default: m.PublicPrivacyPolicyPage }))
+);
+const PublicAccountDeletionPage = lazy(() =>
+  import('./pages/PublicCompliancePages').then((m) => ({ default: m.PublicAccountDeletionPage }))
+);
+const PublicChildSafetyPage = lazy(() =>
+  import('./pages/PublicCompliancePages').then((m) => ({ default: m.PublicChildSafetyPage }))
+);
+const PublicSupportPage = lazy(() =>
+  import('./pages/PublicCompliancePages').then((m) => ({ default: m.PublicSupportPage }))
 );
 const LoginPage = lazy(() =>
   import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }))
@@ -66,7 +87,7 @@ const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
 import { useAuth } from './auth/AuthProvider';
-import { isStaffRole } from './lib/safety';
+import { isAdminRole, isStaffRole } from './lib/safety';
 import type { ScreenId } from './router/routes';
 
 const ConnectionSessionPage = lazy(() =>
@@ -77,6 +98,9 @@ const StudioPage = lazy(() =>
 );
 const ModerationPage = lazy(() =>
   import('./pages/ModerationPage').then((m) => ({ default: m.ModerationPage }))
+);
+const AdminDashboard = lazy(() =>
+  import('./pages/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
 const MessagesPage = lazy(() =>
   import('./pages/MessagesPage').then((m) => ({ default: m.MessagesPage }))
@@ -93,6 +117,10 @@ const FeedPage = lazy(() =>
 
 const PUBLIC_SCREENS = new Set<ScreenId>([
   'landing',
+  'public-privacy',
+  'public-delete-account',
+  'public-child-safety',
+  'public-support',
   'login',
   'register',
   'auth-action',
@@ -100,6 +128,16 @@ const PUBLIC_SCREENS = new Set<ScreenId>([
   'settings',
   'safety-center',
   'not-found',
+]);
+
+const ADMIN_SCREENS = new Set<ScreenId>([
+  'admin-overview',
+  'admin-users',
+  'admin-staff',
+  'admin-moderation',
+  'admin-analytics',
+  'admin-health',
+  'admin-audit',
 ]);
 
 const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
@@ -121,6 +159,13 @@ const ADULT_ONBOARDED_SCREENS = new Set<ScreenId>([
   'user-profile',
   'profile-customize',
   'moderation',
+  'admin-overview',
+  'admin-users',
+  'admin-staff',
+  'admin-moderation',
+  'admin-analytics',
+  'admin-health',
+  'admin-audit',
 ]);
 
 const SOCIAL_RESTRICTED_SCREENS = new Set<ScreenId>([
@@ -139,7 +184,7 @@ const SOCIAL_RESTRICTED_SCREENS = new Set<ScreenId>([
 function AuthGateView() {
   const { navigate } = useRouter();
   return (
-    <div className="py-10">
+    <div className="py-12 px-4 max-w-xl mx-auto">
       <EmptyState
         icon={<Lock className="w-5 h-5" aria-hidden="true" />}
         title="Sign in to open DuetBooth"
@@ -221,6 +266,33 @@ function ModerationRestrictedGate() {
         <Button variant="secondary" onClick={() => navigate('/home')}>
           Return Home
         </Button>
+      </div>
+    </div>
+  );
+}
+
+function AdminRestrictedGate() {
+  const { navigate } = useRouter();
+  const { accountBundle } = useAuth();
+  const isMod = Boolean(accountBundle && isStaffRole(accountBundle.account.role));
+  return (
+    <div className="min-h-screen bg-canvas flex items-center justify-center px-4 py-12">
+      <div className="max-w-xl w-full space-y-5">
+        <Alert tone="danger" title="Administrator Access Required">
+          The DuetBooth Admin Dashboard is strictly limited to active, verified platform
+          administrators. Moderator and member accounts cannot access platform administration. All
+          requests are enforced server-side.
+        </Alert>
+        <div className="flex flex-wrap items-center gap-3">
+          {isMod ? (
+            <Button variant="primary" onClick={() => navigate('/moderation')}>
+              Open Moderation Console
+            </Button>
+          ) : null}
+          <Button variant={isMod ? 'secondary' : 'primary'} onClick={() => navigate('/home')}>
+            Return Home
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -338,6 +410,14 @@ function ActiveScreen() {
       return <ModerationRestrictedGate />;
     }
     if (
+      ADMIN_SCREENS.has(route.screen) &&
+      (!accountBundle ||
+        !isAdminRole(accountBundle.account.role) ||
+        accountBundle.account.accountStatus !== 'active')
+    ) {
+      return <AdminRestrictedGate />;
+    }
+    if (
       SOCIAL_RESTRICTED_SCREENS.has(route.screen) &&
       accountBundle?.account.accountStatus === 'restricted'
     ) {
@@ -353,6 +433,14 @@ function ActiveScreen() {
   switch (route.screen) {
     case 'landing':
       return <LandingPage />;
+    case 'public-privacy':
+      return <PublicPrivacyPolicyPage />;
+    case 'public-delete-account':
+      return <PublicAccountDeletionPage />;
+    case 'public-child-safety':
+      return <PublicChildSafetyPage />;
+    case 'public-support':
+      return <PublicSupportPage />;
     case 'login':
       return <LoginPage />;
     case 'register':
@@ -403,10 +491,69 @@ function ActiveScreen() {
       return <SafetyCenterPage />;
     case 'moderation':
       return <ModerationPage />;
+    case 'admin-overview':
+      return <AdminDashboard key={accountBundle?.account.id ?? 'admin'} section="overview" />;
+    case 'admin-users':
+      return <AdminDashboard key={accountBundle?.account.id ?? 'admin'} section="users" />;
+    case 'admin-staff':
+      return <AdminDashboard key={accountBundle?.account.id ?? 'admin'} section="staff" />;
+    case 'admin-moderation':
+      return <AdminDashboard key={accountBundle?.account.id ?? 'admin'} section="moderation" />;
+    case 'admin-analytics':
+      return <AdminDashboard key={accountBundle?.account.id ?? 'admin'} section="analytics" />;
+    case 'admin-health':
+      return <AdminDashboard key={accountBundle?.account.id ?? 'admin'} section="health" />;
+    case 'admin-audit':
+      return <AdminDashboard key={accountBundle?.account.id ?? 'admin'} section="audit" />;
     case 'not-found':
     default:
       return <NotFoundPage pathname={route.pathname} />;
   }
+}
+
+function NativeRuntimeManager() {
+  const { route, navigate } = useRouter();
+  const { isDarkroom } = useTheme();
+  const { firebaseUser, refreshAccount } = useAuth();
+  const pathnameRef = useRef(route.pathname);
+
+  useEffect(() => {
+    pathnameRef.current = route.pathname;
+  }, [route.pathname]);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    void syncNativeStatusBar(isDarkroom);
+  }, [isDarkroom]);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    void hideNativeSplashScreen();
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    return registerNativeLifecycleListeners({
+      onBackButton: (canGoBack) => {
+        if (shouldExitOnAndroidBackButton(pathnameRef.current, canGoBack)) {
+          void minimizeOrExitNativeApp();
+          return;
+        }
+        window.history.back();
+      },
+      onAppResume: () => {
+        if (firebaseUser) {
+          void firebaseUser.getIdToken(true).catch(() => {});
+          void refreshAccount();
+        }
+      },
+      onDeepLink: (appPath) => {
+        navigate(appPath);
+      },
+    });
+  }, [firebaseUser, navigate, refreshAccount]);
+
+  return null;
 }
 
 export default function App() {
@@ -423,6 +570,7 @@ export default function App() {
   if (route.shell === 'app') {
     return (
       <>
+        <NativeRuntimeManager />
         <AppShell>{content}</AppShell>
         <OfflineIndicator />
       </>
@@ -431,6 +579,7 @@ export default function App() {
 
   return (
     <>
+      <NativeRuntimeManager />
       {content}
       <OfflineIndicator />
     </>

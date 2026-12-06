@@ -9,6 +9,7 @@ import {
   resolveRequestId,
   sanitizeErrorForLog,
 } from '../lib/production-readiness.ts';
+import { normalizeAllowedOrigin, parseAllowedOriginsSet } from '../lib/origin-utils.ts';
 import {
   DomainError,
   completeOnboardingTransaction,
@@ -168,8 +169,30 @@ import {
   type ConnectionIntent,
 } from '../lib/validation.ts';
 import {
+  executeAdminAccountAction,
+  getAdminAnalytics,
+  getAdminModerationSummary,
+  getAdminOverview,
+  getAdminUserDetail,
+  listAdminAuditLogs,
+  listAdminStaff,
+  listAdminUsers,
+  updateAdminUserRole,
+} from '../db/admin-repository.ts';
+import {
+  VALID_ADMIN_AUDIT_OUTCOMES,
+  buildAdminSystemHealthReport,
+  parseDateQueryParam,
+  parsePaginationParams,
+  parseStatusFilter,
+  validateAdminAccountActionInput,
+  validateAdminRoleUpdateInput,
+  type AdminAuditOutcomeFilter,
+} from '../lib/admin.ts';
+import {
   createRequireAuth,
   requireActiveUnrestricted,
+  requireAdmin,
   requireAdultOnboarded,
   requireModeratorOrAdmin,
   type AuthRequest,
@@ -187,6 +210,8 @@ import {
 
 export interface ApiAppDependencies {
   verifyToken: TokenVerifier;
+  invalidateUserTokenCache?: (uid: string) => void;
+  isFirebaseConfigured?: () => boolean;
   deleteAuthIdentity: (uid: string) => Promise<void>;
   generatePasswordResetLink?: (
     email: string,
@@ -216,6 +241,8 @@ export interface ApiAppDependencies {
   blockRateLimiter?: SlidingWindowRateLimiter;
   accountMutationRateLimiter?: SlidingWindowRateLimiter;
   moderationRateLimiter?: SlidingWindowRateLimiter;
+  adminReadRateLimiter?: SlidingWindowRateLimiter;
+  adminMutationRateLimiter?: SlidingWindowRateLimiter;
   messageSendRateLimiter?: SlidingWindowRateLimiter;
   messageRequestRateLimiter?: SlidingWindowRateLimiter;
   studioPresetRateLimiter?: SlidingWindowRateLimiter;
@@ -298,32 +325,11 @@ function hasProtectedKeys(
 }
 
 function parseAllowedCorsOrigins(): Set<string> {
-  const allowed = new Set<string>();
-  const rawLists = [
+  return parseAllowedOriginsSet([
     process.env.CORS_ALLOWED_ORIGINS,
     process.env.WS_ALLOWED_ORIGINS,
     process.env.APP_URL,
-  ];
-  for (const raw of rawLists) {
-    if (!raw) continue;
-    for (const part of raw.split(',')) {
-      const trimmed = part.trim();
-      if (!trimmed) continue;
-      try {
-        const parsed = new URL(trimmed);
-        if (
-          parsed.protocol === 'http:' ||
-          parsed.protocol === 'https:' ||
-          parsed.protocol === 'capacitor:'
-        ) {
-          allowed.add(parsed.origin.toLowerCase());
-        }
-      } catch {
-        // Ignore malformed or placeholder origin entries
-      }
-    }
-  }
-  return allowed;
+  ]);
 }
 
 export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
@@ -349,25 +355,13 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
     return next();
   });
 
-  // Strict origin-allowlist CORS for split-origin deployments (e.g. Vercel frontend -> Render API).
+  // Strict origin-allowlist CORS for split-origin and Capacitor native deployments
+  // (e.g. Vercel web + Android https://localhost + iOS capacitor://localhost -> Render API).
   // Never emits wildcard `*` on authenticated routes.
   router.use((req, res, next) => {
     const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     if (requestOrigin) {
-      let normalizedOrigin = '';
-      try {
-        const parsed = new URL(requestOrigin);
-        if (
-          parsed.protocol === 'http:' ||
-          parsed.protocol === 'https:' ||
-          parsed.protocol === 'capacitor:'
-        ) {
-          normalizedOrigin = parsed.origin.toLowerCase();
-        }
-      } catch {
-        normalizedOrigin = '';
-      }
-
+      const normalizedOrigin = normalizeAllowedOrigin(requestOrigin);
       const allowedOrigins = parseAllowedCorsOrigins();
       if (normalizedOrigin && allowedOrigins.has(normalizedOrigin)) {
         res.setHeader('Access-Control-Allow-Origin', requestOrigin);
@@ -375,7 +369,7 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
         res.setHeader(
           'Access-Control-Allow-Headers',
-          'Authorization, Content-Type, Idempotency-Key'
+          'Authorization, Content-Type, Idempotency-Key, X-DuetBooth-Platform'
         );
         res.setHeader('Access-Control-Expose-Headers', 'Retry-After, Content-Disposition');
         res.setHeader('Access-Control-Max-Age', '600');
@@ -408,6 +402,10 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
     deps.accountMutationRateLimiter ?? new SlidingWindowRateLimiter(30, 15 * 60_000);
   const moderationRateLimiter =
     deps.moderationRateLimiter ?? new SlidingWindowRateLimiter(60, 60_000);
+  const adminReadRateLimiter =
+    deps.adminReadRateLimiter ?? new SlidingWindowRateLimiter(120, 60_000);
+  const adminMutationRateLimiter =
+    deps.adminMutationRateLimiter ?? new SlidingWindowRateLimiter(30, 60_000);
   const messageSendRateLimiter =
     deps.messageSendRateLimiter ?? new SlidingWindowRateLimiter(60, 60_000);
   const messageRequestRateLimiter =
@@ -612,6 +610,34 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
   router.get('/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ status: 'ok' });
+  });
+
+  // Public non-secret client capability & platform compliance configuration
+  router.get('/client-config', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const platformHeader = String(req.headers['x-duetbooth-platform'] ?? '')
+      .trim()
+      .toLowerCase();
+    const iosRandomMatchEnabled =
+      String(process.env.RANDOM_MATCH_IOS_ENABLED ?? 'true')
+        .trim()
+        .toLowerCase() !== 'false';
+    const randomMatchEnabled = platformHeader === 'ios' ? iosRandomMatchEnabled : true;
+    res.json({
+      appName: 'DuetBooth',
+      minimumAgeYears: 18,
+      features: {
+        randomMatchEnabled,
+        togetherBoothEnabled: true,
+        soloBoothEnabled: true,
+      },
+      policyLinks: {
+        privacyPath: '/privacy',
+        deleteAccountPath: '/delete-account',
+        childSafetyPath: '/child-safety',
+        supportPath: '/support',
+      },
+    });
   });
 
   // Public readiness probe verifying PostgreSQL reachability & non-secret subsystem status
@@ -3688,6 +3714,442 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
         deps.signaling?.emitFeedUnreadUpdated(req.authUser!.userId, result.unreadCount);
         res.setHeader('Cache-Control', 'private, no-store');
         return res.json(result);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  // --- PHASE 15: ADMIN DASHBOARD & PLATFORM MANAGEMENT (ADMINISTRATOR ONLY) ---
+
+  router.get(
+    '/admin/overview',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+        const rawDays = typeof req.query.days === 'string' ? Number(req.query.days) : 30;
+        const rangeDays: 7 | 30 = rawDays === 7 ? 7 : 30;
+        const overview = await getAdminOverview(rangeDays);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(overview);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/admin/users',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const pagination = parsePaginationParams(
+          { page: req.query.page, pageSize: req.query.pageSize },
+          { defaultPageSize: 20, maxPageSize: 50 }
+        );
+        const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : undefined;
+        const status = parseStatusFilter(req.query.status);
+        const registeredFrom = parseDateQueryParam(req.query.registeredFrom, false);
+        const registeredTo = parseDateQueryParam(req.query.registeredTo, true);
+
+        const data = await listAdminUsers({
+          search,
+          status,
+          registeredFrom,
+          registeredTo,
+          page: pagination.page,
+          pageSize: pagination.pageSize,
+        });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(data);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/admin/users/:userId',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const detail = await getAdminUserDetail(req.params.userId);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(detail);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/users/:userId/disable',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminMutationRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many administrative actions in a short window. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const check = validateAdminAccountActionInput(req.body);
+        if (!check.valid || !check.value) {
+          return res.status(400).json({
+            error: check.error ?? 'A valid administrative reason is required.',
+            code: check.code ?? 'INVALID_PAYLOAD',
+          });
+        }
+
+        const result = await executeAdminAccountAction({
+          actor: {
+            userId: req.authUser!.userId,
+            role: req.authUser!.role,
+            accountStatus: req.authUser!.accountStatus,
+            ageVerified18Plus: req.authUser!.ageVerified18Plus,
+            onboardingCompleted: req.authUser!.onboardingCompleted,
+          },
+          targetUserId: req.params.userId,
+          action: 'disable_account',
+          reason: check.value.reason,
+        });
+
+        // Immediately enforce restriction across active tokens, sessions, and WebSockets
+        deps.invalidateUserTokenCache?.(result.targetAuthUid);
+        for (const sess of result.terminatedSessions) {
+          deps.signaling?.broadcastSessionTerminated(
+            sess.sessionId,
+            sess.participantIds,
+            'admin_account_disabled',
+            'ended'
+          );
+        }
+        if (result.shouldDisconnectUserWs) {
+          deps.signaling?.disconnectRestrictedUser(result.userId, 'admin_account_disabled');
+        }
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(200).json({
+          userId: result.userId,
+          previousStatus: result.previousStatus,
+          accountStatus: result.nextStatus,
+          terminatedSessionCount: result.terminatedSessions.length,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/users/:userId/restore',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminMutationRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many administrative actions in a short window. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const check = validateAdminAccountActionInput(req.body);
+        if (!check.valid || !check.value) {
+          return res.status(400).json({
+            error: check.error ?? 'A valid administrative reason is required.',
+            code: check.code ?? 'INVALID_PAYLOAD',
+          });
+        }
+
+        const result = await executeAdminAccountAction({
+          actor: {
+            userId: req.authUser!.userId,
+            role: req.authUser!.role,
+            accountStatus: req.authUser!.accountStatus,
+            ageVerified18Plus: req.authUser!.ageVerified18Plus,
+            onboardingCompleted: req.authUser!.onboardingCompleted,
+          },
+          targetUserId: req.params.userId,
+          action: 'restore_account',
+          reason: check.value.reason,
+        });
+
+        deps.invalidateUserTokenCache?.(result.targetAuthUid);
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(200).json({
+          userId: result.userId,
+          previousStatus: result.previousStatus,
+          accountStatus: result.nextStatus,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/admin/staff',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const data = await listAdminStaff();
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(data);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/staff/:userId/role',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminMutationRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many administrative actions in a short window. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const check = validateAdminRoleUpdateInput(req.body);
+        if (!check.valid || !check.value) {
+          return res.status(400).json({
+            error: check.error ?? 'Invalid role assignment payload.',
+            code: check.code ?? 'INVALID_ROLE',
+          });
+        }
+
+        const result = await updateAdminUserRole({
+          actor: {
+            userId: req.authUser!.userId,
+            role: req.authUser!.role,
+            accountStatus: req.authUser!.accountStatus,
+            ageVerified18Plus: req.authUser!.ageVerified18Plus,
+            onboardingCompleted: req.authUser!.onboardingCompleted,
+          },
+          targetUserId: req.params.userId,
+          nextRole: check.value.nextRole,
+          reason: check.value.reason,
+        });
+
+        deps.invalidateUserTokenCache?.(result.targetAuthUid);
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(200).json({
+          userId: result.userId,
+          previousRole: result.previousRole,
+          role: result.nextRole,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/admin/moderation/summary',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const summary = await getAdminModerationSummary();
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(summary);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/admin/analytics',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const analytics = await getAdminAnalytics(req.query.range);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(analytics);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/admin/health',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const dbStart = performance.now();
+        let databaseReachable = false;
+        try {
+          databaseReachable = await pingDatabase();
+        } catch {
+          databaseReachable = false;
+        }
+        const databaseLatencyMs = databaseReachable ? performance.now() - dbStart : null;
+
+        const storageHealth = mediaStorage.healthStatus();
+        let storageBucketVerified: boolean | null = null;
+        if (storageHealth.configured && typeof mediaStorage.verifyBucketPrivacy === 'function') {
+          try {
+            const privacyCheck = await mediaStorage.verifyBucketPrivacy();
+            storageBucketVerified = Boolean(privacyCheck.bucketExists && privacyCheck.isPrivate);
+          } catch {
+            storageBucketVerified = false;
+          }
+        }
+
+        const configReport = evaluateProductionReadiness(process.env);
+        const firebaseProjectConfigured = deps.isFirebaseConfigured
+          ? deps.isFirebaseConfigured()
+          : Boolean(process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || true);
+
+        const report = buildAdminSystemHealthReport({
+          databaseReachable,
+          databaseLatencyMs,
+          signalingAttached: Boolean(deps.signaling),
+          signalingStats: deps.signaling ? deps.signaling.getStats() : null,
+          firebaseProjectConfigured,
+          storageProvider: storageHealth.provider,
+          storageConfigured: storageHealth.configured,
+          storageBucketVerified,
+          readinessStatus: configReport.status,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(report);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.get(
+    '/admin/audit-logs',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const pagination = parsePaginationParams(
+          { page: req.query.page, pageSize: req.query.pageSize },
+          { defaultPageSize: 25, maxPageSize: 50 }
+        );
+        const eventType =
+          typeof req.query.eventType === 'string' ? req.query.eventType.trim() : undefined;
+        const rawOutcome = typeof req.query.outcome === 'string' ? req.query.outcome.trim() : 'all';
+        const outcome: AdminAuditOutcomeFilter = VALID_ADMIN_AUDIT_OUTCOMES.includes(
+          rawOutcome as AdminAuditOutcomeFilter
+        )
+          ? (rawOutcome as AdminAuditOutcomeFilter)
+          : 'all';
+        const actorQuery =
+          typeof req.query.actor === 'string' ? req.query.actor.slice(0, 120) : undefined;
+        const fromDate = parseDateQueryParam(req.query.fromDate, false);
+        const toDate = parseDateQueryParam(req.query.toDate, true);
+
+        const logs = await listAdminAuditLogs({
+          eventType,
+          outcome,
+          actorQuery,
+          fromDate,
+          toDate,
+          page: pagination.page,
+          pageSize: pagination.pageSize,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(logs);
       } catch (error) {
         return handleApiError(res, error);
       }

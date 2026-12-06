@@ -8,3 +8,12 @@ coverage/
 !.env.example
 .duetbooth-private-media/
 
+# Native mobile signing & secret artifacts (NEVER commit)
+android/keystore.properties
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist

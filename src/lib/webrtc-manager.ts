@@ -258,7 +258,7 @@ export class WebRTCPeerManager {
   }
 
   private async negotiate(iceRestart = false) {
-    if (this.closed || !this.pc) return;
+    if (this.closed || !this.pc || this.makingOffer) return;
     try {
       this.makingOffer = true;
       const offer = await this.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
@@ -285,6 +285,10 @@ export class WebRTCPeerManager {
   public async handleRemoteDescription(description: RTCSessionDescriptionInit) {
     if (this.closed || !this.pc) return;
     try {
+      if (description.type === 'answer' && this.pc.signalingState !== 'have-local-offer') {
+        return;
+      }
+
       const readyForOffer =
         !this.makingOffer &&
         (this.pc.signalingState === 'stable' || this.isSettingRemoteAnswerPending);
@@ -329,6 +333,7 @@ export class WebRTCPeerManager {
     } catch (err) {
       console.error('Failed to apply remote SDP description:', err);
     } finally {
+      this.isSettingRemoteAnswerPending = false;
       this.emitDiagnostics();
     }
   }

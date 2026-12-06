@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isCapacitorNativeRuntime } from '../../lib/runtime-config';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -8,7 +9,7 @@ interface BeforeInstallPromptEvent extends Event {
 let cachedDeferredPrompt: BeforeInstallPromptEvent | null = null;
 const promptListeners = new Set<() => void>();
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && !isCapacitorNativeRuntime()) {
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     cachedDeferredPrompt = event as BeforeInstallPromptEvent;
@@ -23,14 +24,15 @@ if (typeof window !== 'undefined') {
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
-    cachedDeferredPrompt
+    () => (isCapacitorNativeRuntime() ? null : cachedDeferredPrompt)
   );
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(() => isCapacitorNativeRuntime());
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
 
   useEffect(() => {
     const checkStandalone = () =>
+      isCapacitorNativeRuntime() ||
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
 
@@ -42,6 +44,11 @@ export function usePWAInstall() {
       (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
     setIsIOS(isIOSDevice);
     setIsAndroid(/android/.test(ua));
+
+    if (isCapacitorNativeRuntime()) {
+      setDeferredPrompt(null);
+      return;
+    }
 
     const syncPrompt = () => setDeferredPrompt(cachedDeferredPrompt);
     promptListeners.add(syncPrompt);

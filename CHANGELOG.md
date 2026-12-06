@@ -2,6 +2,29 @@
 
 All notable changes to **DuetBooth** will be documented in this file.
 
+## [1.5.0 — Admin Dashboard & Platform Management] — 2026-12-05
+
+### Added
+- **Server-Side Admin RBAC & Domain Logic (`src/lib/admin.ts`, `src/lib/safety.ts`, `src/server/middleware/auth.ts`, `src/db/repository.ts`):**
+  - Exported `isAdminRole(role)` in `src/lib/safety.ts` and built pure deterministic RBAC evaluators (`evaluateAdminAccess`, `evaluateAdminRoleChangePermission`, `evaluateAdminAccountActionPermission`), input/pagination/date/range validators, `maskEmailForAdminDisplay`, and secret-free `buildAdminSystemHealthReport` (`ADMIN_APP_VERSION = '1.5.0'`) in `src/lib/admin.ts`.
+  - Added strict `requireAdmin` Express middleware requiring an authenticated, `role === 'admin'`, `accountStatus === 'active'`, `ageVerified18Plus === true`, `onboardingCompleted === true`, non-underage-blocked user; rejects unauthenticated callers (`401`), ordinary members (`403 ADMIN_FORBIDDEN`), moderators (`403 ADMIN_FORBIDDEN`), and restricted/disabled accounts while logging `'admin_access_denied'` to `safety_audit_events`.
+  - Hardened `ADMIN_BOOTSTRAP_EMAILS` auto-promotion in `upsertUserFromAuth` to verify `user.accountStatus === 'active'` in addition to verified Firebase email claims.
+- **Transactional Cloud SQL Admin Repository & 11 Protected API Endpoints (`src/db/admin-repository.ts`, `src/server/app.ts`, `server.ts`):**
+  - Implemented parameterized, zero-N+1 Drizzle queries over existing Cloud SQL tables (zero database schema migration required): `getAdminOverview`, `listAdminUsers`, `getAdminUserDetail`, `executeAdminAccountAction`, `listAdminStaff`, `updateAdminUserRole`, `getAdminModerationSummary`, `getAdminAnalytics`, and `listAdminAuditLogs`.
+  - Protected role and account-status mutations with PostgreSQL transactional advisory lock `pg_advisory_xact_lock(hashtext('duetbooth:admin:role_and_status'))` to prevent concurrent demotion or disabling of the last active administrator, prevent self-demotion/self-disable, enforce 18+ eligibility on restore, record `moderation_actions` & `safety_audit_events`, and immediately terminate active WebSocket sessions, database sessions, and cached auth tokens (`invalidateUserTokenCache`) on disable.
+  - Mounted 11 admin endpoints under `/api/admin/*` (`overview`, `users`, `users/:userId`, `users/:userId/disable`, `users/:userId/restore`, `staff`, `staff/:userId/role`, `moderation/summary`, `analytics`, `health`, `audit-logs`) with `requireAuth`, `requireAdmin`, `Cache-Control: private, no-store`, and dedicated read/mutation sliding-window rate limiters.
+- **Dedicated Lazy-Loaded Admin Dashboard UI (`src/pages/admin/*`, `src/router/routes.ts`, `src/App.tsx`, `src/components/layout/AppShell.tsx`):**
+  - Added separate `/admin` shell (`ShellKind = 'admin'`) and 7 routes (`/admin`, `/admin/users`, `/admin/staff`, `/admin/moderation`, `/admin/analytics`, `/admin/health`, `/admin/audit`) code-split into a dedicated lazy-loaded chunk (`AdminDashboard-*.js`, completely excluded from public/member bundles) while preserving `/moderation` intact.
+  - Built `AdminShell` (desktop sidebar, breadcrumb header, mobile slide-over drawer, Warm Studio Light / Darkroom Capture Mode toggle, Return to DuetBooth, Moderation Console link, Sign Out), `AdminChart` (zero-dependency SVG chart strictly rendering real Cloud SQL series with honest empty states), `AdminOverviewSection`, `AdminUsersSection`, `AdminStaffSection`, `AdminModerationSection`, `AdminAnalyticsSection`, `AdminHealthSection`, and `AdminAuditLogsSection`.
+  - Keyed `<AdminDashboard key={accountBundle?.account.id ?? 'admin'} />` in `src/App.tsx` so account switching immediately resets all administrative UI state, and gated the **Admin Dashboard** navigation link in `AppShell.tsx` strictly to active administrators.
+
+### Verified
+- **Unit & Live Cloud SQL / Express / WebSocket Regression Tests:** Added `src/lib/admin.test.ts` (6 tests), updated `src/router/routes.test.ts` (5 tests), and added `src/server/admin-api.test.ts` (18 security, RBAC, last-admin, self-change, token-cache/WS-eviction, analytics, secret-free health, and audit scenarios). Full repository test suite: **208/208 automated `node:test` tests passing across 41 test files (0 fail, 0 skipped)**.
+- **Build, Code-Splitting & TypeScript Lint:** `npm run build` and `npm run lint` (`tsc --noEmit`) passed with `0` errors; verified `AdminDashboard-*.js` is cleanly lazy-loaded outside the main entrypoint chunk.
+- **Authenticated Desktop (`1440×900`) & Mobile (`390×844`) Chromium Verification:** Verified unauthenticated auth gate, moderator rejection on `/admin` + hidden Admin nav link, active admin navigation across all 7 `/admin/*` routes in Warm Studio Light and Darkroom Capture Mode, `0px` horizontal overflow on desktop and mobile, `0` console errors, Round 1 → Round 2 visual polish fixes (`AdminAuditLogsSection` filter bar date wrapping and `AdminHealthSection` card alignment), and clean deletion of all temporary QA accounts (`0` leftover QA rows in Cloud SQL).
+
+---
+
 ## [1.3.2 — Licensed Sanrio Frames & Expanded Studio Borders] — 2026-12-02
 
 ### Added

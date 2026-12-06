@@ -9,10 +9,14 @@ export type PrimaryNavId =
   | 'profile'
   | 'settings';
 
-export type ShellKind = 'landing' | 'auth' | 'app';
+export type ShellKind = 'landing' | 'auth' | 'app' | 'admin';
 
 export type ScreenId =
   | 'landing'
+  | 'public-privacy'
+  | 'public-delete-account'
+  | 'public-child-safety'
+  | 'public-support'
   | 'register'
   | 'login'
   | 'auth-action'
@@ -38,6 +42,13 @@ export type ScreenId =
   | 'privacy-center'
   | 'safety-center'
   | 'moderation'
+  | 'admin-overview'
+  | 'admin-users'
+  | 'admin-staff'
+  | 'admin-moderation'
+  | 'admin-analytics'
+  | 'admin-health'
+  | 'admin-audit'
   | 'not-found';
 
 export interface RouteDefinition {
@@ -67,10 +78,14 @@ export interface RouteMatch {
  */
 export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'landing', pattern: '/', title: 'DuetBooth — Social Discovery & Digital Photobooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Phase 1' },
+  { id: 'public-privacy', pattern: '/privacy', title: 'Privacy Policy — DuetBooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Mobile Release' },
+  { id: 'public-delete-account', pattern: '/delete-account', title: 'Account & Data Deletion — DuetBooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Mobile Release' },
+  { id: 'public-child-safety', pattern: '/child-safety', title: 'Child Safety Standards — DuetBooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Mobile Release' },
+  { id: 'public-support', pattern: '/support', title: 'Support — DuetBooth', shell: 'landing', requiresAuth: false, phaseTarget: 'Mobile Release' },
   { id: 'register', pattern: '/register', title: 'Create Account — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
   { id: 'login', pattern: '/login', title: 'Sign In — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
-  { id: 'auth-action', pattern: '/auth/action', title: 'Reset Password — duet-booth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
-  { id: 'auth-action', pattern: '/reset-password', title: 'Reset Password — duet-booth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
+  { id: 'auth-action', pattern: '/auth/action', title: 'Reset Password — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
+  { id: 'auth-action', pattern: '/reset-password', title: 'Reset Password — DuetBooth', shell: 'auth', requiresAuth: false, phaseTarget: 'Phase 2' },
   { id: 'onboarding', pattern: '/onboarding', title: 'Complete Setup — DuetBooth', shell: 'auth', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'home', pattern: '/home', title: 'Home — DuetBooth', shell: 'app', navId: 'home', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'feed', pattern: '/feed', title: 'Activity Feed — DuetBooth', shell: 'app', navId: 'feed', requiresAuth: true, phaseTarget: 'Phase 14' },
@@ -95,6 +110,13 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'privacy-center', pattern: '/settings/privacy', title: 'Privacy Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 2 / Phase 8' },
   { id: 'safety-center', pattern: '/safety', title: 'Report & Safety Center — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 8' },
   { id: 'moderation', pattern: '/moderation', title: 'Moderation Workspace — DuetBooth', shell: 'app', navId: 'settings', requiresAuth: true, phaseTarget: 'Phase 8' },
+  { id: 'admin-overview', pattern: '/admin', title: 'Admin Dashboard — DuetBooth', shell: 'admin', requiresAuth: true, phaseTarget: 'Phase 15' },
+  { id: 'admin-users', pattern: '/admin/users', title: 'User Management — Admin — DuetBooth', shell: 'admin', requiresAuth: true, phaseTarget: 'Phase 15' },
+  { id: 'admin-staff', pattern: '/admin/staff', title: 'Staff & Roles — Admin — DuetBooth', shell: 'admin', requiresAuth: true, phaseTarget: 'Phase 15' },
+  { id: 'admin-moderation', pattern: '/admin/moderation', title: 'Reports & Moderation — Admin — DuetBooth', shell: 'admin', requiresAuth: true, phaseTarget: 'Phase 15' },
+  { id: 'admin-analytics', pattern: '/admin/analytics', title: 'Analytics — Admin — DuetBooth', shell: 'admin', requiresAuth: true, phaseTarget: 'Phase 15' },
+  { id: 'admin-health', pattern: '/admin/health', title: 'System Health — Admin — DuetBooth', shell: 'admin', requiresAuth: true, phaseTarget: 'Phase 15' },
+  { id: 'admin-audit', pattern: '/admin/audit', title: 'Audit Logs — Admin — DuetBooth', shell: 'admin', requiresAuth: true, phaseTarget: 'Phase 15' },
 ];
 
 export interface PrimaryNavItem {

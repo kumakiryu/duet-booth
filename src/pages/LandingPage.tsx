@@ -669,17 +669,20 @@ export function LandingPage() {
             <span className="text-xs text-muted">· Digital Photobooth &amp; Live Matching</span>
           </div>
           <nav aria-label="Footer links" className="flex flex-wrap items-center gap-5 text-xs font-medium text-muted">
-            <Link to="/home" className="hover:text-ink transition-colors">
-              Home
+            <Link to="/privacy" className="hover:text-ink transition-colors">
+              Privacy Policy
             </Link>
-            <Link to="/booth" className="hover:text-ink transition-colors">
-              Photobooth
+            <Link to="/child-safety" className="hover:text-ink transition-colors">
+              Child Safety
             </Link>
-            <Link to="/settings/privacy" className="hover:text-ink transition-colors">
-              Privacy
+            <Link to="/delete-account" className="hover:text-ink transition-colors">
+              Delete Account
+            </Link>
+            <Link to="/support" className="hover:text-ink transition-colors">
+              Support
             </Link>
             <Link to="/safety" className="hover:text-ink transition-colors">
-              Safety
+              Safety Center
             </Link>
             <Link to="/login" className="hover:text-ink transition-colors">
               Sign In

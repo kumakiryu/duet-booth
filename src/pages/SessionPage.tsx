@@ -83,9 +83,11 @@ import {
 import { SyncCaptureCoordinator } from '../lib/photobooth/sync-coordinator';
 import type { CaptureSequenceSnapshot } from '../lib/photobooth/types';
 import { PhotoboothCapturePanel } from '../components/photobooth/PhotoboothCapturePanel';
-import { BoothFilterStrip } from '../components/photobooth/BoothFilterStrip';
-import { BoothEffectStrip } from '../components/photobooth/BoothEffectStrip';
 import { LiveCameraEffectCanvas } from '../components/photobooth/LiveCameraEffectCanvas';
+import { UnifiedCameraTopBar } from '../components/photobooth/UnifiedCameraTopBar';
+import { UnifiedCameraControlDock } from '../components/photobooth/UnifiedCameraControlDock';
+import { UnifiedCameraWorkspace } from '../components/photobooth/UnifiedCameraWorkspace';
+import { countUnreadChatMessages } from '../lib/photobooth/workspace-state';
 import {
   DEFAULT_BOOTH_FILTER_ID,
   DEFAULT_BOOTH_FILTER_INTENSITY,
@@ -700,7 +702,10 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const [selectedFilterId, setSelectedFilterId] = useState<BoothFilterId>(DEFAULT_BOOTH_FILTER_ID);
   const [filterIntensity, setFilterIntensity] = useState<number>(DEFAULT_BOOTH_FILTER_INTENSITY);
   const [selectedEffectId, setSelectedEffectId] = useState<CameraEffectId>(DEFAULT_CAMERA_EFFECT_ID);
-  const [deckMode, setDeckMode] = useState<'filters' | 'effects'>('filters');
+  const [chatOpen, setChatOpen] = useState(false);
+  const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
+  const [reviewDismissed, setReviewDismissed] = useState(false);
+  const [captureNotice, setCaptureNotice] = useState<string | null>(null);
   const filterSelectionRef = useRef({ id: selectedFilterId, intensity: filterIntensity });
   filterSelectionRef.current = { id: selectedFilterId, intensity: filterIntensity };
   const selectedEffectIdRef = useRef<CameraEffectId>(selectedEffectId);
@@ -738,6 +743,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
 
   // WebRTC transport & diagnostics
   const webrtcRef = useRef<WebRTCPeerManager | null>(null);
+  const webrtcInitCountRef = useRef(0);
   const pendingSignalsRef = useRef<
     Array<
       | { type: 'webrtc:offer'; sdp: RTCSessionDescriptionInit }
@@ -752,8 +758,12 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const [diagnostics, setDiagnostics] = useState<WebRtcDiagnostics>(() =>
     createInitialDiagnostics(null)
   );
+  const diagnosticsRef = useRef<WebRtcDiagnostics>(diagnostics);
+  diagnosticsRef.current = diagnostics;
+  const peerNeedsRenegotiationRef = useRef(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteVideoReady, setRemoteVideoReady] = useState(false);
   const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -819,8 +829,23 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
 
   useEffect(() => {
     setChatMessages([]);
+    setLastSeenChatCount(0);
+    setChatOpen(false);
+    setReviewDismissed(false);
     void loadSession();
   }, [loadSession]);
+
+  useEffect(() => {
+    if (chatOpen) {
+      setLastSeenChatCount(chatMessages.length);
+    }
+  }, [chatOpen, chatMessages.length]);
+
+  useEffect(() => {
+    if (captureSnap?.state === 'reviewing') {
+      setReviewDismissed(false);
+    }
+  }, [captureSnap?.state, captureSnap?.sequenceId]);
 
   // Register active session with the single authenticated SignalingClient
   const activeRoomSessionId =
@@ -999,9 +1024,24 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         if (event.session.status === 'connected' || event.session.status === 'connecting') {
           setPeerReconnectingNotice(null);
         }
+        if (event.session.peer.joinStatus !== 'joined') {
+          peerNeedsRenegotiationRef.current = true;
+        } else if (
+          peerNeedsRenegotiationRef.current &&
+          !isTerminalSessionStatus(event.session.status) &&
+          event.session.bothConsented &&
+          webrtcRef.current &&
+          diagnosticsRef.current.peerConnectionState === 'new'
+        ) {
+          peerNeedsRenegotiationRef.current = false;
+          webrtcRef.current.triggerIceRestart();
+        }
         if (isTerminalSessionStatus(event.session.status)) {
+          peerNeedsRenegotiationRef.current = false;
           cleanupHardwareAndTransport();
         }
+      } else if (event.type === 'peer:offline' && event.sessionId === sessionId) {
+        peerNeedsRenegotiationRef.current = true;
       } else if (event.type === 'session:terminated' && event.sessionId === sessionId) {
         cleanupHardwareAndTransport();
         setPeerReconnectingNotice(null);
@@ -1091,8 +1131,16 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     });
   }, [subscribe, sessionId, cleanupHardwareAndTransport, pushToast]);
 
+  const hasReviewableShots = Boolean(
+    captureSnap &&
+      captureSnap.shots.length > 0 &&
+      (captureSnap.state === 'reviewing' || captureSnap.state === 'completed')
+  );
+  const showReviewView = hasReviewableShots && !reviewDismissed;
+
   // Attach local camera video stream to local preview <video> element ONLY when camera is enabled
   useEffect(() => {
+    if (showReviewView) return;
     const el = localVideoRef.current;
     if (!el) return;
     const stream = mediaSnap.cameraEnabled
@@ -1107,6 +1155,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
       });
     }
   }, [
+    showReviewView,
     mediaSnap.cameraEnabled,
     mediaSnap.activeVideoTrackCount,
     mediaSnap.activeVideoDeviceId,
@@ -1130,13 +1179,18 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   }, [remoteVideoTrackCount]);
 
   useEffect(() => {
-    const videoEl = remoteVideoRef.current;
-    if (videoEl) {
-      videoEl.srcObject = remoteVideoTrackCount > 0 ? remoteStream : null;
-      if (remoteVideoTrackCount > 0) {
-        void videoEl.play().catch(() => {
-          setRemoteAudioBlocked(true);
-        });
+    if (remoteVideoTrackCount === 0) {
+      setRemoteVideoReady(false);
+    }
+    if (!showReviewView) {
+      const videoEl = remoteVideoRef.current;
+      if (videoEl) {
+        videoEl.srcObject = remoteVideoTrackCount > 0 ? remoteStream : null;
+        if (remoteVideoTrackCount > 0) {
+          void videoEl.play().catch(() => {
+            setRemoteAudioBlocked(true);
+          });
+        }
       }
     }
     const audioEl = remoteAudioRef.current;
@@ -1148,7 +1202,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         });
       }
     }
-  }, [remoteStream, remoteVideoTrackCount, remoteAudioTrackCount]);
+  }, [showReviewView, remoteStream, remoteVideoTrackCount, remoteAudioTrackCount]);
 
   // Establish REAL WebRTC RTCPeerConnection once BOTH participants grant explicit consent
   const canNegotiateTransport = Boolean(
@@ -1182,6 +1236,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         iceConfigRef.current = fetchedIce;
         setIceConfig(fetchedIce);
 
+        webrtcInitCountRef.current += 1;
         const manager = new WebRTCPeerManager({
           sessionId: session.sessionId,
           localUserId: session.me.userId,
@@ -1594,6 +1649,545 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     route.searchParams.get('randomMatch') === '1' || session.invitationNote === 'Random Match';
   const inviteSecondsLeft = computeSecondsLeft(session.invitationExpiresAt, nowMs);
 
+  const isLiveBoothStage =
+    !isTerminal &&
+    (session.status === 'connecting' ||
+      session.status === 'connected' ||
+      session.status === 'reconnecting' ||
+      (session.status === 'ready' && session.bothConsented));
+
+  const unreadChatCount = chatOpen
+    ? 0
+    : countUnreadChatMessages(chatMessages, session.me.userId, lastSeenChatCount);
+
+  // STATE 3: UNIFIED CAMERA WORKSPACE (Together Booth & Random Match)
+  if (isLiveBoothStage) {
+    const liveFilterCss = buildBoothFilterCss(selectedFilterId, filterIntensity);
+    const activeFilter = getBoothFilter(selectedFilterId);
+    const activeEffect = getCameraEffect(selectedEffectId);
+    const isCapturingNow =
+      captureSnap?.state === 'countdown' ||
+      captureSnap?.state === 'capturing' ||
+      captureSnap?.state === 'retaking';
+    const dataChannelOpen = diagnostics.dataChannelState === 'open';
+
+    const workspaceStatusText = (() => {
+      if (peerReconnectingNotice) return 'Reconnecting...';
+      if (isCapturingNow && captureSnap && captureSnap.activeShotIndex !== null) {
+        return `Photo ${captureSnap.activeShotIndex + 1} of ${captureSnap.shotCount}`;
+      }
+      if (showReviewView) return 'Your photo is ready!';
+      if (diagnostics.peerConnectionState === 'connected' && dataChannelOpen) {
+        return 'Connected';
+      }
+      return transportStatus.label;
+    })();
+
+    const handleDualTakePhoto = () => {
+      const coord = captureCoordinatorRef.current;
+      if (!coord || !captureSnap) return;
+      setCaptureNotice(null);
+      setReviewDismissed(false);
+      const res = coord.prepareSequence({
+        layoutId: captureSnap.layoutId,
+        countdownSeconds: captureSnap.countdownSeconds,
+      });
+      if (!res.ok) {
+        setCaptureNotice(res.error ?? 'Could not start capture.');
+      }
+    };
+
+    const handleDualToggleReady = () => {
+      const coord = captureCoordinatorRef.current;
+      if (!coord || !captureSnap) return;
+      setCaptureNotice(null);
+      const res = coord.setLocalReady(!captureSnap.localReady);
+      if (!res.ok) {
+        setCaptureNotice(res.error ?? 'Could not update ready status.');
+      }
+    };
+
+    const topBar = (
+      <UnifiedCameraTopBar
+        mode="dual"
+        title={session.peer.profile.displayName}
+        statusText={workspaceStatusText}
+        statusTone={
+          diagnostics.peerConnectionState === 'connected' && dataChannelOpen
+            ? 'success'
+            : sessionTone
+        }
+        isRandomMatch={isRandomMatch}
+        onBackOrLeave={() => void handleLeaveSession()}
+        backOrLeaveLabel="Leave Booth"
+        leaveBusy={actionBusy === 'leave'}
+        mirrored={mirrorLocalPreview}
+        onToggleMirror={() => setMirrorLocalPreview((v) => !v)}
+        showGuide={showFramingGuide}
+        onToggleGuide={() => setShowFramingGuide((v) => !v)}
+        isDarkroom={isDarkroom}
+        onToggleTheme={toggleTheme}
+        devices={cameraSnap.devices}
+        selectedDeviceId={cameraSnap.selectedDeviceId}
+        onSelectDevice={(id) => void handleSwitchCamera(id)}
+        deviceSwitchDisabled={actionBusy === 'camera' || isCapturingNow}
+        chatOpen={chatOpen}
+        unreadChatCount={unreadChatCount}
+        onToggleChat={() => setChatOpen((v) => !v)}
+        onNextMatch={isRandomMatch ? () => void handleNextMatch() : undefined}
+        nextMatchBusy={actionBusy === 'next'}
+        onReport={() => setReportModalOpen(true)}
+        onBlock={() => setBlockModalOpen(true)}
+        onOpenConnectionInfo={() => setShowDiagnostics(true)}
+      />
+    );
+
+    const dualStage = (
+      <div
+        data-testid="dual-camera-stage"
+        data-webrtc-init-count={webrtcInitCountRef.current}
+        className="flex-1 min-h-0 grid grid-rows-2 sm:grid-rows-1 sm:grid-cols-2 gap-1.5 sm:gap-2"
+      >
+        {/* Local Participant Camera Tile */}
+        <div
+          data-testid="dual-local-tile"
+          className="relative min-h-0 rounded-2xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center"
+        >
+          <video
+            ref={localVideoRef}
+            muted
+            playsInline
+            autoPlay
+            style={{ filter: liveFilterCss }}
+            data-testid="dual-local-video"
+            className={
+              mediaSnap.cameraEnabled
+                ? `w-full h-full object-cover ${mirrorLocalPreview ? '-scale-x-100' : ''}`
+                : 'hidden'
+            }
+          />
+          <LiveCameraEffectCanvas
+            videoRef={localVideoRef}
+            effectId={selectedEffectId}
+            active={mediaSnap.cameraEnabled}
+            mirrored={mirrorLocalPreview}
+            cssFilter={liveFilterCss}
+            maxPreviewWidth={960}
+            targetFps={24}
+          />
+          {mediaSnap.cameraEnabled && showFramingGuide && captureSnap ? (
+            <CameraFramingGuide
+              layoutId={captureSnap.layoutId}
+              mode="dual"
+              dualSplit={dualSplit}
+              slotIndex={captureSnap.activeShotIndex ?? 0}
+            />
+          ) : null}
+          {shutterFlash ? (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 z-20 bg-white/85 pointer-events-none"
+            />
+          ) : null}
+          {captureSnap?.state === 'countdown' && captureSnap.countdownDisplaySecond !== null ? (
+            <div
+              role="status"
+              aria-live="assertive"
+              className="absolute inset-0 z-20 bg-black/35 flex flex-col items-center justify-center pointer-events-none"
+            >
+              <span className="font-display text-6xl sm:text-7xl font-bold text-white drop-shadow">
+                {captureSnap.countdownDisplaySecond === 0
+                  ? 'Smile!'
+                  : captureSnap.countdownDisplaySecond}
+              </span>
+              {captureSnap.activeShotIndex !== null ? (
+                <span className="text-xs font-mono text-white/90 mt-1">
+                  Photo {captureSnap.activeShotIndex + 1} of {captureSnap.shotCount}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!mediaSnap.cameraEnabled ? (
+            <div className="relative z-15 text-center px-3 py-2.5 rounded-2xl bg-surface/90 backdrop-blur-xs border border-hairline space-y-1.5 max-w-[210px]">
+              <div className="flex justify-center">
+                <ProfileAvatar
+                  displayName={session.me.profile.displayName}
+                  avatarUrl={session.me.profile.avatarUrl}
+                />
+              </div>
+              <p className="text-xs font-semibold text-ink">Camera is off</p>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={actionBusy === 'camera'}
+                icon={<Camera className="w-3.5 h-3.5" />}
+                onClick={() => void handleToggleCamera()}
+                data-testid="dual-enable-camera-btn"
+              >
+                Turn On Camera
+              </Button>
+            </div>
+          ) : null}
+
+          {/* Minimal Participant Label */}
+          <div className="absolute bottom-2 left-2 z-15 flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-xs text-white text-[11px] font-medium pointer-events-none">
+            <span>You</span>
+            {mediaSnap.cameraEnabled &&
+            (selectedFilterId !== 'original' || selectedEffectId !== 'none') ? (
+              <span className="text-white/80">
+                ·{' '}
+                {[
+                  selectedFilterId !== 'original' ? activeFilter.shortName : null,
+                  selectedEffectId !== 'none' ? activeEffect.shortName : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Remote Participant Camera Tile */}
+        <div
+          data-testid="dual-remote-tile"
+          className="relative min-h-0 rounded-2xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center"
+        >
+          <video
+            ref={remoteVideoRef}
+            playsInline
+            autoPlay
+            onLoadedData={() => setRemoteVideoReady(true)}
+            onPlaying={() => setRemoteVideoReady(true)}
+            onEmptied={() => setRemoteVideoReady(false)}
+            style={{ filter: liveFilterCss }}
+            data-testid="dual-remote-video"
+            className={
+              remoteVideoTrackCount > 0 && remoteVideoReady
+                ? 'w-full h-full object-cover'
+                : remoteVideoTrackCount > 0
+                  ? 'absolute inset-0 w-full h-full object-cover opacity-0 pointer-events-none'
+                  : 'hidden'
+            }
+          />
+          <LiveCameraEffectCanvas
+            videoRef={remoteVideoRef}
+            effectId={selectedEffectId}
+            active={remoteVideoTrackCount > 0 && remoteVideoReady}
+            mirrored={false}
+            cssFilter={liveFilterCss}
+            maxPreviewWidth={960}
+            targetFps={24}
+          />
+          {shutterFlash ? (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 z-20 bg-white/85 pointer-events-none"
+            />
+          ) : null}
+          {captureSnap?.state === 'countdown' && captureSnap.countdownDisplaySecond !== null ? (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 z-20 bg-black/35 flex flex-col items-center justify-center pointer-events-none"
+            >
+              <span className="font-display text-6xl sm:text-7xl font-bold text-white drop-shadow">
+                {captureSnap.countdownDisplaySecond === 0
+                  ? 'Smile!'
+                  : captureSnap.countdownDisplaySecond}
+              </span>
+            </div>
+          ) : null}
+
+          {remoteVideoTrackCount === 0 || !remoteVideoReady ? (
+            <div className="relative z-15 text-center px-3 py-2.5 rounded-2xl bg-surface/90 backdrop-blur-xs border border-hairline space-y-1.5 max-w-[220px]">
+              <div className="flex justify-center">
+                <ProfileAvatar
+                  displayName={session.peer.profile.displayName}
+                  avatarUrl={session.peer.profile.avatarUrl}
+                />
+              </div>
+              <p className="text-xs font-semibold text-ink truncate">
+                {diagnostics.peerConnectionState === 'connected'
+                  ? `${session.peer.profile.displayName}'s camera is off`
+                  : `Connecting to ${session.peer.profile.displayName}...`}
+              </p>
+            </div>
+          ) : null}
+
+          {remoteAudioBlocked ? (
+            <div className="absolute top-2.5 right-2.5 z-20">
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Volume2 className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setRemoteAudioBlocked(false);
+                  void remoteVideoRef.current?.play().catch(() => {});
+                  void remoteAudioRef.current?.play().catch(() => {});
+                }}
+              >
+                Enable Audio
+              </Button>
+            </div>
+          ) : null}
+
+          {/* Minimal Participant Label */}
+          <div className="absolute bottom-2 left-2 z-15 px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-xs text-white text-[11px] font-medium pointer-events-none max-w-[85%] truncate">
+            {session.peer.profile.displayName}
+          </div>
+        </div>
+      </div>
+    );
+
+    const dualDock = captureSnap ? (
+      <UnifiedCameraControlDock
+        mode="dual"
+        snapshot={captureSnap}
+        peerDisplayName={session.peer.profile.displayName}
+        dataChannelOpen={dataChannelOpen}
+        localCameraEnabled={mediaSnap.cameraEnabled}
+        cameraBusy={actionBusy === 'camera'}
+        onToggleCamera={() => void handleToggleCamera()}
+        localMicEnabled={mediaSnap.micEnabled}
+        micBusy={actionBusy === 'mic'}
+        onToggleMic={() => void handleToggleMic()}
+        selectedEffectId={selectedEffectId}
+        onSelectEffect={setSelectedEffectId}
+        selectedFilterId={selectedFilterId}
+        filterIntensity={filterIntensity}
+        onSelectFilter={setSelectedFilterId}
+        onFilterIntensityChange={setFilterIntensity}
+        onSelectLayout={(id) => captureCoordinatorRef.current?.setLayout(id)}
+        onSelectCountdown={(sec) => captureCoordinatorRef.current?.setCountdownSeconds(sec)}
+        dualSplit={dualSplit}
+        onDualSplitChange={setDualSplit}
+        onTakePhoto={handleDualTakePhoto}
+        onToggleReady={handleDualToggleReady}
+        onCancelCapture={() => captureCoordinatorRef.current?.cancelSequence('Canceled.')}
+        onKeepPhoto={() => captureCoordinatorRef.current?.confirmCompleted()}
+        onRespondPrepare={(accept) =>
+          captureCoordinatorRef.current?.respondToPrepare(
+            accept,
+            accept ? undefined : 'Not ready right now.'
+          )
+        }
+        onRespondRetake={(accept) =>
+          captureCoordinatorRef.current?.respondToRetake(
+            accept,
+            accept ? undefined : 'Let us keep this photo.'
+          )
+        }
+        hasReviewShots={hasReviewableShots}
+        onOpenReview={() => setReviewDismissed(false)}
+        noticeText={
+          captureNotice ||
+          mediaSnap.cameraError ||
+          mediaSnap.micError ||
+          captureSnap.error ||
+          cameraSnap.deviceChangeNotice ||
+          peerReconnectingNotice
+        }
+      />
+    ) : null;
+
+    const dualReview =
+      captureCoordinatorRef.current && captureSnap && photoCompositionRef.current ? (
+        <PhotoboothCapturePanel
+          reviewOnly
+          mode="dual"
+          coordinator={captureCoordinatorRef.current}
+          snapshot={captureSnap}
+          compositionService={photoCompositionRef.current}
+          sessionId={session.sessionId}
+          coParticipantUserId={session.peer.userId}
+          peerDisplayName={session.peer.profile.displayName}
+          dataChannelOpen={dataChannelOpen}
+          localCameraEnabled={mediaSnap.cameraEnabled}
+          remoteCameraLive={remoteVideoTrackCount > 0}
+          isDarkroom={isDarkroom}
+          dualSplit={dualSplit}
+          onDualSplitChange={setDualSplit}
+          boothFrameId="none"
+          boothFilterId={selectedFilterId}
+          onBackToCamera={() => setReviewDismissed(true)}
+          onEnableCameraClick={() => void handleToggleCamera()}
+          onOpenInStudio={() => {
+            const payload = buildStudioPayloadFromCapture({
+              sequenceId: captureSnap.sequenceId,
+              mode: 'dual',
+              layoutId: captureSnap.layoutId,
+              shots: captureSnap.shots,
+              peerDisplayName: session.peer.profile.displayName,
+              sessionId: session.sessionId,
+              coParticipantUserId: session.peer.userId,
+              darkroomDefault: isDarkroom,
+              boothFilterId: selectedFilterId,
+              boothFrameId: 'none',
+            });
+            if (payload) {
+              const id = saveStudioHandoffSession(payload);
+              navigate(`/studio/${encodeURIComponent(id)}`);
+            }
+          }}
+        />
+      ) : null;
+
+    const chatDrawerContent = (
+      <SessionChatPanel
+        embedded
+        myUserId={session.me.userId}
+        peerDisplayName={session.peer.profile.displayName}
+        messages={chatMessages}
+        onSendMessage={handleSendChatMessage}
+        micEnabled={mediaSnap.micEnabled}
+        micBusy={actionBusy === 'mic'}
+        onToggleMic={() => void handleToggleMic()}
+        isRandomMatch={isRandomMatch}
+        connected={wsStatus === 'connected'}
+      />
+    );
+
+    const workspaceModals = (
+      <>
+        {/* Keep remote audio persistently mounted even during review mode */}
+        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
+        {/* Connection Diagnostics Modal (only shown when explicitly opened from menu) */}
+        {showDiagnostics ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Connection details"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowDiagnostics(false);
+            }}
+          >
+            <Surface padding="md" className="w-full max-w-lg space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-base font-semibold text-ink">
+                  Connection details
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Close connection details"
+                  onClick={() => setShowDiagnostics(false)}
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
+                  <p className="text-muted">Connection</p>
+                  <p className="font-semibold text-ink mt-0.5 capitalize">
+                    {diagnostics.peerConnectionState}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
+                  <p className="text-muted">Link</p>
+                  <p className="font-semibold text-ink mt-0.5 capitalize">
+                    {diagnostics.iceConnectionState}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
+                  <p className="text-muted">Latency</p>
+                  <p className="font-semibold text-ink mt-0.5">
+                    {diagnostics.currentRttMs !== null ? `${diagnostics.currentRttMs} ms` : '—'}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
+                  <p className="text-muted">Signaling</p>
+                  <p className="font-semibold text-ink mt-0.5 capitalize">
+                    {wsStatus}
+                    {wsRttMs !== null ? ` (${wsRttMs}ms)` : ''}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
+                  <p className="text-muted">Sync Channel</p>
+                  <p className="font-semibold text-ink mt-0.5 capitalize">
+                    {diagnostics.dataChannelState}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
+                  <p className="text-muted">Route</p>
+                  <p className="font-semibold text-ink mt-0.5">
+                    {diagnostics.usingRelay ? 'Relay' : 'Direct'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-hairline">
+                {captureCoordinatorRef.current ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!dataChannelOpen}
+                    onClick={() => captureCoordinatorRef.current?.startClockSync()}
+                  >
+                    Re-Sync Timer
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<RefreshCw className="w-3.5 h-3.5" />}
+                  onClick={() => webrtcRef.current?.triggerIceRestart()}
+                >
+                  Reconnect Video
+                </Button>
+              </div>
+            </Surface>
+          </div>
+        ) : null}
+
+        <BlockUserModal
+          open={blockModalOpen}
+          targetUsername={session.peer.profile.username}
+          targetDisplayName={session.peer.profile.displayName}
+          onClose={() => setBlockModalOpen(false)}
+          onBlocked={() => {
+            cleanupHardwareAndTransport();
+            setBlockModalOpen(false);
+            navigate('/connections');
+          }}
+        />
+
+        <ReportUserModal
+          open={reportModalOpen}
+          targetUsername={session.peer.profile.username}
+          targetDisplayName={session.peer.profile.displayName}
+          targetType="session"
+          sessionId={session.sessionId}
+          onClose={() => setReportModalOpen(false)}
+          onSubmitted={(blocked) => {
+            setReportModalOpen(false);
+            if (blocked) {
+              cleanupHardwareAndTransport();
+              navigate('/connections');
+            }
+          }}
+        />
+      </>
+    );
+
+    return (
+      <UnifiedCameraWorkspace
+        testId={isRandomMatch ? 'random-match-workspace' : 'together-booth-workspace'}
+        topBar={topBar}
+        stage={dualStage}
+        dock={dualDock}
+        showReview={showReviewView}
+        reviewContent={dualReview}
+        chatOpen={chatOpen}
+        onCloseChat={() => setChatOpen(false)}
+        chatContent={chatDrawerContent}
+        modals={workspaceModals}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -1961,447 +2555,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         </div>
       ) : null}
 
-      {/* STATE 3: LIVE BOOTH STAGE */}
-      {(session.status === 'connecting' ||
-        session.status === 'connected' ||
-        session.status === 'reconnecting' ||
-        (session.status === 'ready' && session.bothConsented)) ? (
-        <div className="space-y-5">
-          {/* Dual Participant Stage (Dominant Visual Anchor) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Local Participant Tile */}
-            <Surface padding="sm" className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <p className="text-sm font-semibold text-ink truncate">You</p>
-                <span className="text-xs text-muted">
-                  {mediaSnap.cameraEnabled ? 'Camera on' : 'Camera off'} ·{' '}
-                  {mediaSnap.micEnabled ? 'Mic on' : 'Muted'}
-                </span>
-              </div>
-
-              <div className="relative aspect-video rounded-xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center">
-                <video
-                  ref={localVideoRef}
-                  muted
-                  playsInline
-                  autoPlay
-                  style={{ filter: buildBoothFilterCss(selectedFilterId, filterIntensity) }}
-                  className={
-                    mediaSnap.cameraEnabled
-                      ? `w-full h-full object-cover ${mirrorLocalPreview ? '-scale-x-100' : ''}`
-                      : 'hidden'
-                  }
-                />
-                <LiveCameraEffectCanvas
-                  videoRef={localVideoRef}
-                  effectId={selectedEffectId}
-                  active={mediaSnap.cameraEnabled}
-                  mirrored={mirrorLocalPreview}
-                  cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
-                  maxPreviewWidth={960}
-                  targetFps={24}
-                />
-                {mediaSnap.cameraEnabled && showFramingGuide && captureSnap ? (
-                  <CameraFramingGuide
-                    layoutId={captureSnap.layoutId}
-                    mode="dual"
-                    dualSplit={dualSplit}
-                    slotIndex={captureSnap.activeShotIndex ?? 0}
-                  />
-                ) : null}
-                {shutterFlash ? (
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 z-20 bg-white/85 pointer-events-none transition-opacity duration-150"
-                  />
-                ) : null}
-                {captureSnap?.state === 'countdown' && captureSnap.countdownDisplaySecond !== null ? (
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 z-20 bg-black/35 flex flex-col items-center justify-center pointer-events-none"
-                  >
-                    <span className="font-display text-6xl font-bold text-white drop-shadow">
-                      {captureSnap.countdownDisplaySecond === 0
-                        ? 'HOLD'
-                        : captureSnap.countdownDisplaySecond}
-                    </span>
-                    {captureSnap.activeShotIndex !== null ? (
-                      <span className="text-xs font-mono text-white/90 mt-1">
-                        Shot {captureSnap.activeShotIndex + 1} of {captureSnap.shotCount}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-                {!mediaSnap.cameraEnabled ? (
-                  <div className="text-center px-6 space-y-2">
-                    <div className="flex justify-center">
-                      <ProfileAvatar
-                        displayName={session.me.profile.displayName}
-                        avatarUrl={session.me.profile.avatarUrl}
-                      />
-                    </div>
-                    <p className="text-sm font-medium text-ink">Camera is off</p>
-                    <p className="text-xs text-muted">Turn on your camera below to start posing.</p>
-                  </div>
-                ) : null}
-              </div>
-            </Surface>
-
-            {/* Remote Peer Tile */}
-            <Surface padding="sm" className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <p className="text-sm font-semibold text-ink truncate">
-                  {session.peer.profile.displayName}
-                </p>
-                <span className="text-xs text-muted">
-                  {remoteVideoTrackCount > 0 ? 'Camera on' : 'Camera off'} ·{' '}
-                  {remoteAudioTrackCount > 0 ? 'Audio on' : 'Muted'}
-                </span>
-              </div>
-
-              <div className="relative aspect-video rounded-xl overflow-hidden bg-subtle border border-hairline flex items-center justify-center">
-                <video
-                  ref={remoteVideoRef}
-                  playsInline
-                  autoPlay
-                  style={{ filter: buildBoothFilterCss(selectedFilterId, filterIntensity) }}
-                  className={
-                    remoteVideoTrackCount > 0 ? 'w-full h-full object-cover' : 'hidden'
-                  }
-                />
-                <LiveCameraEffectCanvas
-                  videoRef={remoteVideoRef}
-                  effectId={selectedEffectId}
-                  active={remoteVideoTrackCount > 0}
-                  mirrored={false}
-                  cssFilter={buildBoothFilterCss(selectedFilterId, filterIntensity)}
-                  maxPreviewWidth={960}
-                  targetFps={24}
-                />
-                <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
-                {remoteVideoTrackCount === 0 ? (
-                  <div className="text-center px-6 space-y-2">
-                    <div className="flex justify-center">
-                      <ProfileAvatar
-                        displayName={session.peer.profile.displayName}
-                        avatarUrl={session.peer.profile.avatarUrl}
-                      />
-                    </div>
-                    <p className="text-sm font-medium text-ink">
-                      {diagnostics.peerConnectionState === 'connected'
-                        ? `${session.peer.profile.displayName}'s camera is off`
-                        : `Connecting to ${session.peer.profile.displayName}...`}
-                    </p>
-                    <p className="text-xs text-muted">
-                      {diagnostics.peerConnectionState === 'connected'
-                        ? 'Video will appear as soon as they turn on their camera.'
-                        : 'Setting up your private connection.'}
-                    </p>
-                  </div>
-                ) : null}
-                {remoteAudioBlocked ? (
-                  <div className="absolute bottom-3 inset-x-3 flex justify-center">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      icon={<Volume2 className="w-4 h-4" />}
-                      onClick={() => {
-                        setRemoteAudioBlocked(false);
-                        void remoteVideoRef.current?.play().catch(() => {});
-                        void remoteAudioRef.current?.play().catch(() => {});
-                      }}
-                    >
-                      Enable Audio
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            </Surface>
-          </div>
-
-          {/* Media Device Alerts */}
-          {cameraSnap.deviceChangeNotice ? (
-            <Alert tone="warning" title="Camera changed">
-              {cameraSnap.deviceChangeNotice}
-            </Alert>
-          ) : null}
-          {mediaSnap.cameraError ? (
-            <Alert tone="danger" title="Camera issue">
-              {mediaSnap.cameraError}
-            </Alert>
-          ) : null}
-          {mediaSnap.micError ? (
-            <Alert tone="danger" title="Microphone issue">
-              {mediaSnap.micError}
-            </Alert>
-          ) : null}
-
-          {/* Clean, Focused Media Control Bar */}
-          <Surface padding="sm" className="flex flex-wrap items-center justify-center sm:justify-between gap-2.5">
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button
-                size="sm"
-                variant={mediaSnap.cameraEnabled ? 'primary' : 'secondary'}
-                loading={actionBusy === 'camera'}
-                icon={
-                  mediaSnap.cameraEnabled ? (
-                    <Camera className="w-4 h-4" />
-                  ) : (
-                    <CameraOff className="w-4 h-4" />
-                  )
-                }
-                onClick={() => void handleToggleCamera()}
-              >
-                {mediaSnap.cameraEnabled ? 'Camera On' : 'Turn On Camera'}
-              </Button>
-
-              <Button
-                size="sm"
-                variant={mediaSnap.micEnabled ? 'primary' : 'secondary'}
-                loading={actionBusy === 'mic'}
-                icon={
-                  mediaSnap.micEnabled ? (
-                    <Mic className="w-4 h-4" />
-                  ) : (
-                    <MicOff className="w-4 h-4" />
-                  )
-                }
-                onClick={() => void handleToggleMic()}
-              >
-                {mediaSnap.micEnabled ? 'Mic On' : 'Mic Off'}
-              </Button>
-
-              {cameraSnap.devices.length > 1 ? (
-                <select
-                  aria-label="Select camera device"
-                  value={cameraSnap.selectedDeviceId ?? ''}
-                  disabled={actionBusy === 'camera'}
-                  onChange={(e) => void handleSwitchCamera(e.target.value)}
-                  className="h-9 rounded-xl bg-surface border border-hairline px-3 text-xs font-medium text-ink focus:outline-none focus:border-shutter"
-                >
-                  {cameraSnap.devices.map((dev) => (
-                    <option key={dev.deviceId} value={dev.deviceId}>
-                      {dev.label}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<FlipHorizontal2 className="w-4 h-4" />}
-                onClick={() => setMirrorLocalPreview((v) => !v)}
-              >
-                {mirrorLocalPreview ? 'Mirrored' : 'Normal'}
-              </Button>
-
-              <Button
-                size="sm"
-                variant={showFramingGuide ? 'secondary' : 'ghost'}
-                icon={<Maximize2 className="w-4 h-4" />}
-                onClick={() => setShowFramingGuide((v) => !v)}
-              >
-                {showFramingGuide ? 'Frame Guide' : 'No Guide'}
-              </Button>
-            </div>
-
-            <Button
-              size="sm"
-              variant="destructive"
-              loading={actionBusy === 'leave'}
-              icon={<PhoneOff className="w-4 h-4" />}
-              onClick={() => void handleLeaveSession()}
-            >
-              Leave
-            </Button>
-          </Surface>
-
-          {/* Compact Filters & Effects Selector for Dual Photobooth */}
-          <Surface padding="sm" className="space-y-2">
-            <div className="flex items-center justify-between gap-2 px-0.5">
-              <div
-                role="tablist"
-                aria-label="Dual booth styling options"
-                className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-subtle border border-hairline"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={deckMode === 'filters'}
-                  onClick={() => setDeckMode('filters')}
-                  className={[
-                    'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    deckMode === 'filters'
-                      ? 'bg-surface text-ink shadow-xs'
-                      : 'text-muted hover:text-ink',
-                  ].join(' ')}
-                >
-                  Filters{selectedFilterId !== 'original' ? ` · ${getBoothFilter(selectedFilterId).shortName}` : ''}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={deckMode === 'effects'}
-                  onClick={() => setDeckMode('effects')}
-                  className={[
-                    'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    deckMode === 'effects'
-                      ? 'bg-surface text-ink shadow-xs'
-                      : 'text-muted hover:text-ink',
-                  ].join(' ')}
-                >
-                  Effects{selectedEffectId !== 'none' ? ` · ${getCameraEffect(selectedEffectId).shortName}` : ''}
-                </button>
-              </div>
-              <span className="text-[11px] text-muted truncate">
-                {deckMode === 'effects'
-                  ? 'Live lens FX · Add frames in Studio'
-                  : 'Add Sanrio frames & stickers in Studio'}
-              </span>
-            </div>
-            {deckMode === 'filters' ? (
-              <BoothFilterStrip
-                compact
-                selectedFilterId={selectedFilterId}
-                intensity={filterIntensity}
-                onSelectFilter={setSelectedFilterId}
-                onIntensityChange={setFilterIntensity}
-              />
-            ) : (
-              <BoothEffectStrip
-                compact
-                selectedEffectId={selectedEffectId}
-                onSelectEffect={setSelectedEffectId}
-              />
-            )}
-          </Surface>
-
-          {/* Instant Live Chat & 1-Tap Voice Talk */}
-          <SessionChatPanel
-            myUserId={session.me.userId}
-            peerDisplayName={session.peer.profile.displayName}
-            messages={chatMessages}
-            onSendMessage={handleSendChatMessage}
-            micEnabled={mediaSnap.micEnabled}
-            micBusy={actionBusy === 'mic'}
-            onToggleMic={() => void handleToggleMic()}
-            isRandomMatch={isRandomMatch}
-            connected={wsStatus === 'connected'}
-          />
-
-          {/* Synchronized Photobooth Controls */}
-          {captureCoordinatorRef.current && captureSnap && photoCompositionRef.current ? (
-            <PhotoboothCapturePanel
-              mode="dual"
-              coordinator={captureCoordinatorRef.current}
-              snapshot={captureSnap}
-              compositionService={photoCompositionRef.current}
-              sessionId={session.sessionId}
-              coParticipantUserId={session.peer.userId}
-              peerDisplayName={session.peer.profile.displayName}
-              dataChannelOpen={diagnostics.dataChannelState === 'open'}
-              localCameraEnabled={mediaSnap.cameraEnabled}
-              remoteCameraLive={remoteVideoTrackCount > 0}
-              isDarkroom={isDarkroom}
-              dualSplit={dualSplit}
-              onDualSplitChange={setDualSplit}
-              boothFrameId="none"
-              boothFilterId={selectedFilterId}
-              onEnableCameraClick={() => void handleToggleCamera()}
-              onOpenInStudio={() => {
-                const payload = buildStudioPayloadFromCapture({
-                  sequenceId: captureSnap.sequenceId,
-                  mode: 'dual',
-                  layoutId: captureSnap.layoutId,
-                  shots: captureSnap.shots,
-                  peerDisplayName: session.peer.profile.displayName,
-                  sessionId: session.sessionId,
-                  coParticipantUserId: session.peer.userId,
-                  darkroomDefault: isDarkroom,
-                  boothFilterId: selectedFilterId,
-                  boothFrameId: 'none',
-                });
-                if (payload) {
-                  const id = saveStudioHandoffSession(payload);
-                  navigate(`/studio/${encodeURIComponent(id)}`);
-                }
-              }}
-            />
-          ) : null}
-
-          {/* Optional Collapsible Connection Details (Hidden by default) */}
-          {showDiagnostics ? (
-            <Surface padding="md" className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-sm font-semibold text-ink">
-                  Connection details
-                </h2>
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<RefreshCw className="w-3.5 h-3.5" />}
-                    onClick={() => webrtcRef.current?.triggerIceRestart()}
-                  >
-                    Reconnect Video
-                  </Button>
-                  {captureCoordinatorRef.current ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={diagnostics.dataChannelState !== 'open'}
-                      onClick={() => captureCoordinatorRef.current?.startClockSync()}
-                    >
-                      Re-Sync Timer
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
-                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="text-muted">Connection</p>
-                  <p className="font-semibold text-ink mt-0.5 capitalize">
-                    {diagnostics.peerConnectionState}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="text-muted">Link</p>
-                  <p className="font-semibold text-ink mt-0.5 capitalize">
-                    {diagnostics.iceConnectionState}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="text-muted">Latency</p>
-                  <p className="font-semibold text-ink mt-0.5">
-                    {diagnostics.currentRttMs !== null ? `${diagnostics.currentRttMs} ms` : '—'}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="text-muted">Signaling</p>
-                  <p className="font-semibold text-ink mt-0.5 capitalize">
-                    {wsStatus}
-                    {wsRttMs !== null ? ` (${wsRttMs}ms)` : ''}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="text-muted">Sync Channel</p>
-                  <p className="font-semibold text-ink mt-0.5 capitalize">
-                    {diagnostics.dataChannelState}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-subtle border border-hairline p-2.5">
-                  <p className="text-muted">Route</p>
-                  <p className="font-semibold text-ink mt-0.5">
-                    {diagnostics.usingRelay ? 'Relay' : 'Direct'}
-                  </p>
-                </div>
-              </div>
-            </Surface>
-          ) : null}
-        </div>
-      ) : null}
+      {/* Live Booth Stage (State 3) is rendered above via UnifiedCameraWorkspace */}
 
       {/* STATE 4: SESSION ENDED */}
       {isTerminal ? (
