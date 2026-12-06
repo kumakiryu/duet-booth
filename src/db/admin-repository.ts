@@ -740,38 +740,25 @@ export async function listAdminStaff(): Promise<AdminStaffListResponse> {
     const lastActionMap = new Map<string, { eventType: string; createdAt: string }>();
 
     if (staffIds.length > 0) {
-      // Single batched query using PostgreSQL DISTINCT ON (no N+1)
-      const latestActionRows = await db.execute<{
-        actor_user_id: string;
-        event_type: string;
-        created_at: Date | string;
-      }>(sql`
-        SELECT DISTINCT ON (actor_user_id)
-          actor_user_id,
-          event_type,
-          created_at
-        FROM safety_audit_events
-        WHERE actor_user_id IN (${sql.join(
-          staffIds.map((id) => sql`${id}::uuid`),
-          sql`, `
-        )})
-        ORDER BY actor_user_id, created_at DESC
-      `);
+      // Single batched query using PostgreSQL DISTINCT ON via Drizzle so custom SQL_SCHEMA (e.g. duetbooth) is always qualified
+      const latestActionRows = await db
+        .selectDistinctOn([safetyAuditEvents.actorUserId], {
+          actorUserId: safetyAuditEvents.actorUserId,
+          eventType: safetyAuditEvents.eventType,
+          createdAt: safetyAuditEvents.createdAt,
+        })
+        .from(safetyAuditEvents)
+        .where(inArray(safetyAuditEvents.actorUserId, staffIds))
+        .orderBy(safetyAuditEvents.actorUserId, desc(safetyAuditEvents.createdAt));
 
-      const rowsArray = Array.isArray(latestActionRows)
-        ? latestActionRows
-        : ((latestActionRows as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? []);
-
-      for (const r of rowsArray) {
-        const actorId = String(r.actor_user_id ?? '');
-        if (!actorId) continue;
-        const createdAtRaw = r.created_at;
+      for (const r of latestActionRows) {
+        if (!r.actorUserId) continue;
         const createdAtIso =
-          createdAtRaw instanceof Date
-            ? createdAtRaw.toISOString()
-            : new Date(String(createdAtRaw)).toISOString();
-        lastActionMap.set(actorId, {
-          eventType: String(r.event_type ?? ''),
+          r.createdAt instanceof Date
+            ? r.createdAt.toISOString()
+            : new Date(String(r.createdAt)).toISOString();
+        lastActionMap.set(r.actorUserId, {
+          eventType: r.eventType,
           createdAt: createdAtIso,
         });
       }

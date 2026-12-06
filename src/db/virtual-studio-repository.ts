@@ -1,4 +1,4 @@
-import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { and, desc, eq, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import { blocks, sessions, studioPresets } from './schema.ts';
 import {
@@ -323,31 +323,26 @@ export async function updateSessionVirtualStudioState(params: {
   assertUuid(params.sessionId, 'sessionId');
 
   return db.transaction(async (tx) => {
-    // Acquire row-level lock on session so concurrent edits serialize cleanly
-    const lockedResult = await tx.execute(
-      sql`SELECT id, initiator_id, invitee_id, status, virtual_studio_state, virtual_studio_revision, updated_at
-          FROM sessions
-          WHERE id = ${params.sessionId}
-          FOR UPDATE`
-    );
-
-    const row = lockedResult.rows[0] as
-      | {
-          id: string;
-          initiator_id: string;
-          invitee_id: string;
-          status: string;
-          virtual_studio_state: Record<string, unknown> | null;
-          virtual_studio_revision: number;
-          updated_at: Date | string;
-        }
-      | undefined;
+    // Acquire row-level lock on session via Drizzle so custom SQL_SCHEMA (e.g. duetbooth) is always qualified
+    const [row] = await tx
+      .select({
+        id: sessions.id,
+        initiatorId: sessions.initiatorId,
+        inviteeId: sessions.inviteeId,
+        status: sessions.status,
+        virtualStudioState: sessions.virtualStudioState,
+        virtualStudioRevision: sessions.virtualStudioRevision,
+        updatedAt: sessions.updatedAt,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, params.sessionId))
+      .for('update');
 
     if (!row) {
       throw new VirtualStudioError(404, 'SESSION_NOT_FOUND', 'Photobooth session not found.');
     }
 
-    if (row.initiator_id !== params.userId && row.invitee_id !== params.userId) {
+    if (row.initiatorId !== params.userId && row.inviteeId !== params.userId) {
       throw new VirtualStudioError(
         403,
         'NOT_SESSION_PARTICIPANT',
@@ -363,7 +358,7 @@ export async function updateSessionVirtualStudioState(params: {
       );
     }
 
-    const peerUserId = row.initiator_id === params.userId ? row.invitee_id : row.initiator_id;
+    const peerUserId = row.initiatorId === params.userId ? row.inviteeId : row.initiatorId;
     const [block] = await tx
       .select({ id: blocks.id })
       .from(blocks)
@@ -384,10 +379,10 @@ export async function updateSessionVirtualStudioState(params: {
     }
 
     const updatedAtDate =
-      row.updated_at instanceof Date ? row.updated_at : new Date(String(row.updated_at));
+      row.updatedAt instanceof Date ? row.updatedAt : new Date(String(row.updatedAt));
     const current = parsePersistedSharedState(
-      row.virtual_studio_state,
-      Number(row.virtual_studio_revision ?? 0),
+      row.virtualStudioState,
+      Number(row.virtualStudioRevision ?? 0),
       updatedAtDate
     );
 
@@ -405,8 +400,8 @@ export async function updateSessionVirtualStudioState(params: {
     if (resolved.conflict) {
       return {
         sessionId: row.id,
-        initiatorId: row.initiator_id,
-        inviteeId: row.invitee_id,
+        initiatorId: row.initiatorId,
+        inviteeId: row.inviteeId,
         conflict: true,
         state: resolved.state,
       };
@@ -429,8 +424,8 @@ export async function updateSessionVirtualStudioState(params: {
 
     return {
       sessionId: row.id,
-      initiatorId: row.initiator_id,
-      inviteeId: row.invitee_id,
+      initiatorId: row.initiatorId,
+      inviteeId: row.inviteeId,
       conflict: false,
       state: resolved.state,
     };
