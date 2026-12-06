@@ -2,10 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PRIMARY_NAV_ITEMS, matchRoute, normalizePathname } from './routes';
 
-test('PRIMARY_NAV_ITEMS defines approved navigation destinations including Feed and Messages', () => {
+test('PRIMARY_NAV_ITEMS defines approved navigation destinations including Feed, Messages, and Creative Studio', () => {
   assert.deepEqual(
     PRIMARY_NAV_ITEMS.map((item) => item.label),
-    ['Home', 'Feed', 'Discover', 'Connections', 'Messages', 'Photobooth', 'My Gallery', 'Profile', 'Settings']
+    [
+      'Home',
+      'Feed',
+      'Discover',
+      'Connections',
+      'Messages',
+      'Photobooth',
+      'Creative Studio',
+      'My Gallery',
+      'Profile',
+      'Settings',
+    ]
   );
   assert.equal(
     PRIMARY_NAV_ITEMS.filter((item) => item.mobilePrimary).length,

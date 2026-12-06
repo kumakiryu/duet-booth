@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { resolveDbSslOption } from './connection-config.ts';
-import { isTransientPgError, withRetry } from '../lib/resilience.ts';
+import { classifyIdlePoolError, isTransientPgError, withRetry } from '../lib/resilience.ts';
 import * as schema from './schema.ts';
 
 declare global {
@@ -11,8 +11,8 @@ declare global {
 
 /**
  * Lazy Cloud SQL PostgreSQL connection pool using the mandatory Object Method.
- * Configured with TCP keepalive, idle recycling, and generous cold-start timeout
- * so Cloud SQL scale-to-zero wake-ups never hang indefinitely on stale sockets.
+ * Configured with TCP keepalive, proactive idle recycling, and generous cold-start timeout
+ * so Cloud SQL scale-to-zero wake-ups never hang or spam stderr on dropped idle sockets.
  */
 export const createPool = () => {
   if (!global._postgresPool) {
@@ -29,14 +29,21 @@ export const createPool = () => {
       ...(ssl ? { ssl } : {}),
       max: 10,
       connectionTimeoutMillis: 25_000,
-      idleTimeoutMillis: 20_000,
+      idleTimeoutMillis: 12_000,
       query_timeout: 25_000,
       keepAlive: true,
-      keepAliveInitialDelayMillis: 10_000,
+      keepAliveInitialDelayMillis: 5_000,
+      allowExitOnIdle: false,
     });
 
     global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+      const info = classifyIdlePoolError(err);
+      if (info.transient) {
+        // Cloud SQL scale-to-zero / upstream proxies routinely drop idle TCP connections.
+        // pg.Pool automatically evicts the dead idle client and opens a fresh one on next query.
+        return;
+      }
+      console.error(`[db] Non-transient idle SQL pool error: ${info.summary}`);
     });
   }
   return global._postgresPool;

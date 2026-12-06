@@ -6,6 +6,7 @@ import {
   computeRenderedDimensions,
   type StudioCanvasRenderer,
 } from '../../lib/studio/renderer';
+import { computeFittedStageBox } from '../../lib/studio/stage-fit';
 import { clampCropTransform } from '../../lib/studio/recipe';
 import type {
   CropTransform,
@@ -46,13 +47,49 @@ export function StudioCanvasStage({
   onCommitCropDrag,
 }: StudioCanvasStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const matRef = useRef<HTMLDivElement | null>(null);
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const renderTokenRef = useRef(0);
-  const [canvasAspect, setCanvasAspect] = useState<string>('1200 / 1280');
+  const [canvasDims, setCanvasDims] = useState<{ width: number; height: number }>({
+    width: 1200,
+    height: 1280,
+  });
+  const [matInnerDims, setMatInnerDims] = useState<{ width: number; height: number } | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
 
   const showInteractiveCrop = cropModeActive && cropTarget === 'composition';
+
+  // Measure the available mat stage area so the canvas scales cleanly on mobile & desktop without vertical scrolling
+  useEffect(() => {
+    const el = matRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const style = window.getComputedStyle(el);
+      const padX =
+        (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const padY =
+        (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      const innerW = Math.max(0, el.clientWidth - padX);
+      const innerH = Math.max(0, el.clientHeight - padY);
+      setMatInnerDims((prev) =>
+        prev && prev.width === innerW && prev.height === innerH
+          ? prev
+          : { width: innerW, height: innerH }
+      );
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // Coalesced requestAnimationFrame Canvas rendering so rapid slider drags stay responsive
   useEffect(() => {
@@ -71,7 +108,7 @@ export function StudioCanvasStage({
         })
         .then((metrics) => {
           if (token !== renderTokenRef.current) return;
-          setCanvasAspect(`${metrics.width} / ${metrics.height}`);
+          setCanvasDims({ width: metrics.width, height: metrics.height });
           setRenderError(null);
         })
         .catch((err) => {
@@ -86,6 +123,16 @@ export function StudioCanvasStage({
       }
     };
   }, [renderer, session, recipe, showInteractiveCrop]);
+
+  const fittedStageBox = matInnerDims
+    ? computeFittedStageBox(
+        matInnerDims.width,
+        matInnerDims.height,
+        canvasDims.width,
+        canvasDims.height
+      )
+    : null;
+  const canvasAspect = `${canvasDims.width} / ${canvasDims.height}`;
 
   const layout = getPhotoboothLayout(recipe.layoutId);
   const fullOutputDims = computeRenderedDimensions(
@@ -244,19 +291,27 @@ export function StudioCanvasStage({
   const compCrop = clampCropTransform(recipe.compositionCrop);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-1 lg:gap-3 h-full min-h-0 lg:h-auto">
       {/* Main Studio Mat Stage */}
       <div
+        ref={matRef}
         onClick={() => onSelectLayer(null)}
-        className="relative rounded-2xl bg-subtle border border-hairline p-4 sm:p-6 flex items-center justify-center min-h-[380px] sm:min-h-[540px] select-none overflow-hidden"
+        className="relative flex-1 min-h-0 w-full rounded-xl lg:rounded-2xl bg-subtle border border-hairline p-2 sm:p-3 lg:p-6 flex items-center justify-center lg:min-h-[540px] lg:h-[68vh] select-none overflow-hidden"
       >
         {renderError ? (
           <p className="text-sm text-danger font-medium">{renderError}</p>
         ) : (
           <div
             ref={stageBoxRef}
-            style={{ aspectRatio: canvasAspect }}
-            className="relative max-h-[62vh] sm:max-h-[66vh] max-w-full shadow-md rounded-lg overflow-visible"
+            style={
+              fittedStageBox
+                ? {
+                    width: `${fittedStageBox.width}px`,
+                    height: `${fittedStageBox.height}px`,
+                  }
+                : { aspectRatio: canvasAspect }
+            }
+            className="relative max-h-full max-w-full shadow-md rounded-lg overflow-visible"
           >
             <canvas
               ref={canvasRef}
@@ -401,18 +456,20 @@ export function StudioCanvasStage({
         )}
       </div>
 
-      {/* Plain Editorial Metadata Bar (Zero Pills) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-mono text-muted">
-        <span>
-          {layout.name} · {fullOutputDims.width}×{fullOutputDims.height}px
+      {/* Plain Editorial Metadata Bar (Zero Pills — compact single line on mobile) */}
+      <div className="shrink-0 flex items-center justify-between gap-2 px-1 text-[10px] lg:text-xs font-mono text-muted">
+        <span className="truncate">
+          {layout.name} · {fullOutputDims.width}×{fullOutputDims.height}
           {recipe.compositionCrop.rotationDeg !== 0
-            ? ` · Rotated ${recipe.compositionCrop.rotationDeg}°`
+            ? ` · ${recipe.compositionCrop.rotationDeg}°`
             : ''}
         </span>
-        <span>
-          Filter: {activeFilter.name}
-          {recipe.filterId !== 'original' ? ` (${recipe.filterIntensity}%)` : ''} ·{' '}
-          {recipe.layers.length} {recipe.layers.length === 1 ? 'layer' : 'layers'}
+        <span className="truncate shrink-0">
+          {activeFilter.name}
+          {recipe.filterId !== 'original' ? ` ${recipe.filterIntensity}%` : ''}
+          {recipe.layers.length > 0
+            ? ` · ${recipe.layers.length} ${recipe.layers.length === 1 ? 'layer' : 'layers'}`
+            : ''}
         </span>
       </div>
     </div>

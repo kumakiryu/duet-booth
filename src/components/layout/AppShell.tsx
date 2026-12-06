@@ -17,6 +17,7 @@ import {
   Sun,
   User,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import { Link, useRouter } from '../../router/RouterProvider';
@@ -40,6 +41,7 @@ const NAV_ICONS: Record<PrimaryNavId, ReactNode> = {
   connections: <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
   messages: <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />,
   booth: <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  studio: <Wand2 className="w-4 h-4 shrink-0" aria-hidden="true" />,
   gallery: <Images className="w-4 h-4 shrink-0" aria-hidden="true" />,
   profile: <User className="w-4 h-4 shrink-0" aria-hidden="true" />,
   settings: <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />,
@@ -214,6 +216,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
   const isMessagesRoute = route.screen === 'messages' && canPrefetchMemberData;
   const isCameraWorkspaceRoute =
     isActiveSessionWorkspaceRoute(route.screen, route.params.id) && canPrefetchMemberData;
+  const isStudioWorkspaceRoute = route.screen === 'photo-editor' && canPrefetchMemberData;
   const isBoothLiveRoute =
     (isCameraWorkspaceRoute || route.screen === 'virtual-studio') && canPrefetchMemberData;
 
@@ -369,11 +372,24 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Compact Top Bar (56px) — hidden inside active camera workspace which has its own compact top bar */}
-      {!isCameraWorkspaceRoute ? (
-        <header className="lg:hidden sticky top-0 z-40 h-14 bg-surface/95 backdrop-blur-sm border-b border-hairline px-4 flex items-center justify-between gap-4">
+      {/* Mobile & Tablet Compact Top Bar (56px) — hidden inside active camera & studio workspaces which have their own compact top bar */}
+      {!isCameraWorkspaceRoute && !isStudioWorkspaceRoute ? (
+        <header className="lg:hidden sticky top-0 z-40 h-14 bg-surface/95 backdrop-blur-sm border-b border-hairline px-4 flex items-center justify-between gap-2">
           <BrandWordmark to="/" className="text-lg" />
           <div className="flex items-center gap-1">
+            {canPrefetchMemberData ? (
+              <Link
+                to="/studio/preview"
+                onTouchStart={() => prefetchDestination('/studio/preview')}
+                onFocus={() => prefetchDestination('/studio/preview')}
+                aria-label="Open Creative Studio"
+                data-testid="mobile-header-studio-btn"
+                className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg bg-subtle border border-hairline text-xs font-medium text-ink hover:border-shutter hover:text-shutter transition-colors duration-150 whitespace-nowrap"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-shutter shrink-0" aria-hidden="true" />
+                <span>Studio</span>
+              </Link>
+            ) : null}
             <button
               type="button"
               onClick={toggleTheme}
@@ -534,9 +550,11 @@ function AppShellLayout({ children }: { children: ReactNode }) {
             ? 'flex-1 min-w-0 pb-14 lg:pb-0'
             : isCameraWorkspaceRoute
               ? 'flex-1 min-w-0 pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-0 overflow-x-hidden'
-              : isBoothLiveRoute
-                ? 'flex-1 min-w-0 pb-16 lg:pb-4 overflow-x-hidden'
-                : 'flex-1 min-w-0 pb-20 lg:pb-12'
+              : isStudioWorkspaceRoute
+                ? 'flex-1 min-w-0 pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-10 overflow-x-hidden'
+                : isBoothLiveRoute
+                  ? 'flex-1 min-w-0 pb-16 lg:pb-4 overflow-x-hidden'
+                  : 'flex-1 min-w-0 pb-20 lg:pb-12'
         }
       >
         <div
@@ -545,9 +563,11 @@ function AppShellLayout({ children }: { children: ReactNode }) {
               ? 'max-w-7xl mx-auto px-0 sm:px-4 lg:px-6 py-0 sm:py-4 lg:py-5'
               : isCameraWorkspaceRoute
                 ? 'max-w-[1440px] mx-auto px-2 sm:px-4 lg:px-5 py-1.5 sm:py-2 lg:py-3'
-                : isBoothLiveRoute
-                  ? 'max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 py-2 sm:py-3 lg:py-4'
-                  : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
+                : isStudioWorkspaceRoute
+                  ? 'max-w-7xl mx-auto px-2 sm:px-4 lg:px-8 py-1.5 sm:py-2 lg:py-8'
+                  : isBoothLiveRoute
+                    ? 'max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 py-2 sm:py-3 lg:py-4'
+                    : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
           }
         >
           <IncomingInviteBanner />

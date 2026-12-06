@@ -6,6 +6,7 @@ import {
   Download,
   ImagePlus,
   Moon,
+  MoreHorizontal,
   Redo2,
   RotateCcw,
   Sparkles,
@@ -156,9 +157,29 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [savePayload, setSavePayload] = useState<SaveToGalleryPayload | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [loadingSample, setLoadingSample] = useState(false);
   const [loadingSavedPhoto, setLoadingSavedPhoto] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [moreMenuOpen]);
 
   // Sync if photoSessionId changes to another active handoff OR a saved Gallery photo UUID
   useEffect(() => {
@@ -532,29 +553,90 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
     />
   );
 
+  const handleOpenSaveModal = () => {
+    const renderer = rendererRef.current;
+    if (!renderer || !session) return;
+    const sourceBlobs = session.shots
+      .map((s) => s.localBlob ?? s.remoteBlob)
+      .filter((b): b is Blob => Boolean(b));
+    setSavePayload({
+      getPrimaryBlob: async () => {
+        const exported = await renderer.exportComposition(session, recipe, {
+          format: 'image/png',
+          quality: 0.94,
+          filenameBase: `duetbooth-${recipe.layoutId}`,
+        });
+        URL.revokeObjectURL(exported.objectUrl);
+        return exported.blob;
+      },
+      sourceBlobs,
+      layoutId: recipe.layoutId,
+      captureMode:
+        session.mode === 'dual'
+          ? 'dual'
+          : session.mode === 'upload'
+            ? 'upload'
+            : session.mode === 'sample'
+              ? 'sample'
+              : 'solo',
+      mediaCategory: 'edited_composition',
+      sessionId: session.sessionId ?? null,
+      coParticipantUserId: session.coParticipantUserId ?? null,
+      peerDisplayName: session.peerDisplayName,
+      editRecipe: recipe as unknown as Record<string, unknown>,
+    });
+  };
+
   /* Empty / Direct-Entry Launch View when no Phase 5 capture is currently handed off */
   if (!session) {
     return (
-      <div className="space-y-6" data-testid="studio-empty-launcher">
+      <div
+        className="space-y-4 lg:space-y-6 py-1 lg:py-0"
+        data-testid="studio-empty-launcher"
+      >
         {hiddenFileInput}
 
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-hairline pb-5">
-          <div className="space-y-1.5">
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-ink tracking-tight">
-              Photo Editor
-            </h1>
-            <p className="text-sm text-muted max-w-xl">
-              Add filters, frames, stickers, and layouts to your photobooth strips or your own photos.
-            </p>
+        <div className="flex items-center justify-between gap-3 border-b border-hairline pb-3 lg:pb-5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('/booth')}
+              aria-label="Back to Photobooth"
+              className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl bg-surface border border-hairline text-ink hover:bg-subtle cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <div className="min-w-0 space-y-0.5 lg:space-y-1.5">
+              <h1 className="font-display text-lg sm:text-2xl lg:text-3xl font-semibold text-ink tracking-tight truncate">
+                Creative Studio
+              </h1>
+              <p className="text-xs sm:text-sm text-muted max-w-xl line-clamp-1 lg:line-clamp-none">
+                Add filters, frames, stickers, and layouts to your photobooth strips or your own photos.
+              </p>
+            </div>
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          <button
+            type="button"
             onClick={toggleTheme}
+            aria-label={isDarkroom ? 'Switch to Studio Light' : 'Switch to Darkroom Mode'}
+            className="sm:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl bg-surface border border-hairline text-ink hover:bg-subtle cursor-pointer shrink-0"
           >
-            {isDarkroom ? 'Light Mode' : 'Darkroom'}
-          </Button>
+            {isDarkroom ? (
+              <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
+            ) : (
+              <Moon className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
+          <div className="hidden sm:block shrink-0">
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={isDarkroom ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              onClick={toggleTheme}
+            >
+              {isDarkroom ? 'Light Mode' : 'Darkroom'}
+            </Button>
+          </div>
         </div>
 
         {loadingSavedPhoto ? (
@@ -569,46 +651,63 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
           </Alert>
         ) : null}
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          <Surface padding="md" className="flex flex-col justify-between gap-5 border-hairline-strong">
-            <div className="space-y-2">
-              <div className="w-10 h-10 rounded-xl bg-subtle text-shutter flex items-center justify-center">
+        {/* Compact mobile stacked cards (all 3 fit above the fold without scrolling), 3-col on md+ */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 lg:gap-5">
+          <Surface
+            padding="sm"
+            className="md:p-6 flex flex-col justify-between gap-3 md:gap-5 border-hairline-strong"
+          >
+            <div className="flex items-start gap-3 md:block md:space-y-2">
+              <div className="w-10 h-10 rounded-xl bg-subtle text-shutter flex items-center justify-center shrink-0">
                 <Camera className="w-5 h-5" aria-hidden="true" />
               </div>
-              <h2 className="font-display text-lg font-semibold text-ink">
-                Take Photos
-              </h2>
-              <p className="text-sm text-muted leading-relaxed">
-                Snap a strip solo or with a friend, then open it right here to style and save.
-              </p>
+              <div className="space-y-0.5 md:space-y-1.5 min-w-0">
+                <h2 className="font-display text-base md:text-lg font-semibold text-ink">
+                  Take Photos
+                </h2>
+                <p className="text-xs md:text-sm text-muted leading-snug md:leading-relaxed">
+                  Snap a strip solo or with a friend, then open it right here to style and save.
+                </p>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 md:flex md:flex-wrap gap-2">
               <Button
+                size="sm"
                 variant="primary"
                 icon={<Camera className="w-4 h-4" />}
                 onClick={() => navigate('/booth/live')}
               >
                 Solo Booth
               </Button>
-              <Button variant="secondary" onClick={() => navigate('/session/preview')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => navigate('/session/preview')}
+              >
                 With a Friend
               </Button>
             </div>
           </Surface>
 
-          <Surface padding="md" className="flex flex-col justify-between gap-5">
-            <div className="space-y-2">
-              <div className="w-10 h-10 rounded-xl bg-subtle text-ink flex items-center justify-center">
+          <Surface
+            padding="sm"
+            className="md:p-6 flex flex-col justify-between gap-3 md:gap-5"
+          >
+            <div className="flex items-start gap-3 md:block md:space-y-2">
+              <div className="w-10 h-10 rounded-xl bg-subtle text-ink flex items-center justify-center shrink-0">
                 <ImagePlus className="w-5 h-5" aria-hidden="true" />
               </div>
-              <h2 className="font-display text-lg font-semibold text-ink">
-                Upload Photos
-              </h2>
-              <p className="text-sm text-muted leading-relaxed">
-                Pick 1 to 6 photos from your device to arrange in a strip and edit privately.
-              </p>
+              <div className="space-y-0.5 md:space-y-1.5 min-w-0">
+                <h2 className="font-display text-base md:text-lg font-semibold text-ink">
+                  Upload Photos
+                </h2>
+                <p className="text-xs md:text-sm text-muted leading-snug md:leading-relaxed">
+                  Pick 1 to 6 photos from your device to arrange in a strip and edit privately.
+                </p>
+              </div>
             </div>
             <Button
+              size="sm"
               variant="secondary"
               icon={<ImagePlus className="w-4 h-4" />}
               onClick={() => fileInputRef.current?.click()}
@@ -617,19 +716,25 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
             </Button>
           </Surface>
 
-          <Surface padding="md" className="flex flex-col justify-between gap-5">
-            <div className="space-y-2">
-              <div className="w-10 h-10 rounded-xl bg-subtle text-ink flex items-center justify-center">
+          <Surface
+            padding="sm"
+            className="md:p-6 flex flex-col justify-between gap-3 md:gap-5"
+          >
+            <div className="flex items-start gap-3 md:block md:space-y-2">
+              <div className="w-10 h-10 rounded-xl bg-subtle text-ink flex items-center justify-center shrink-0">
                 <Sparkles className="w-5 h-5" aria-hidden="true" />
               </div>
-              <h2 className="font-display text-lg font-semibold text-ink">
-                Try Sample Photos
-              </h2>
-              <p className="text-sm text-muted leading-relaxed">
-                Load a sample 4-photo strip to try out filters, frames, and stickers right away.
-              </p>
+              <div className="space-y-0.5 md:space-y-1.5 min-w-0">
+                <h2 className="font-display text-base md:text-lg font-semibold text-ink">
+                  Try Sample Photos
+                </h2>
+                <p className="text-xs md:text-sm text-muted leading-snug md:leading-relaxed">
+                  Load a sample 4-photo strip to try out filters, frames, and stickers right away.
+                </p>
+              </div>
             </div>
             <Button
+              size="sm"
               variant="secondary"
               loading={loadingSample}
               icon={<Sparkles className="w-4 h-4" />}
@@ -648,33 +753,162 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
   const isDirty = !areRecipesEqual(recipe, baselineRecipe);
 
   return (
-    <div className="space-y-5" data-testid="studio-workspace">
+    <div
+      className="h-[calc(100dvh-3.5rem-0.75rem-env(safe-area-inset-bottom))] flex flex-col gap-1.5 overflow-hidden lg:h-auto lg:block lg:overflow-visible lg:space-y-5"
+      data-testid="studio-workspace"
+    >
       {hiddenFileInput}
 
-      {/* Compact Studio Top Action Bar */}
-      <header className="flex flex-col gap-3 border-b border-hairline pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<ArrowLeft className="w-4 h-4" />}
+      {/* Compact Studio Top Action Bar (Single row on mobile, full labeled toolbar on desktop) */}
+      <header className="shrink-0 flex flex-col gap-2 lg:gap-3 border-b border-hairline pb-1.5 lg:pb-4">
+        <div className="flex items-center justify-between gap-2 lg:gap-3">
+          <div className="flex items-center gap-2 lg:gap-3 min-w-0">
+            <button
+              type="button"
               onClick={() => navigate('/booth/live')}
+              aria-label="Back to Photobooth"
+              className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl bg-surface border border-hairline text-ink hover:bg-subtle cursor-pointer shrink-0"
             >
-              Booth
-            </Button>
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <div className="hidden lg:block shrink-0">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<ArrowLeft className="w-4 h-4" />}
+                onClick={() => navigate('/booth/live')}
+              >
+                Booth
+              </Button>
+            </div>
             <div className="min-w-0">
-              <h1 className="font-display text-lg sm:text-xl font-semibold text-ink leading-tight truncate">
-                Creative Studio
+              <h1 className="font-display text-sm sm:text-base lg:text-xl font-semibold text-ink leading-tight truncate">
+                <span className="lg:hidden">Studio</span>
+                <span className="hidden lg:inline">Creative Studio</span>
               </h1>
-              <p className="text-xs font-mono text-muted truncate" data-testid="studio-source-origin">
+              <p
+                className="text-[10px] lg:text-xs font-mono text-muted truncate"
+                data-testid="studio-source-origin"
+              >
                 {describeSourceOrigin(session)}
               </p>
             </div>
           </div>
 
-          {/* Primary Editing Controls: Undo, Redo, Reset, Theme, Upload, Export */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Mobile Single-Row Compact Controls (Undo, Redo, More Menu, Save) */}
+          <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={!canUndo(history)}
+              onClick={handleUndo}
+              aria-label="Undo"
+              title="Undo"
+              data-testid="studio-mobile-undo-btn"
+              className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-surface border border-hairline text-ink disabled:opacity-40 cursor-pointer"
+            >
+              <Undo2 className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={!canRedo(history)}
+              onClick={handleRedo}
+              aria-label="Redo"
+              title="Redo"
+              data-testid="studio-mobile-redo-btn"
+              className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-surface border border-hairline text-ink disabled:opacity-40 cursor-pointer"
+            >
+              <Redo2 className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <div className="relative" ref={moreMenuRef}>
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-label="More studio actions"
+                aria-expanded={moreMenuOpen}
+                data-testid="studio-mobile-more-btn"
+                className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-surface border border-hairline text-ink cursor-pointer"
+              >
+                <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {moreMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label="Studio actions"
+                  className="absolute right-0 mt-1.5 w-48 rounded-2xl bg-surface border border-hairline shadow-overlay p-1.5 z-40 space-y-0.5"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setExportModalOpen(true);
+                    }}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-medium text-ink hover:bg-subtle cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-muted" aria-hidden="true" />
+                    <span>Export / Download</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-medium text-ink hover:bg-subtle cursor-pointer"
+                  >
+                    <ImagePlus className="w-4 h-4 text-muted" aria-hidden="true" />
+                    <span>Swap Photos</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      toggleTheme();
+                    }}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-medium text-ink hover:bg-subtle cursor-pointer"
+                  >
+                    {isDarkroom ? (
+                      <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-muted" aria-hidden="true" />
+                    )}
+                    <span>{isDarkroom ? 'Studio Light' : 'Darkroom Mode'}</span>
+                  </button>
+                  {isDirty ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setConfirmResetOpen(true);
+                      }}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-medium text-danger hover:bg-subtle cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                      <span>Reset All Edits</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleOpenSaveModal}
+              data-testid="studio-mobile-save-btn"
+              className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl bg-shutter text-shutter-ink text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <CloudUpload className="w-4 h-4" aria-hidden="true" />
+              <span>Save</span>
+            </button>
+          </div>
+
+          {/* Desktop Primary Editing Controls: Undo, Redo, Reset, Theme, Upload, Export, Save */}
+          <div className="hidden lg:flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="secondary"
@@ -736,39 +970,7 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
               size="sm"
               variant="primary"
               icon={<CloudUpload className="w-4 h-4" />}
-              onClick={() => {
-                const renderer = rendererRef.current;
-                if (!renderer || !session) return;
-                const sourceBlobs = session.shots
-                  .map((s) => s.localBlob ?? s.remoteBlob)
-                  .filter((b): b is Blob => Boolean(b));
-                setSavePayload({
-                  getPrimaryBlob: async () => {
-                    const exported = await renderer.exportComposition(session, recipe, {
-                      format: 'image/png',
-                      quality: 0.94,
-                      filenameBase: `duetbooth-${recipe.layoutId}`,
-                    });
-                    URL.revokeObjectURL(exported.objectUrl);
-                    return exported.blob;
-                  },
-                  sourceBlobs,
-                  layoutId: recipe.layoutId,
-                  captureMode:
-                    session.mode === 'dual'
-                      ? 'dual'
-                      : session.mode === 'upload'
-                        ? 'upload'
-                        : session.mode === 'sample'
-                          ? 'sample'
-                          : 'solo',
-                  mediaCategory: 'edited_composition',
-                  sessionId: session.sessionId ?? null,
-                  coParticipantUserId: session.coParticipantUserId ?? null,
-                  peerDisplayName: session.peerDisplayName,
-                  editRecipe: recipe as unknown as Record<string, unknown>,
-                });
-              }}
+              onClick={handleOpenSaveModal}
               data-testid="studio-save-gallery-btn"
             >
               Save to Gallery
@@ -779,10 +981,9 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
         {/* Inline Non-Blocking Reset Confirmation */}
         {confirmResetOpen ? (
           <Alert tone="warning" title="Reset all editing changes?">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>
-                This restores your original captured frames with default adjustments and removes
-                overlays. You can still Undo right after.
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs sm:text-sm">
+                Restores your original frames and removes overlays. You can Undo right after.
               </span>
               <div className="flex items-center gap-2 shrink-0">
                 <Button
@@ -807,18 +1008,18 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
 
         {/* Layout Compatibility Notice */}
         {layoutWarning ? (
-          <Alert tone="info" title="Layout switched non-destructively">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span data-testid="studio-layout-warning">{layoutWarning}</span>
-              <button
-                type="button"
-                onClick={() => setLayoutWarning(null)}
-                className="text-xs font-medium underline cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          </Alert>
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-subtle border border-hairline text-xs text-ink">
+            <span className="truncate" data-testid="studio-layout-warning">
+              {layoutWarning}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLayoutWarning(null)}
+              className="text-xs font-medium text-shutter underline cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
         ) : null}
 
         {uploadError ? (
@@ -828,10 +1029,10 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
         ) : null}
       </header>
 
-      {/* Main 2-Column Editorial Studio Layout (Dominant Canvas Left + Tool Inspector Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Dominant Live Canvas Stage */}
-        <div className="lg:col-span-7 xl:col-span-8">
+      {/* Main Split Workspace: Viewport-locked vertical split on mobile, 2-Column Editorial Studio on desktop */}
+      <div className="flex-1 min-h-0 flex flex-col gap-1.5 lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start">
+        {/* Dominant Live Canvas Stage (Always visible on mobile while tapping tools below) */}
+        <div className="flex-1 min-h-0 lg:col-span-7 xl:col-span-8">
           <StudioCanvasStage
             renderer={rendererRef.current}
             session={session}
@@ -848,12 +1049,12 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
           />
         </div>
 
-        {/* Right/Bottom Studio Tool Rail + Active Panel */}
-        <div className="lg:col-span-5 xl:col-span-4 space-y-3">
-          {/* 7-Tool Segmented Bar (Touch-friendly >= 44px height) */}
+        {/* Bottom Dock (mobile) / Right Inspector (desktop) */}
+        <div className="shrink-0 flex flex-col gap-1.5 lg:col-span-5 xl:col-span-4 lg:space-y-3 lg:gap-0">
+          {/* 7-Tool Segmented Bar: Single-row horizontal rail on mobile, 4-col grid on desktop */}
           <nav
             aria-label="Creative Studio editing tools"
-            className="grid grid-cols-4 sm:grid-cols-7 lg:grid-cols-4 gap-1.5"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:grid lg:grid-cols-4 lg:gap-1.5 lg:overflow-visible lg:pb-0"
           >
             {STUDIO_TOOL_TABS.map((tab) => {
               const Icon = tab.icon;
@@ -866,21 +1067,24 @@ export function StudioPage({ photoSessionId }: { photoSessionId: string }) {
                   data-testid={`studio-tab-${tab.id}`}
                   onClick={() => setActiveTab(tab.id)}
                   className={[
-                    'min-h-[44px] px-2 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer',
+                    'shrink-0 min-h-[38px] lg:min-h-[44px] px-2.5 py-1.5 lg:px-2 lg:py-2 rounded-xl border text-xs font-medium flex flex-row lg:flex-col items-center justify-center gap-1.5 lg:gap-1 transition-colors cursor-pointer whitespace-nowrap',
                     active
                       ? 'bg-shutter text-shutter-ink border-shutter'
                       : 'bg-surface text-ink-secondary border-hairline hover:border-hairline-strong hover:text-ink',
                   ].join(' ')}
                 >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
+                  <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0" aria-hidden="true" />
                   <span className="leading-none">{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Active Inspector Surface */}
-          <Surface padding="md" className="lg:max-h-[68vh] lg:overflow-y-auto">
+          {/* Active Inspector Surface: Compact bounded tray on mobile, tall sidebar card on desktop */}
+          <Surface
+            padding="none"
+            className="px-3 py-2.5 h-[176px] sm:h-[192px] overflow-y-auto overscroll-contain lg:p-5 lg:h-auto lg:max-h-[68vh]"
+          >
             <StudioToolPanels
               activeTab={activeTab}
               session={session}

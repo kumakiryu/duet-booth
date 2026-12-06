@@ -158,6 +158,10 @@ export function StudioToolPanels({
   onSwitchLayout,
 }: StudioToolPanelsProps) {
   const [frameCategory, setFrameCategory] = useState<'all' | FrameCategory>('all');
+  const [mobileFrameTab, setMobileFrameTab] = useState<'sanrio' | 'borders' | 'style'>('sanrio');
+  const [activeAdjustKey, setActiveAdjustKey] = useState<AdjustmentKey>(
+    ADJUSTMENT_DEFINITIONS[0].key
+  );
   const [stickerCategory, setStickerCategory] =
     useState<StickerCatalogItem['category']>('cute');
   const [dateStampFormat, setDateStampFormat] = useState<DateStampFormat>('film_quartz');
@@ -184,8 +188,8 @@ export function StudioToolPanels({
   /* 1. FILTERS PANEL (10 distinct functional presets + intensity) */
   if (activeTab === 'filters') {
     return (
-      <div className="space-y-5" data-testid="studio-panel-filters">
-        <div className="flex items-center justify-between gap-2">
+      <div className="space-y-2.5 lg:space-y-5" data-testid="studio-panel-filters">
+        <div className="hidden lg:flex items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-sm font-semibold text-ink">Color Filters (10)</h3>
             <p className="text-xs text-muted">
@@ -203,13 +207,14 @@ export function StudioToolPanels({
           ) : null}
         </div>
 
-        {/* Intensity slider */}
-        <div className="rounded-xl bg-subtle border border-hairline p-3 space-y-2">
-          <div className="flex items-center justify-between text-xs">
+        {/* Intensity slider (compact inline bar on mobile, boxed on desktop) */}
+        <div className="rounded-xl bg-subtle border border-hairline px-3 py-2 lg:p-3 flex items-center gap-3 lg:block lg:space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs shrink-0 lg:w-full">
             <label htmlFor="filter-intensity-slider" className="font-medium text-ink">
-              Filter Intensity
+              <span className="lg:hidden">Strength</span>
+              <span className="hidden lg:inline">Filter Intensity</span>
             </label>
-            <span className="font-mono text-muted">{recipe.filterIntensity}%</span>
+            <span className="font-mono text-muted hidden lg:inline">{recipe.filterIntensity}%</span>
           </div>
           <input
             id="filter-intensity-slider"
@@ -224,12 +229,24 @@ export function StudioToolPanels({
             onPointerUp={endSliderDrag}
             onKeyUp={endSliderDrag}
             onChange={(e) => onLiveFilterIntensity(Number(e.target.value))}
-            className="w-full accent-[var(--color-shutter)] disabled:opacity-40 cursor-pointer"
+            className="flex-1 lg:w-full accent-[var(--color-shutter)] disabled:opacity-40 cursor-pointer"
           />
+          <span className="font-mono text-[11px] text-muted w-8 text-right shrink-0 lg:hidden">
+            {recipe.filterIntensity}%
+          </span>
+          {recipe.filterId !== 'original' ? (
+            <button
+              type="button"
+              onClick={() => onSelectFilter('original')}
+              className="lg:hidden text-[11px] font-medium text-shutter hover:underline cursor-pointer shrink-0"
+            >
+              Reset
+            </button>
+          ) : null}
         </div>
 
-        {/* 10 Filter Cards */}
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* 10 Filter Cards — horizontal swipe rail on mobile, 2-col grid on desktop */}
+        <div className="flex overflow-x-auto gap-2 pb-1 no-scrollbar lg:grid lg:grid-cols-2 lg:gap-2.5 lg:overflow-visible lg:pb-0">
           {FILTER_PRESETS.map((preset) => {
             const active = recipe.filterId === preset.id;
             return (
@@ -240,21 +257,21 @@ export function StudioToolPanels({
                 data-testid={`studio-filter-${preset.id}`}
                 onClick={() => onSelectFilter(preset.id)}
                 className={[
-                  'text-left rounded-xl border p-2.5 transition-colors cursor-pointer space-y-2',
+                  'w-[88px] shrink-0 lg:w-auto text-left rounded-xl border p-2 lg:p-2.5 transition-colors cursor-pointer space-y-1.5 lg:space-y-2',
                   active
                     ? 'bg-surface border-shutter ring-1 ring-shutter/30'
                     : 'bg-surface border-hairline hover:border-hairline-strong',
                 ].join(' ')}
               >
                 <div
-                  className="h-9 w-full rounded-lg border border-black/10"
+                  className="h-10 lg:h-9 w-full rounded-lg border border-black/10"
                   style={{ background: preset.swatchGradient }}
                 />
                 <div>
-                  <p className="font-display text-xs font-semibold text-ink leading-tight">
+                  <p className="font-display text-[11px] lg:text-xs font-semibold text-ink leading-tight truncate lg:whitespace-normal">
                     {preset.name}
                   </p>
-                  <p className="text-[11px] text-muted line-clamp-2 mt-0.5 leading-snug">
+                  <p className="hidden lg:block text-[11px] text-muted line-clamp-2 mt-0.5 leading-snug">
                     {preset.description}
                   </p>
                 </div>
@@ -269,9 +286,14 @@ export function StudioToolPanels({
   /* 2. ADJUSTMENTS PANEL (8 real-time sliders) */
   if (activeTab === 'adjust') {
     const anyChanged = hasNonDefaultAdjustments(recipe.adjustments);
+    const activeAdjustDef =
+      ADJUSTMENT_DEFINITIONS.find((d) => d.key === activeAdjustKey) ?? ADJUSTMENT_DEFINITIONS[0];
+    const activeAdjustVal = recipe.adjustments[activeAdjustDef.key];
+    const activeAdjustModified = activeAdjustVal !== DEFAULT_ADJUSTMENTS[activeAdjustDef.key];
+
     return (
-      <div className="space-y-4" data-testid="studio-panel-adjust">
-        <div className="flex items-center justify-between gap-2">
+      <div className="space-y-2.5 lg:space-y-4" data-testid="studio-panel-adjust">
+        <div className="hidden lg:flex items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-sm font-semibold text-ink">Image Adjustments (8)</h3>
             <p className="text-xs text-muted">
@@ -289,7 +311,95 @@ export function StudioToolPanels({
           </Button>
         </div>
 
-        <div className="space-y-3.5">
+        {/* Mobile Compact Picker + Single Precision Slider (Zero vertical scrolling) */}
+        <div className="lg:hidden space-y-2.5">
+          <div className="flex overflow-x-auto gap-1.5 pb-0.5 no-scrollbar">
+            {ADJUSTMENT_DEFINITIONS.map((def) => {
+              const val = recipe.adjustments[def.key];
+              const modified = val !== DEFAULT_ADJUSTMENTS[def.key];
+              const selected = def.key === activeAdjustDef.key;
+              return (
+                <button
+                  key={def.key}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setActiveAdjustKey(def.key)}
+                  className={[
+                    'shrink-0 min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
+                    selected
+                      ? 'bg-shutter text-shutter-ink border-shutter'
+                      : modified
+                        ? 'bg-subtle text-ink border-shutter/60'
+                        : 'bg-surface text-ink-secondary border-hairline',
+                  ].join(' ')}
+                >
+                  <span>{def.label}</span>
+                  {modified ? (
+                    <span
+                      className={`text-[10px] font-mono ${selected ? 'text-shutter-ink/90' : 'text-shutter'}`}
+                    >
+                      {def.formatValue(val)}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rounded-xl bg-subtle border border-hairline p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor={`mobile-adjust-${activeAdjustDef.key}`}
+                  className="font-semibold text-ink"
+                >
+                  {activeAdjustDef.label}
+                </label>
+                {activeAdjustModified ? (
+                  <button
+                    type="button"
+                    onClick={() => onResetSingleAdjustment(activeAdjustDef.key)}
+                    className="text-[11px] font-mono text-shutter hover:underline cursor-pointer"
+                  >
+                    reset
+                  </button>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`font-mono ${activeAdjustModified ? 'text-shutter font-semibold' : 'text-muted'}`}
+                >
+                  {activeAdjustDef.formatValue(activeAdjustVal)}
+                </span>
+                {anyChanged ? (
+                  <button
+                    type="button"
+                    onClick={onResetAllAdjustments}
+                    className="text-[11px] font-medium text-muted hover:text-ink underline cursor-pointer"
+                  >
+                    Reset all
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <input
+              id={`mobile-adjust-${activeAdjustDef.key}`}
+              type="range"
+              min={activeAdjustDef.min}
+              max={activeAdjustDef.max}
+              step={activeAdjustDef.step}
+              value={activeAdjustVal}
+              onPointerDown={beginSliderDrag}
+              onPointerUp={endSliderDrag}
+              onKeyUp={endSliderDrag}
+              onChange={(e) => onLiveAdjustment(activeAdjustDef.key, Number(e.target.value))}
+              className="w-full accent-[var(--color-shutter)] cursor-pointer"
+            />
+          </div>
+        </div>
+
+        {/* Desktop Full Stacked Sliders */}
+        <div className="hidden lg:block space-y-3.5">
           {ADJUSTMENT_DEFINITIONS.map((def) => {
             const val = recipe.adjustments[def.key];
             const modified = val !== DEFAULT_ADJUSTMENTS[def.key];
@@ -350,10 +460,58 @@ export function StudioToolPanels({
         : FRAME_PRESETS.filter((f) => f.category === frameCategory);
 
     return (
-      <div className="space-y-6" data-testid="studio-panel-frames">
+      <div className="space-y-2.5 lg:space-y-6" data-testid="studio-panel-frames">
+        {/* Mobile Sub-Section Switcher so Sanrio, Print Borders, and Thickness need zero vertical scrolling */}
+        <div
+          className="lg:hidden flex items-center justify-between gap-1.5"
+          role="tablist"
+          aria-label="Frame sections"
+        >
+          <div className="flex items-center gap-1.5 flex-1 min-w-0">
+            {(
+              [
+                { id: 'sanrio', label: `Sanrio (${sanrioFrames.length})` },
+                { id: 'borders', label: `Borders (${FRAME_PRESETS.length})` },
+                { id: 'style', label: 'Border Size' },
+              ] as const
+            ).map((sub) => {
+              const active = mobileFrameTab === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setMobileFrameTab(sub.id)}
+                  className={[
+                    'px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap',
+                    active
+                      ? 'bg-shutter text-shutter-ink border-shutter'
+                      : 'bg-surface text-ink-secondary border-hairline',
+                  ].join(' ')}
+                >
+                  {sub.label}
+                </button>
+              );
+            })}
+          </div>
+          {mobileFrameTab === 'sanrio' && activeBoothFrameId !== 'none' && !bakedLegacyPhoto ? (
+            <button
+              type="button"
+              onClick={() => onSelectBoothFrame('none')}
+              className="text-[11px] font-semibold text-shutter hover:underline cursor-pointer shrink-0"
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+
         {/* Section A: Polished Licensed Sanrio Collection (aspect-true showcase, zero distortion) */}
-        <div className="space-y-2.5" data-testid="studio-sanrio-frames-section">
-          <div className="flex items-center justify-between gap-2">
+        <div
+          className={`${mobileFrameTab === 'sanrio' ? 'block' : 'hidden'} lg:block space-y-2 lg:space-y-2.5`}
+          data-testid="studio-sanrio-frames-section"
+        >
+          <div className="hidden lg:flex items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-sm font-semibold text-ink">
                 Sanrio Collection ({sanrioFrames.length})
@@ -379,7 +537,7 @@ export function StudioToolPanels({
               This saved image already includes its original baked frame. You can still customize the outer output border below.
             </p>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="flex overflow-x-auto gap-2 pb-1 no-scrollbar lg:grid lg:grid-cols-2 lg:gap-2.5 lg:overflow-visible lg:pb-0">
               {sanrioFrames.map((bf) => {
                 const active = activeBoothFrameId === bf.id;
                 return (
@@ -390,7 +548,7 @@ export function StudioToolPanels({
                     data-testid={`studio-booth-frame-${bf.id}`}
                     onClick={() => onSelectBoothFrame(active ? 'none' : bf.id)}
                     className={[
-                      'group rounded-xl border p-2 flex flex-col gap-2 transition-all cursor-pointer text-left',
+                      'w-[96px] shrink-0 lg:w-auto group rounded-xl border p-1.5 lg:p-2 flex flex-col gap-1.5 lg:gap-2 transition-all cursor-pointer text-left',
                       active
                         ? 'bg-surface border-shutter ring-1 ring-shutter/35 shadow-xs'
                         : 'bg-surface border-hairline hover:border-hairline-strong',
@@ -399,7 +557,7 @@ export function StudioToolPanels({
                     {/* Aspect-safe collector studio mat — never squishes portrait/square/landscape assets */}
                     <div
                       aria-hidden="true"
-                      className="relative w-full h-24 rounded-lg overflow-hidden border flex items-center justify-center p-1.5"
+                      className="relative w-full h-20 lg:h-24 rounded-lg overflow-hidden border flex items-center justify-center p-1.5"
                       style={{
                         backgroundColor: bf.palette.stripBg,
                         borderColor: active ? bf.palette.outerBorder : 'rgba(20, 20, 22, 0.08)',
@@ -423,10 +581,10 @@ export function StudioToolPanels({
                         />
                       ) : null}
                     </div>
-                    <div className="flex items-center justify-between gap-1.5 px-0.5">
+                    <div className="flex items-center justify-between gap-1 px-0.5">
                       <span
                         className={[
-                          'text-xs leading-tight truncate',
+                          'text-[11px] lg:text-xs leading-tight truncate',
                           active ? 'font-semibold text-shutter' : 'font-semibold text-ink',
                         ].join(' ')}
                       >
@@ -445,11 +603,14 @@ export function StudioToolPanels({
           )}
         </div>
 
-        <hr className="border-hairline" />
+        <hr className="hidden lg:block border-hairline" />
 
         {/* Section B: Enhanced Output & Strip Borders (20 Canvas-rendered print mats) */}
-        <div className="space-y-3" data-testid="studio-output-frames-section">
-          <div>
+        <div
+          className={`${mobileFrameTab === 'borders' ? 'block' : 'hidden'} lg:block space-y-2 lg:space-y-3`}
+          data-testid="studio-output-frames-section"
+        >
+          <div className="hidden lg:block">
             <h3 className="font-display text-sm font-semibold text-ink">
               Output &amp; Strip Borders ({FRAME_PRESETS.length})
             </h3>
@@ -458,8 +619,12 @@ export function StudioToolPanels({
             </p>
           </div>
 
-          {/* Clean Border Category Tabs */}
-          <div className="grid grid-cols-2 gap-1.5" role="tablist" aria-label="Output border categories">
+          {/* Clean Border Category Tabs — single horizontal strip on mobile, 2-col on desktop */}
+          <div
+            className="flex overflow-x-auto gap-1.5 pb-0.5 no-scrollbar lg:grid lg:grid-cols-2 lg:overflow-visible lg:pb-0"
+            role="tablist"
+            aria-label="Output border categories"
+          >
             {FRAME_CATEGORIES.map((cat) => {
               const active = frameCategory === cat.id;
               return (
@@ -470,7 +635,7 @@ export function StudioToolPanels({
                   aria-selected={active}
                   onClick={() => setFrameCategory(cat.id)}
                   className={[
-                    'px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
+                    'shrink-0 px-2.5 py-1 lg:py-1.5 rounded-lg text-[11px] lg:text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
                     active
                       ? 'bg-shutter text-shutter-ink border-shutter'
                       : 'bg-surface text-ink border-hairline hover:border-hairline-strong',
@@ -482,7 +647,7 @@ export function StudioToolPanels({
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="flex overflow-x-auto gap-2 pb-1 no-scrollbar lg:grid lg:grid-cols-2 lg:gap-2.5 lg:overflow-visible lg:pb-0">
             {filteredOutputFrames.map((frame) => {
               const active = recipe.frameId === frame.id;
               return (
@@ -493,7 +658,7 @@ export function StudioToolPanels({
                   data-testid={`studio-frame-${frame.id}`}
                   onClick={() => onSelectFrame(frame.id)}
                   className={[
-                    'text-left rounded-xl border p-2 transition-colors cursor-pointer space-y-2',
+                    'w-[96px] shrink-0 lg:w-auto text-left rounded-xl border p-1.5 lg:p-2 transition-colors cursor-pointer space-y-1.5 lg:space-y-2',
                     active
                       ? 'bg-surface border-shutter ring-1 ring-shutter/30'
                       : 'bg-surface border-hairline hover:border-hairline-strong',
@@ -501,7 +666,7 @@ export function StudioToolPanels({
                 >
                   {/* Miniature realistic 2-frame print mat swatch */}
                   <div
-                    className="h-14 w-full rounded-lg flex flex-col items-center justify-center p-2 gap-1"
+                    className="h-12 lg:h-14 w-full rounded-lg flex flex-col items-center justify-center p-1.5 lg:p-2 gap-1"
                     style={{
                       backgroundColor: frame.previewBg,
                       backgroundImage: frame.previewPattern,
@@ -521,10 +686,10 @@ export function StudioToolPanels({
                     ) : null}
                   </div>
                   <div className="px-0.5">
-                    <p className="font-display text-xs font-semibold text-ink leading-tight">
+                    <p className="font-display text-[11px] lg:text-xs font-semibold text-ink leading-tight truncate lg:whitespace-normal">
                       {frame.name}
                     </p>
-                    <p className="text-[11px] text-muted line-clamp-1 mt-0.5 leading-snug">
+                    <p className="hidden lg:block text-[11px] text-muted line-clamp-1 mt-0.5 leading-snug">
                       {frame.description}
                     </p>
                   </div>
@@ -534,47 +699,50 @@ export function StudioToolPanels({
           </div>
         </div>
 
-        {/* Border thickness */}
-        <div className="rounded-xl bg-subtle border border-hairline p-3 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <label htmlFor="frame-thickness-slider" className="font-medium text-ink">
-              Border Thickness
-            </label>
-            <span className="font-mono text-muted">{recipe.frameThickness}px scale</span>
-          </div>
-          <input
-            id="frame-thickness-slider"
-            data-testid="studio-frame-thickness"
-            type="range"
-            min={0}
-            max={40}
-            step={1}
-            value={recipe.frameThickness}
-            onPointerDown={beginSliderDrag}
-            onPointerUp={endSliderDrag}
-            onKeyUp={endSliderDrag}
-            onChange={(e) => onLiveFrameThickness(Number(e.target.value))}
-            className="w-full accent-[var(--color-shutter)] cursor-pointer"
-          />
-        </div>
-
-        {/* Optional Frame Caption */}
-        {activeFrame.supportsCaption ? (
-          <div className="space-y-1.5">
-            <label htmlFor="frame-caption-input" className="block text-xs font-medium text-ink">
-              Bottom Frame Caption (Optional)
-            </label>
+        {/* Border thickness & optional frame caption */}
+        <div
+          className={`${mobileFrameTab === 'style' ? 'block' : 'hidden'} lg:block space-y-3`}
+        >
+          <div className="rounded-xl bg-subtle border border-hairline p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="frame-thickness-slider" className="font-medium text-ink">
+                Border Thickness
+              </label>
+              <span className="font-mono text-muted">{recipe.frameThickness}px scale</span>
+            </div>
             <input
-              id="frame-caption-input"
-              type="text"
-              maxLength={64}
-              placeholder="e.g. Friday night booth · Studio 01"
-              value={recipe.frameCaption}
-              onChange={(e) => onUpdateFrameCaption(e.target.value)}
-              className="w-full h-10 rounded-xl bg-surface border border-hairline px-3 text-sm text-ink focus:outline-none focus:border-shutter"
+              id="frame-thickness-slider"
+              data-testid="studio-frame-thickness"
+              type="range"
+              min={0}
+              max={40}
+              step={1}
+              value={recipe.frameThickness}
+              onPointerDown={beginSliderDrag}
+              onPointerUp={endSliderDrag}
+              onKeyUp={endSliderDrag}
+              onChange={(e) => onLiveFrameThickness(Number(e.target.value))}
+              className="w-full accent-[var(--color-shutter)] cursor-pointer"
             />
           </div>
-        ) : null}
+
+          {activeFrame.supportsCaption ? (
+            <div className="space-y-1.5">
+              <label htmlFor="frame-caption-input" className="block text-xs font-medium text-ink">
+                Bottom Frame Caption (Optional)
+              </label>
+              <input
+                id="frame-caption-input"
+                type="text"
+                maxLength={64}
+                placeholder="e.g. Friday night booth · Studio 01"
+                value={recipe.frameCaption}
+                onChange={(e) => onUpdateFrameCaption(e.target.value)}
+                className="w-full h-9 lg:h-10 rounded-xl bg-surface border border-hairline px-3 text-xs lg:text-sm text-ink focus:outline-none focus:border-shutter"
+              />
+            </div>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -585,8 +753,8 @@ export function StudioToolPanels({
     const orderedLayers = [...recipe.layers].sort((a, b) => b.zIndex - a.zIndex);
 
     return (
-      <div className="space-y-5" data-testid="studio-panel-stickers">
-        <div>
+      <div className="space-y-2.5 lg:space-y-5" data-testid="studio-panel-stickers">
+        <div className="hidden lg:block">
           <h3 className="font-display text-sm font-semibold text-ink">
             Stickers &amp; Emoji ({STICKER_CATALOG.length})
           </h3>
@@ -595,8 +763,12 @@ export function StudioToolPanels({
           </p>
         </div>
 
-        {/* Category Filter Tabs */}
-        <div className="grid grid-cols-2 gap-1.5" role="tablist" aria-label="Sticker categories">
+        {/* Category Filter Tabs — horizontal strip on mobile, 2-col on desktop */}
+        <div
+          className="flex overflow-x-auto gap-1.5 pb-0.5 no-scrollbar lg:grid lg:grid-cols-2 lg:overflow-visible lg:pb-0"
+          role="tablist"
+          aria-label="Sticker categories"
+        >
           {STICKER_CATEGORIES.map((cat) => {
             const active = stickerCategory === cat.id;
             return (
@@ -607,7 +779,7 @@ export function StudioToolPanels({
                 aria-selected={active}
                 onClick={() => setStickerCategory(cat.id)}
                 className={[
-                  'px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                  'shrink-0 px-2.5 py-1.5 lg:py-2 rounded-lg text-[11px] lg:text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
                   active
                     ? 'bg-shutter text-shutter-ink border-shutter'
                     : 'bg-surface text-ink border-hairline hover:border-hairline-strong',
@@ -619,8 +791,8 @@ export function StudioToolPanels({
           })}
         </div>
 
-        {/* Sticker Grid */}
-        <div className="grid grid-cols-4 gap-2">
+        {/* Sticker Tray — horizontal swipe rail on mobile, 4-col grid on desktop */}
+        <div className="flex overflow-x-auto gap-2 pb-1 no-scrollbar lg:grid lg:grid-cols-4 lg:gap-2 lg:overflow-visible lg:pb-0">
           {filteredCatalog.map((item) => (
             <button
               key={item.id}
@@ -628,7 +800,7 @@ export function StudioToolPanels({
               title={item.label}
               data-testid={`studio-add-sticker-${item.id}`}
               onClick={() => onAddSticker(item)}
-              className="aspect-square rounded-xl border border-hairline bg-subtle hover:border-shutter flex flex-col items-center justify-center p-1.5 transition-colors cursor-pointer"
+              className="w-14 h-14 shrink-0 lg:w-auto lg:h-auto lg:aspect-square rounded-xl border border-hairline bg-subtle hover:border-shutter flex flex-col items-center justify-center p-1.5 transition-colors cursor-pointer"
             >
               {item.vectorId ? (
                 <VectorStickerThumb vectorId={item.vectorId} className="w-9 h-9" />
@@ -657,8 +829,8 @@ export function StudioToolPanels({
 
         {/* Z-Ordered Layer List */}
         {orderedLayers.length > 0 ? (
-          <div className="space-y-2 pt-2 border-t border-hairline">
-            <p className="text-xs font-mono text-muted uppercase tracking-wide">
+          <div className="space-y-1.5 lg:space-y-2 pt-2 border-t border-hairline">
+            <p className="text-[11px] lg:text-xs font-mono text-muted uppercase tracking-wide">
               Active Overlays ({orderedLayers.length})
             </p>
             <div className="space-y-1.5">
@@ -668,7 +840,7 @@ export function StudioToolPanels({
                   <div
                     key={layer.id}
                     className={[
-                      'flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs',
+                      'flex items-center justify-between gap-2 px-2.5 py-1.5 lg:py-2 rounded-lg border text-xs',
                       isSel
                         ? 'bg-subtle border-shutter text-ink'
                         : 'bg-surface border-hairline text-ink-secondary',
@@ -727,8 +899,8 @@ export function StudioToolPanels({
       selectedLayer && selectedLayer.kind === 'text' ? selectedLayer : null;
 
     return (
-      <div className="space-y-5" data-testid="studio-panel-text">
-        <div>
+      <div className="space-y-2.5 lg:space-y-5" data-testid="studio-panel-text">
+        <div className="hidden lg:block">
           <h3 className="font-display text-sm font-semibold text-ink">Text &amp; Date Stamps</h3>
           <p className="text-xs text-muted">
             Add captions, studio notes, or authentic quartz film date stamps.
@@ -757,12 +929,12 @@ export function StudioToolPanels({
           </Button>
         </div>
 
-        {/* Date Stamp Format Picker */}
-        <div className="rounded-xl bg-subtle border border-hairline p-3 space-y-2">
-          <p className="text-xs font-mono text-muted uppercase tracking-wide">
+        {/* Date Stamp Format Picker — horizontal chips on mobile, stacked list on desktop */}
+        <div className="rounded-xl bg-subtle border border-hairline p-2.5 lg:p-3 space-y-1.5 lg:space-y-2">
+          <p className="text-[11px] lg:text-xs font-mono text-muted uppercase tracking-wide">
             Date Stamp Format
           </p>
-          <div className="grid grid-cols-1 gap-1.5">
+          <div className="flex overflow-x-auto gap-1.5 pb-0.5 no-scrollbar lg:grid lg:grid-cols-1 lg:overflow-visible lg:pb-0">
             {DATE_STAMP_FORMATS.map((fmt) => {
               const currentFmt = selectedText?.isDateStamp
                 ? selectedText.dateStampFormat
@@ -780,7 +952,7 @@ export function StudioToolPanels({
                     }
                   }}
                   className={[
-                    'flex items-center justify-between px-2.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer',
+                    'shrink-0 lg:shrink flex items-center justify-between gap-2 px-2.5 py-1.5 lg:py-2 rounded-lg border text-xs transition-colors cursor-pointer whitespace-nowrap',
                     active
                       ? 'bg-surface border-shutter text-ink font-medium'
                       : 'bg-surface/60 border-hairline text-ink-secondary hover:border-hairline-strong',
@@ -796,8 +968,8 @@ export function StudioToolPanels({
 
         {/* Selected Text Layer Inspector */}
         {selectedText ? (
-          <div className="space-y-4 pt-2 border-t border-hairline">
-            <div className="space-y-1.5">
+          <div className="space-y-3 lg:space-y-4 pt-2 border-t border-hairline">
+            <div className="space-y-1">
               <label htmlFor="studio-text-content" className="block text-xs font-medium text-ink">
                 {selectedText.isDateStamp ? 'Date Stamp Text' : 'Text Content'}
               </label>
@@ -808,14 +980,14 @@ export function StudioToolPanels({
                 maxLength={120}
                 value={selectedText.text}
                 onChange={(e) => onCommitLayerPatch(selectedText.id, { text: e.target.value })}
-                className="w-full rounded-xl bg-surface border border-hairline px-3 py-2 text-sm text-ink focus:outline-none focus:border-shutter"
+                className="w-full rounded-xl bg-surface border border-hairline px-3 py-1.5 lg:py-2 text-sm text-ink focus:outline-none focus:border-shutter"
               />
             </div>
 
             {/* Font Family */}
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <p className="text-xs font-medium text-ink">Font Family</p>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex overflow-x-auto gap-1.5 pb-0.5 no-scrollbar lg:grid lg:grid-cols-2 lg:overflow-visible lg:pb-0">
                 {STUDIO_FONTS.map((font) => (
                   <button
                     key={font.id}
@@ -824,7 +996,7 @@ export function StudioToolPanels({
                     onClick={() => onCommitLayerPatch(selectedText.id, { fontFamily: font.id })}
                     style={{ fontFamily: font.cssFamily }}
                     className={[
-                      'px-2.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer',
+                      'shrink-0 px-2.5 py-1.5 lg:py-2 rounded-lg border text-xs transition-colors cursor-pointer whitespace-nowrap',
                       selectedText.fontFamily === font.id
                         ? 'bg-shutter text-shutter-ink border-shutter'
                         : 'bg-surface text-ink border-hairline hover:border-hairline-strong',
@@ -949,7 +1121,7 @@ export function StudioToolPanels({
             />
           </div>
         ) : (
-          <p className="text-xs text-muted">
+          <p className="hidden lg:block text-xs text-muted">
             Add a text or date stamp layer above, or click an existing text overlay on the canvas to
             customize typography.
           </p>
@@ -970,26 +1142,58 @@ export function StudioToolPanels({
         : session.shots[cropTarget]?.localHeight ?? 720;
 
     return (
-      <div className="space-y-5" data-testid="studio-panel-crop">
+      <div className="space-y-2.5 lg:space-y-5" data-testid="studio-panel-crop">
         <div className="flex items-center justify-between gap-2">
-          <div>
+          <div className="hidden lg:block">
             <h3 className="font-display text-sm font-semibold text-ink">Crop &amp; Rotate</h3>
             <p className="text-xs text-muted">
               Crop the full composition or individual shots non-destructively.
             </p>
           </div>
+          {/* Target Selector inline on mobile, separate block on desktop */}
+          <div className="flex overflow-x-auto gap-1.5 no-scrollbar flex-1 lg:hidden">
+            <button
+              type="button"
+              aria-pressed={cropTarget === 'composition'}
+              onClick={() => onChangeCropTarget('composition')}
+              className={[
+                'shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer whitespace-nowrap',
+                cropTarget === 'composition'
+                  ? 'bg-shutter text-shutter-ink border-shutter'
+                  : 'bg-surface text-ink border-hairline',
+              ].join(' ')}
+            >
+              Full Sheet
+            </button>
+            {activeLayout.slots.map((slot) => (
+              <button
+                key={slot.index}
+                type="button"
+                aria-pressed={cropTarget === slot.index}
+                onClick={() => onChangeCropTarget(slot.index)}
+                className={[
+                  'shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer whitespace-nowrap',
+                  cropTarget === slot.index
+                    ? 'bg-shutter text-shutter-ink border-shutter'
+                    : 'bg-surface text-ink border-hairline',
+                ].join(' ')}
+              >
+                Shot {slot.index + 1}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={() => onResetCrop(cropTarget)}
             data-testid="studio-crop-reset"
-            className="text-xs font-medium text-shutter hover:underline cursor-pointer"
+            className="text-xs font-medium text-shutter hover:underline cursor-pointer shrink-0"
           >
             Reset
           </button>
         </div>
 
-        {/* Target Selector: Whole Composition vs Individual Captured Slots */}
-        <div className="space-y-1.5">
+        {/* Desktop Target Selector */}
+        <div className="hidden lg:block space-y-1.5">
           <p className="text-xs font-mono text-muted uppercase tracking-wide">Crop Target</p>
           <div className="flex flex-wrap gap-1.5">
             <button
@@ -1025,8 +1229,8 @@ export function StudioToolPanels({
         </div>
 
         {/* 90-degree Rotation Controls */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
+        <div className="space-y-1.5 lg:space-y-2">
+          <div className="hidden lg:flex items-center justify-between text-xs">
             <span className="font-medium text-ink">90° Rotation</span>
             <span className="font-mono text-muted" data-testid="studio-rotation-readout">
               {activeCrop.rotationDeg}°
@@ -1054,10 +1258,10 @@ export function StudioToolPanels({
           </div>
         </div>
 
-        {/* Aspect Ratio Presets */}
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-ink">Aspect Ratio Preset</p>
-          <div className="grid grid-cols-3 gap-1.5">
+        {/* Aspect Ratio Presets — horizontal strip on mobile, 3-col grid on desktop */}
+        <div className="space-y-1.5 lg:space-y-2">
+          <p className="hidden lg:block text-xs font-medium text-ink">Aspect Ratio Preset</p>
+          <div className="flex overflow-x-auto gap-1.5 pb-0.5 no-scrollbar lg:grid lg:grid-cols-3 lg:overflow-visible lg:pb-0">
             {ASPECT_PRESETS.map((preset) => {
               const active = activeCrop.aspectRatio === preset.id;
               return (
@@ -1071,7 +1275,7 @@ export function StudioToolPanels({
                     onUpdateCrop(cropTarget, next, true);
                   }}
                   className={[
-                    'px-2.5 py-2 rounded-lg border text-xs font-mono transition-colors cursor-pointer',
+                    'shrink-0 px-2.5 py-1.5 lg:py-2 rounded-lg border text-xs font-mono transition-colors cursor-pointer whitespace-nowrap',
                     active
                       ? 'bg-shutter text-shutter-ink border-shutter'
                       : 'bg-surface text-ink border-hairline hover:border-hairline-strong',
@@ -1084,12 +1288,12 @@ export function StudioToolPanels({
           </div>
         </div>
 
-        {/* Precision Zoom / Crop Width & Height Sliders */}
-        <div className="rounded-xl bg-subtle border border-hairline p-3 space-y-3">
+        {/* Precision Zoom / Crop Width & Height Sliders — 2-col compact on mobile, stacked on desktop */}
+        <div className="rounded-xl bg-subtle border border-hairline p-2.5 lg:p-3 grid grid-cols-2 gap-3 lg:grid-cols-1 lg:gap-3">
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-[11px] lg:text-xs">
               <label htmlFor="crop-width-slider" className="text-ink font-medium">
-                Crop Width
+                Width
               </label>
               <span className="font-mono text-muted">{Math.round(activeCrop.w * 100)}%</span>
             </div>
@@ -1120,9 +1324,9 @@ export function StudioToolPanels({
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-[11px] lg:text-xs">
               <label htmlFor="crop-height-slider" className="text-ink font-medium">
-                Crop Height
+                Height
               </label>
               <span className="font-mono text-muted">{Math.round(activeCrop.h * 100)}%</span>
             </div>
@@ -1158,18 +1362,22 @@ export function StudioToolPanels({
 
   /* 7. NON-DESTRUCTIVE LAYOUT SWITCHING PANEL (All 14 Layouts) */
   return (
-    <div className="space-y-4" data-testid="studio-panel-layout">
-      <div>
-        <h3 className="font-display text-sm font-semibold text-ink">
-          Switch Photobooth Layout ({PHOTOBOOTH_LAYOUTS.length})
+    <div className="space-y-2 lg:space-y-4" data-testid="studio-panel-layout">
+      <div className="flex items-center justify-between gap-2 lg:block">
+        <h3 className="font-display text-xs lg:text-sm font-semibold text-ink">
+          Layout ({PHOTOBOOTH_LAYOUTS.length})
         </h3>
-        <p className="text-xs text-muted">
-          All {session.shots.length} original captured shots stay safely in memory when switching
-          layouts.
+        <p className="text-[11px] lg:text-xs text-muted">
+          <span className="lg:hidden">{session.shots.length} shots preserved</span>
+          <span className="hidden lg:inline">
+            All {session.shots.length} original captured shots stay safely in memory when switching
+            layouts.
+          </span>
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5">
+      {/* Horizontal swipe rail on mobile, 2-col grid on desktop */}
+      <div className="flex overflow-x-auto gap-2 pb-1 no-scrollbar lg:grid lg:grid-cols-2 lg:gap-2.5 lg:overflow-visible lg:pb-0">
         {PHOTOBOOTH_LAYOUTS.map((layout) => {
           const selected = layout.id === recipe.layoutId;
           const diff = session.shots.length - layout.shotCount;
@@ -1188,20 +1396,20 @@ export function StudioToolPanels({
               data-testid={`studio-layout-${layout.id}`}
               onClick={() => onSwitchLayout(layout.id)}
               className={[
-                'text-left rounded-xl border p-2.5 transition-colors cursor-pointer flex flex-col justify-between gap-2',
+                'w-[100px] shrink-0 lg:w-auto text-left rounded-xl border p-2 lg:p-2.5 transition-colors cursor-pointer flex flex-col justify-between gap-1.5 lg:gap-2',
                 selected
                   ? 'bg-surface border-shutter ring-1 ring-shutter/30'
                   : 'bg-surface border-hairline hover:border-hairline-strong',
               ].join(' ')}
             >
               <div className="flex items-center justify-center py-1 bg-subtle rounded-lg border border-hairline">
-                <LayoutPreviewGraphic layout={layout} selected={selected} className="h-12 w-auto" />
+                <LayoutPreviewGraphic layout={layout} selected={selected} className="h-11 lg:h-12 w-auto" />
               </div>
               <div className="space-y-0.5">
-                <p className="font-display text-xs font-semibold text-ink leading-snug">
+                <p className="font-display text-[11px] lg:text-xs font-semibold text-ink leading-tight truncate lg:whitespace-normal">
                   {layout.name}
                 </p>
-                <p className="text-[10px] font-mono text-muted">{compatNote}</p>
+                <p className="text-[10px] font-mono text-muted truncate">{compatNote}</p>
               </div>
             </button>
           );

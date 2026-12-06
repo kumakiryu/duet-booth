@@ -13,6 +13,7 @@ import {
   SwitchCamera,
   Users,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
 import { PageHeader, type SubNavLink } from '../components/layout/PageHeader';
@@ -77,6 +78,7 @@ function useBoothSubNav(active: 'hub' | 'setup' | 'live'): readonly SubNavLink[]
   return [
     { label: 'Photobooth', to: '/booth', active: active === 'hub' },
     { label: 'Live Booth', to: '/booth/live', active: active === 'live' },
+    { label: 'Creative Studio', to: '/studio/preview', active: false },
     { label: 'Camera Setup', to: '/booth/setup', active: active === 'setup' },
   ];
 }
@@ -117,10 +119,10 @@ export function PhotoboothHubPage() {
         }
       />
 
-      {/* Two Clear Photobooth Modes */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <Surface padding="md" className="flex flex-col justify-between gap-5 border-hairline-strong">
-          <div className="space-y-2.5">
+      {/* Three Clear Photobooth & Creative Studio Modes */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-5">
+        <Surface padding="md" className="flex flex-col justify-between gap-4 border-hairline-strong">
+          <div className="space-y-2">
             <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-shutter">
               <Camera className="w-5 h-5" aria-hidden="true" />
             </div>
@@ -134,19 +136,20 @@ export function PhotoboothHubPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
+              size="sm"
               icon={<Camera className="w-4 h-4" />}
               onClick={() => navigate(`/booth/live?layout=${encodeURIComponent(selectedLayout)}`)}
             >
               Open Photobooth
             </Button>
-            <Button variant="ghost" onClick={() => navigate('/booth/setup')}>
+            <Button variant="ghost" size="sm" onClick={() => navigate('/booth/setup')}>
               Camera Setup
             </Button>
           </div>
         </Surface>
 
-        <Surface padding="md" className="flex flex-col justify-between gap-5">
-          <div className="space-y-2.5">
+        <Surface padding="md" className="flex flex-col justify-between gap-4">
+          <div className="space-y-2">
             <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-shutter">
               <Users className="w-5 h-5" aria-hidden="true" />
             </div>
@@ -160,10 +163,36 @@ export function PhotoboothHubPage() {
           <div>
             <Button
               variant="secondary"
+              size="sm"
               icon={<Video className="w-4 h-4" />}
               onClick={() => navigate('/session/preview')}
             >
               Start Live Session
+            </Button>
+          </div>
+        </Surface>
+
+        <Surface padding="md" className="flex flex-col justify-between gap-4">
+          <div className="space-y-2">
+            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-subtle text-shutter">
+              <Wand2 className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-lg font-semibold text-ink">
+              Creative Studio
+            </h2>
+            <p className="text-sm text-muted leading-relaxed">
+              Style strips or upload photos with filters, Sanrio frames, stickers, and layouts.
+            </p>
+          </div>
+          <div>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Wand2 className="w-4 h-4" />}
+              onClick={() => navigate('/studio/preview')}
+              data-testid="hub-open-studio-btn"
+            >
+              Open Creative Studio
             </Button>
           </div>
         </Surface>

@@ -5,6 +5,7 @@ export type PrimaryNavId =
   | 'connections'
   | 'messages'
   | 'booth'
+  | 'studio'
   | 'gallery'
   | 'profile'
   | 'settings';
@@ -101,7 +102,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   { id: 'camera-setup', pattern: '/booth/setup', title: 'Camera Setup — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
   { id: 'photobooth-live', pattern: '/booth/live', title: 'Live Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
   { id: 'photobooth-live', pattern: '/booth/live/:id', title: 'Live Photobooth — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 5' },
-  { id: 'photo-editor', pattern: '/studio/:photoSessionId', title: 'Photo Editor — DuetBooth', shell: 'app', navId: 'booth', requiresAuth: true, phaseTarget: 'Phase 6' },
+  { id: 'photo-editor', pattern: '/studio/:photoSessionId', title: 'Creative Studio — DuetBooth', shell: 'app', navId: 'studio', requiresAuth: true, phaseTarget: 'Phase 6' },
   { id: 'photo-gallery', pattern: '/gallery', title: 'My Gallery — DuetBooth', shell: 'app', navId: 'gallery', requiresAuth: true, phaseTarget: 'Phase 7' },
   { id: 'profile', pattern: '/profile', title: 'Profile — DuetBooth', shell: 'app', navId: 'profile', requiresAuth: true, phaseTarget: 'Phase 2' },
   { id: 'user-profile', pattern: '/u/:username', title: 'Profile — DuetBooth', shell: 'app', navId: 'discover', requiresAuth: true, phaseTarget: 'Phase 3' },
@@ -137,6 +138,7 @@ export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   { id: 'connections', label: 'Connections', path: '/connections', mobilePrimary: false },
   { id: 'messages', label: 'Messages', path: '/messages', mobilePrimary: true },
   { id: 'booth', label: 'Photobooth', path: '/booth', mobilePrimary: true },
+  { id: 'studio', label: 'Creative Studio', path: '/studio/preview', mobilePrimary: false },
   { id: 'gallery', label: 'My Gallery', path: '/gallery', mobilePrimary: false },
   { id: 'profile', label: 'Profile', path: '/profile', mobilePrimary: false },
   { id: 'settings', label: 'Settings', path: '/settings', mobilePrimary: false },

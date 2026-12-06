@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isRetryableSyncError, isTransientPgError, withRetry } from './resilience';
+import {
+  classifyIdlePoolError,
+  isRetryableSyncError,
+  isTransientPgError,
+  withRetry,
+} from './resilience';
 
 test('isRetryableSyncError returns true for timeout, 502/503/504, and network errors', () => {
   assert.equal(isRetryableSyncError({ status: 408, code: 'REQUEST_TIMEOUT', message: 'timeout' }), true);
@@ -27,9 +32,29 @@ test('isTransientPgError detects Cloud SQL scale-to-zero startup and dropped soc
   assert.equal(isTransientPgError({ code: '08006', message: 'connection failure' }), true);
   assert.equal(isTransientPgError({ code: 'ECONNRESET', message: 'read ECONNRESET' }), true);
   assert.equal(isTransientPgError({ message: 'Connection terminated unexpectedly' }), true);
+  assert.equal(isTransientPgError({ message: 'Connection closed' }), true);
   assert.equal(isTransientPgError({ cause: { code: 'ETIMEDOUT', message: 'timed out' } }), true);
   assert.equal(isTransientPgError({ code: '23505', message: 'duplicate key violation' }), false);
   assert.equal(isTransientPgError({ code: '22P02', message: 'invalid input syntax for type uuid' }), false);
+});
+
+test('classifyIdlePoolError flags unexpected socket drops as transient and strips raw pg metadata', () => {
+  const idleDisconnect = Object.assign(new Error('Connection terminated unexpectedly'), {
+    _events: { error: () => {} },
+    _connectionError: false,
+  });
+  const transientInfo = classifyIdlePoolError(idleDisconnect);
+  assert.equal(transientInfo.transient, true);
+  assert.equal(transientInfo.summary, 'Connection terminated unexpectedly');
+  assert.equal(transientInfo.summary.includes('_events'), false);
+
+  const fatalInfo = classifyIdlePoolError({
+    code: '28P01',
+    message: 'password authentication failed',
+    _connectionError: true,
+  });
+  assert.equal(fatalInfo.transient, false);
+  assert.equal(fatalInfo.summary, '[28P01] password authentication failed');
 });
 
 test('withRetry retries retryable errors with exponential backoff and succeeds', async () => {

@@ -39,6 +39,8 @@ const TRANSIENT_SOCKET_CODES = new Set([
 
 const TRANSIENT_PG_MESSAGE_PATTERNS = [
   /connection terminated unexpectedly/i,
+  /connection ended unexpectedly/i,
+  /connection closed/i,
   /timeout expired/i,
   /the database system is starting up/i,
   /terminating connection due to administrator command/i,
@@ -118,6 +120,29 @@ export function isTransientPgError(err: unknown, depth = 0): boolean {
   }
 
   return false;
+}
+
+export interface IdlePoolErrorInfo {
+  transient: boolean;
+  summary: string;
+}
+
+/**
+ * Classifies a `pg.Pool` `'error'` event emitted for an idle client and formats a
+ * single-line summary that never leaks raw `pg` internal objects (`_events`, `_connectionError`).
+ */
+export function classifyIdlePoolError(err: unknown): IdlePoolErrorInfo {
+  const transient = isTransientPgError(err);
+  const e = asErrorLike(err);
+  const code = typeof e?.code === 'string' && e.code.trim() ? e.code.trim() : null;
+  const rawMessage =
+    typeof e?.message === 'string' && e.message.trim()
+      ? e.message.trim()
+      : typeof err === 'string' && err.trim()
+        ? err.trim()
+        : 'Unknown pool error';
+  const summary = code ? `[${code}] ${rawMessage}` : rawMessage;
+  return { transient, summary };
 }
 
 export interface RetryOptions {

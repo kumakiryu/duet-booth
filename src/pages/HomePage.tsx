@@ -1,4 +1,4 @@
-import { ArrowRight, Camera, Compass, Images, Newspaper, Shield, Shuffle, Sliders, Users, Video } from 'lucide-react';
+import { ArrowRight, Camera, Compass, Images, Newspaper, Shield, Shuffle, Users, Video, Wand2 } from 'lucide-react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Button } from '../components/ui/Button';
 import { Surface } from '../components/ui/Surface';
@@ -54,10 +54,10 @@ const QUICK_LINKS = [
     icon: <Video className="w-4 h-4" aria-hidden="true" />,
   },
   {
-    title: 'Photo Editor',
+    title: 'Creative Studio',
     subtitle: 'Filters, frames & stickers',
     to: '/studio/preview',
-    icon: <Sliders className="w-4 h-4" aria-hidden="true" />,
+    icon: <Wand2 className="w-4 h-4" aria-hidden="true" />,
   },
   {
     title: 'Privacy & Safety',
@@ -93,6 +93,13 @@ export function HomePage() {
               onClick={() => navigate('/booth')}
             >
               Take Photos
+            </Button>
+            <Button
+              variant="secondary"
+              icon={<Wand2 className="w-4 h-4" />}
+              onClick={() => navigate('/studio/preview')}
+            >
+              Creative Studio
             </Button>
             <Button
               variant="ghost"
