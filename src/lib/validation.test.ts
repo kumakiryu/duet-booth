@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_PROFILE_VISIBILITY,
   evaluateAgeEligibility,
   projectPublicProfile,
+  resolveDefaultProfileVisibility,
   validateAvatarUrl,
   validateBoothModes,
   validatePrivacyPatch,
   validateUsername,
+  withOnboardingPrivacyDefaults,
 } from './validation';
 
 const REF_DATE = new Date(Date.UTC(2026, 10, 26)); // 2026-11-26
@@ -77,6 +80,25 @@ test('validateBoothModes and validatePrivacyPatch reject arbitrary values', () =
 
   const invalidRetention = validatePrivacyPatch({ photoRetentionDays: 7 });
   assert.equal(invalidRetention.valid, false);
+});
+
+test('profile visibility defaults to Everyone in Discover (eligible_discovery) when omitted', () => {
+  assert.equal(DEFAULT_PROFILE_VISIBILITY, 'eligible_discovery');
+  assert.equal(resolveDefaultProfileVisibility(undefined), 'eligible_discovery');
+  assert.equal(resolveDefaultProfileVisibility(null), 'eligible_discovery');
+  assert.equal(resolveDefaultProfileVisibility(''), 'eligible_discovery');
+  assert.equal(resolveDefaultProfileVisibility('connections_only'), 'connections_only');
+  assert.equal(resolveDefaultProfileVisibility('hidden'), 'hidden');
+
+  const defaultedOnboarding = withOnboardingPrivacyDefaults({});
+  assert.equal(defaultedOnboarding.profileVisibility, 'eligible_discovery');
+
+  const explicitOnboarding = withOnboardingPrivacyDefaults({
+    profileVisibility: 'hidden',
+    defaultMicMuted: false,
+  });
+  assert.equal(explicitOnboarding.profileVisibility, 'hidden');
+  assert.equal(explicitOnboarding.defaultMicMuted, false);
 });
 
 test('projectPublicProfile masks online status per privacy policy and omits private fields', () => {

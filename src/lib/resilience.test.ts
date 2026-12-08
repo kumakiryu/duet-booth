@@ -32,6 +32,15 @@ test('isTransientPgError detects Cloud SQL scale-to-zero startup and dropped soc
   assert.equal(isTransientPgError({ code: '08006', message: 'connection failure' }), true);
   assert.equal(isTransientPgError({ code: 'ECONNRESET', message: 'read ECONNRESET' }), true);
   assert.equal(isTransientPgError({ message: 'Connection terminated unexpectedly' }), true);
+  assert.equal(
+    isTransientPgError(
+      Object.assign(new Error('Failed query: select "id" from "sessions"'), {
+        name: 'DrizzleQueryError',
+        cause: new Error('Connection terminated unexpectedly'),
+      })
+    ),
+    true
+  );
   assert.equal(isTransientPgError({ message: 'Connection closed' }), true);
   assert.equal(isTransientPgError({ cause: { code: 'ETIMEDOUT', message: 'timed out' } }), true);
   assert.equal(isTransientPgError({ code: '23505', message: 'duplicate key violation' }), false);

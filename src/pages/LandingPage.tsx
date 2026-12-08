@@ -6,6 +6,8 @@ import { Button } from '../components/ui/Button';
 import { Surface } from '../components/ui/Surface';
 import { Link, useRouter } from '../router/RouterProvider';
 import { useTheme } from '../theme/ThemeProvider';
+import { isMobileAppExperience } from '../lib/mobile-experience';
+import { MobileWelcomeScreen } from '../components/mobile/MobileWelcomeScreen';
 
 interface LayoutShowcaseItem {
   id: string;
@@ -113,6 +115,10 @@ export function LandingPage() {
   const { navigate } = useRouter();
   const { isDarkroom, setTheme } = useTheme();
   const [selectedLayoutId, setSelectedLayoutId] = useState<string>(LAYOUT_CATALOG[0].id);
+
+  if (isMobileAppExperience()) {
+    return <MobileWelcomeScreen />;
+  }
 
   const selectedLayout =
     LAYOUT_CATALOG.find((item) => item.id === selectedLayoutId) ?? LAYOUT_CATALOG[0];

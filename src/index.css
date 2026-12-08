@@ -159,6 +159,88 @@
   }
 }
 
+@keyframes splashFrameLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(-8px, 4px, 0) scale(0.94);
+  }
+  100% {
+    opacity: 0.38;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes splashFrameRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(8px, -4px, 0) scale(0.94);
+  }
+  100% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes splashShutterMark {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes splashProgressSweep {
+  0% {
+    transform: scaleX(0.08);
+  }
+  65% {
+    transform: scaleX(0.78);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes mobileSheetRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.splash-frame-left {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splashFrameLeft 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.splash-frame-right {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splashFrameRight 420ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+}
+
+.splash-shutter-mark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splashShutterMark 360ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+
+.splash-progress-sweep {
+  animation: splashProgressSweep 1100ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mobile-sheet-rise {
+  animation: mobileSheetRise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -170,3 +252,4 @@
     transition-duration: 0.01ms !important;
   }
 }
+

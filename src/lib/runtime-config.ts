@@ -182,6 +182,21 @@ export function resolveApiUrl(
 }
 
 /**
+ * Returns true when running inside a native Capacitor app (Android/iOS) without a valid
+ * remote `VITE_API_BASE_URL` baked into the bundle. Without it, relative `/api/*` calls
+ * hit Capacitor's local asset server (`https://localhost`) and return `index.html` instead of JSON.
+ */
+export function isNativeApiBaseMissing(
+  env: RuntimeUrlEnv = readViteEnv(),
+  browserLocation?: { host?: string; hostname?: string; protocol?: string } | null
+): boolean {
+  if (!isCapacitorNativeRuntime(browserLocation)) {
+    return false;
+  }
+  return !normalizeHttpBaseUrl(env.VITE_API_BASE_URL);
+}
+
+/**
  * Resolves the WebSocket signaling URL:
  * 1. Same-origin `ws(s)://<host>/ws` when hosted on local dev or Cloud Run (`*.run.app`).
  * 2. Explicit `VITE_WS_BASE_URL` if configured.

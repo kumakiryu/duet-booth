@@ -20,6 +20,8 @@ import {
 
 const TEST_TOKENS = new Map<string, VerifiedTokenClaims>();
 const INVALIDATED_UIDS: string[] = [];
+const PASSWORD_UPDATES: Array<{ uid: string; newPassword: string; revokeSessions: boolean }> = [];
+const RESET_EMAILS_SENT: Array<{ email: string; continueUrl?: string }> = [];
 
 async function apiJson<T = Record<string, unknown>>(
   baseUrl: string,
@@ -106,6 +108,16 @@ test('Phase 15 Admin Dashboard API — full RBAC, user management, staff roles, 
     },
     isFirebaseConfigured: () => true,
     deleteAuthIdentity: async () => {},
+    updateAuthUserPassword: async (uid, newPassword, options) => {
+      PASSWORD_UPDATES.push({
+        uid,
+        newPassword,
+        revokeSessions: options?.revokeSessions !== false,
+      });
+    },
+    sendAdminPasswordResetEmail: async (email, continueUrl) => {
+      RESET_EMAILS_SENT.push({ email, continueUrl });
+    },
     signaling,
     adminReadRateLimiter: new SlidingWindowRateLimiter(500, 60_000),
     adminMutationRateLimiter: new SlidingWindowRateLimiter(100, 60_000),
@@ -306,8 +318,145 @@ test('Phase 15 Admin Dashboard API — full RBAC, user management, staff roles, 
     assert.equal(listedMember.userId, memberId);
     assert.equal(listedMember.username, `mem_${runSuffix}`);
     assert.ok(String(listedMember.emailMasked).includes('***@example.com'));
+    assert.equal('email' in listedMember, false, 'raw email must be omitted by default');
     assert.equal('authUid' in listedMember, false, 'authUid must never be exposed');
     assert.equal('dateOfBirth' in listedMember, false, 'dateOfBirth must never be exposed');
+
+    // 6b. Opt-in full email listing & audited reveal-email endpoint
+    const usersWithEmail = await apiJson<{
+      items: Array<Record<string, unknown>>;
+    }>(
+      baseUrl,
+      `/api/admin/users?search=mem_${runSuffix}&status=active&includeEmail=true`,
+      { token: adminToken }
+    );
+    assert.equal(usersWithEmail.status, 200);
+    assert.equal(usersWithEmail.data.items[0]?.email, `mem_${runSuffix}@example.com`);
+
+    const memberRevealDenied = await apiJson(baseUrl, `/api/admin/users/${memberId}/reveal-email`, {
+      method: 'POST',
+      token: memberToken,
+    });
+    assert.equal(memberRevealDenied.status, 403);
+
+    const modRevealDenied = await apiJson(baseUrl, `/api/admin/users/${memberId}/reveal-email`, {
+      method: 'POST',
+      token: modToken,
+    });
+    assert.equal(modRevealDenied.status, 403);
+
+    const adminRevealOk = await apiJson<{ userId: string; email: string; emailMasked: string }>(
+      baseUrl,
+      `/api/admin/users/${memberId}/reveal-email`,
+      { method: 'POST', token: adminToken }
+    );
+    assert.equal(adminRevealOk.status, 200);
+    assert.equal(adminRevealOk.data.userId, memberId);
+    assert.equal(adminRevealOk.data.email, `mem_${runSuffix}@example.com`);
+
+    // 6c. Admin password change — RBAC, validation, peer-admin block, and zero plaintext password logging
+    const memberPwDenied = await apiJson(baseUrl, `/api/admin/users/${memberId}/password`, {
+      method: 'POST',
+      token: memberToken,
+      body: { newPassword: 'ValidPassword123!', reason: 'Not authorized' },
+    });
+    assert.equal(memberPwDenied.status, 403);
+
+    const modPwDenied = await apiJson(baseUrl, `/api/admin/users/${memberId}/password`, {
+      method: 'POST',
+      token: modToken,
+      body: { newPassword: 'ValidPassword123!', reason: 'Moderators cannot change passwords' },
+    });
+    assert.equal(modPwDenied.status, 403);
+
+    const weakPwRes = await apiJson(baseUrl, `/api/admin/users/${memberId}/password`, {
+      method: 'POST',
+      token: adminToken,
+      body: { newPassword: 'short', reason: 'Weak password test' },
+    });
+    assert.equal(weakPwRes.status, 400);
+
+    const noReasonPwRes = await apiJson(baseUrl, `/api/admin/users/${memberId}/password`, {
+      method: 'POST',
+      token: adminToken,
+      body: { newPassword: 'ValidPassword123!', reason: '' },
+    });
+    assert.equal(noReasonPwRes.status, 400);
+
+    const peerAdminPwRes = await apiJson(baseUrl, `/api/admin/users/${admin2Id}/password`, {
+      method: 'POST',
+      token: adminToken,
+      body: { newPassword: 'ValidPassword123!', reason: 'Peer admin must be blocked' },
+    });
+    assert.equal(peerAdminPwRes.status, 403);
+    assert.equal(peerAdminPwRes.data.code, 'PEER_ADMIN_PASSWORD_FORBIDDEN');
+
+    PASSWORD_UPDATES.length = 0;
+    INVALIDATED_UIDS.length = 0;
+    const secretTestPassword = `TempPass_${runSuffix}_99!`;
+    const adminPwOk = await apiJson<{
+      userId: string;
+      passwordUpdated: boolean;
+      sessionsRevoked: boolean;
+    }>(baseUrl, `/api/admin/users/${memberId}/password`, {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        newPassword: secretTestPassword,
+        reason: 'QA verified account recovery request',
+        revokeSessions: true,
+      },
+    });
+    assert.equal(adminPwOk.status, 200);
+    assert.equal(adminPwOk.data.userId, memberId);
+    assert.equal(adminPwOk.data.passwordUpdated, true);
+    assert.equal(adminPwOk.data.sessionsRevoked, true);
+    assert.equal(PASSWORD_UPDATES.length, 1);
+    assert.deepEqual(PASSWORD_UPDATES[0], {
+      uid: memberUid,
+      newPassword: secretTestPassword,
+      revokeSessions: true,
+    });
+    assert.ok(INVALIDATED_UIDS.includes(memberUid), 'Token cache must be invalidated on password change');
+
+    // Admin Send Password Reset Email (works without Firebase Admin service account credentials)
+    const modResetDenied = await apiJson(
+      baseUrl,
+      `/api/admin/users/${memberId}/password-reset-email`,
+      {
+        method: 'POST',
+        token: modToken,
+        body: { reason: 'Moderator should be blocked from sending admin reset emails' },
+      }
+    );
+    assert.equal(modResetDenied.status, 403);
+
+    const resetMissingReason = await apiJson(
+      baseUrl,
+      `/api/admin/users/${memberId}/password-reset-email`,
+      {
+        method: 'POST',
+        token: adminToken,
+        body: { reason: '' },
+      }
+    );
+    assert.equal(resetMissingReason.status, 400);
+
+    RESET_EMAILS_SENT.length = 0;
+    const resetEmailOk = await apiJson<{
+      userId: string;
+      resetEmailSent: boolean;
+      emailMasked: string;
+    }>(baseUrl, `/api/admin/users/${memberId}/password-reset-email`, {
+      method: 'POST',
+      token: adminToken,
+      body: { reason: 'User requested password reset email via support' },
+    });
+    assert.equal(resetEmailOk.status, 200);
+    assert.equal(resetEmailOk.data.userId, memberId);
+    assert.equal(resetEmailOk.data.resetEmailSent, true);
+    assert.equal(RESET_EMAILS_SENT.length, 1);
+    assert.equal(RESET_EMAILS_SENT[0].email, `mem_${runSuffix}@example.com`);
 
     // IDOR & invalid UUID check on user detail
     const badUuidRes = await apiJson(baseUrl, '/api/admin/users/not-a-uuid', {
@@ -489,9 +638,17 @@ test('Phase 15 Admin Dashboard API — full RBAC, user management, staff roles, 
     });
     assert.equal(auditLogsRes.status, 200);
     const eventTypes = new Set(auditLogsRes.data.items.map((i) => i.eventType));
+    assert.ok(eventTypes.has('admin_email_viewed'));
+    assert.ok(eventTypes.has('admin_password_changed'));
+    assert.ok(eventTypes.has('admin_password_reset_email_sent'));
     assert.ok(eventTypes.has('admin_account_disabled'));
     assert.ok(eventTypes.has('admin_account_restored'));
     assert.ok(eventTypes.has('admin_role_updated'));
+    assert.equal(
+      JSON.stringify(auditLogsRes.data).includes(secretTestPassword),
+      false,
+      'Plaintext password must never appear in audit logs'
+    );
 
     // Audit logs cannot be deleted or edited
     const deleteAuditRes = await apiJson(baseUrl, '/api/admin/audit-logs', {

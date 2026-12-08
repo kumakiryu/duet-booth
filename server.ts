@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { closeDatabasePool, pingDatabase } from './src/db/index.ts';
-import { adminAuth } from './src/lib/firebase-admin.ts';
+import { adminAuth, sendFirebasePasswordResetEmail } from './src/lib/firebase-admin.ts';
 import {
   buildSecurityHeaders,
   evaluateProductionReadiness,
@@ -149,8 +149,17 @@ async function startServer() {
       invalidateUserTokenCache(uid);
       await adminAuth.deleteUser(uid);
     },
+    updateAuthUserPassword: async (uid, newPassword, options) => {
+      await adminAuth.updateUser(uid, { password: newPassword });
+      if (options?.revokeSessions !== false) {
+        await adminAuth.revokeRefreshTokens(uid);
+      }
+      invalidateUserTokenCache(uid);
+    },
     generatePasswordResetLink: (email, actionCodeSettings) =>
       adminAuth.generatePasswordResetLink(email, actionCodeSettings),
+    sendAdminPasswordResetEmail: (email, continueUrl) =>
+      sendFirebasePasswordResetEmail(email, continueUrl),
     signaling,
     mediaStorage,
     maxUploadBytes: storageConfig.maxUploadBytes,

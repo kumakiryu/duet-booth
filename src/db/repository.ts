@@ -11,6 +11,9 @@ import {
 } from './schema.ts';
 import { parseBootstrapAdminEmails } from '../lib/safety.ts';
 import {
+  DEFAULT_PROFILE_VISIBILITY,
+  resolveDefaultProfileVisibility,
+  withOnboardingPrivacyDefaults,
   type AvailabilityStatus,
   type BoothModeId,
   type ConnectionIntent,
@@ -237,7 +240,10 @@ export async function upsertUserFromAuth(
       if (!existing) {
         await db
           .insert(privacyPreferences)
-          .values({ userId: user.id })
+          .values({
+            userId: user.id,
+            profileVisibility: DEFAULT_PROFILE_VISIBILITY,
+          })
           .onConflictDoNothing({ target: privacyPreferences.userId });
       }
 
@@ -292,7 +298,10 @@ export async function getAccountBundle(userId: string): Promise<AccountBundle> {
     if (!privacyRow) {
       await db
         .insert(privacyPreferences)
-        .values({ userId: userRow.id })
+        .values({
+          userId: userRow.id,
+          profileVisibility: DEFAULT_PROFILE_VISIBILITY,
+        })
         .onConflictDoNothing({ target: privacyPreferences.userId });
       const [created] = await db
         .select()
@@ -495,17 +504,18 @@ export async function completeOnboardingTransaction(input: {
         }))
       );
 
+      const resolvedPrivacyPatch = withOnboardingPrivacyDefaults(input.privacyPatch);
       await tx
         .insert(privacyPreferences)
         .values({
           userId: input.userId,
-          ...input.privacyPatch,
+          ...resolvedPrivacyPatch,
           updatedAt: new Date(),
         })
         .onConflictDoUpdate({
           target: privacyPreferences.userId,
           set: {
-            ...input.privacyPatch,
+            ...resolvedPrivacyPatch,
             updatedAt: new Date(),
           },
         });
@@ -688,13 +698,16 @@ export async function getPublicProfileByUsername(
       })
       .from(profiles)
       .innerJoin(users, eq(profiles.userId, users.id))
-      .innerJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
+      .leftJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
       .where(eq(profiles.username, normalizedUsername))
       .limit(1);
 
     if (!target || !target.ageVerified18Plus || target.accountStatus !== 'active') {
       throw new DomainError(404, 'PROFILE_NOT_FOUND', 'Profile not found.');
     }
+
+    const effectiveVisibility = resolveDefaultProfileVisibility(target.profileVisibility);
+    const effectiveOnlineStatus = target.showOnlineStatus ?? 'connections_only';
 
     const isSelf = target.userId === viewerUserId;
     if (!isSelf) {
@@ -709,7 +722,7 @@ export async function getPublicProfileByUsername(
         )
         .limit(1);
 
-      if (blockRow || target.profileVisibility !== 'eligible_discovery') {
+      if (blockRow || effectiveVisibility !== 'eligible_discovery') {
         throw new DomainError(404, 'PROFILE_NOT_FOUND', 'Profile not found.');
       }
     }
@@ -736,7 +749,7 @@ export async function getPublicProfileByUsername(
         connectionIntent: target.connectionIntent,
         availabilityStatus: target.availabilityStatus,
       },
-      privacy: { showOnlineStatus: target.showOnlineStatus },
+      privacy: { showOnlineStatus: effectiveOnlineStatus },
       interests: targetInterests,
       viewerIsConnection: isSelf,
     });

@@ -35,11 +35,12 @@ import {
   type AccountBundle,
   type BlockedAccountItem,
 } from '../auth/AuthProvider';
-import type {
-  CameraResolution,
-  InvitePolicy,
-  OnlineStatusVisibility,
-  ProfileVisibility,
+import {
+  resolveDefaultProfileVisibility,
+  type CameraResolution,
+  type InvitePolicy,
+  type OnlineStatusVisibility,
+  type ProfileVisibility,
 } from '../lib/validation';
 import type { MessageRequestPolicy } from '../lib/messaging';
 import {
@@ -474,7 +475,7 @@ export function PrivacyCenterPage() {
   const { accountBundle, apiFetch, setAccountBundle } = useAuth();
 
   const [profileVisibility, setProfileVisibility] = useState<ProfileVisibility>(
-    (accountBundle?.privacy.profileVisibility as ProfileVisibility) ?? 'eligible_discovery'
+    resolveDefaultProfileVisibility(accountBundle?.privacy.profileVisibility)
   );
   const [showOnlineStatus, setShowOnlineStatus] = useState<OnlineStatusVisibility>(
     (accountBundle?.privacy.showOnlineStatus as OnlineStatusVisibility) ?? 'connections_only'
@@ -518,7 +519,7 @@ export function PrivacyCenterPage() {
 
   useEffect(() => {
     if (!accountBundle?.privacy) return;
-    setProfileVisibility(accountBundle.privacy.profileVisibility as ProfileVisibility);
+    setProfileVisibility(resolveDefaultProfileVisibility(accountBundle.privacy.profileVisibility));
     setShowOnlineStatus(accountBundle.privacy.showOnlineStatus as OnlineStatusVisibility);
     setAllowSessionInvitesFrom(accountBundle.privacy.allowSessionInvitesFrom as InvitePolicy);
     setPhotoRetentionValue(
@@ -639,9 +640,9 @@ export function PrivacyCenterPage() {
             value={profileVisibility}
             disabled={saving}
             onChange={(e) => setProfileVisibility(e.target.value as ProfileVisibility)}
-            helperText="Hidden profiles cannot be discovered or viewed by other members."
+            helperText="New accounts default to Everyone in Discover. Hidden profiles cannot be discovered or viewed by other members."
             options={[
-              { value: 'eligible_discovery', label: 'Everyone in Discover' },
+              { value: 'eligible_discovery', label: 'Everyone in Discover (Default)' },
               { value: 'connections_only', label: 'Mutual Connections Only' },
               { value: 'hidden', label: 'Hidden from Discovery' },
             ]}

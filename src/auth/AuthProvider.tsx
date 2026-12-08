@@ -25,6 +25,7 @@ import {
 import {
   getCapacitorPlatform,
   isCapacitorNativeRuntime,
+  isNativeApiBaseMissing,
   resolveApiUrl,
 } from '../lib/runtime-config';
 import { resolvePasswordResetContinueUrl } from '../lib/native-bridge';
@@ -250,6 +251,14 @@ async function performAuthorizedFetch<T>(
     controller.abort();
   }, timeoutMs);
 
+  if (!/^https?:\/\//i.test(path) && isNativeApiBaseMissing()) {
+    throw new ApiRequestError(
+      503,
+      'MOBILE_API_UNCONFIGURED',
+      'This mobile build is missing its backend URL (VITE_API_BASE_URL). Add VITE_API_BASE_URL=https://<your-render-service>.onrender.com to .env.production.local, run npm run mobile:sync, and rebuild the APK.'
+    );
+  }
+
   let response: Response;
   try {
     response = await fetch(resolveApiUrl(path), {
@@ -263,6 +272,13 @@ async function performAuthorizedFetch<T>(
         408,
         'REQUEST_TIMEOUT',
         'The server took too long to respond. Please check your connection and try again.'
+      );
+    }
+    if (isCapacitorNativeRuntime() && err instanceof TypeError) {
+      throw new ApiRequestError(
+        0,
+        'NETWORK_ERROR',
+        'Unable to reach the DuetBooth server. Check your internet connection and confirm your Render backend has https://localhost in CORS_ALLOWED_ORIGINS.'
       );
     }
     throw err;
@@ -287,6 +303,14 @@ async function performAuthorizedFetch<T>(
       response.status,
       errPayload?.code ?? 'REQUEST_FAILED',
       errPayload?.error ?? `Request failed with status ${response.status}.`
+    );
+  }
+
+  if (response.status !== 204 && text.trim().length > 0 && data === null) {
+    throw new ApiRequestError(
+      502,
+      'INVALID_API_RESPONSE',
+      'The app received a webpage instead of API data. Confirm VITE_API_BASE_URL points to your Render backend URL (not Vercel), run npm run mobile:sync, and rebuild.'
     );
   }
 
@@ -570,7 +594,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (email: string, password: string): Promise<AccountBundle> => {
       try {
         const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
-        return await syncWithBackend(credential.user);
+        const bundle = await syncWithBackend(credential.user);
+        if (!bundle || !bundle.account) {
+          throw new ApiRequestError(
+            502,
+            'INVALID_API_RESPONSE',
+            'Your account was created, but the backend returned an empty profile response. Tap Retry Account Setup to finish.'
+          );
+        }
+        return bundle;
       } catch (error) {
         if (error instanceof ApiRequestError) throw error;
         throw new Error(formatFirebaseAuthError(error));

@@ -48,6 +48,7 @@ export interface AdminUserItem {
   username: string | null;
   displayName: string | null;
   emailMasked: string;
+  email?: string;
   role: UserRole;
   accountStatus: AccountStatus;
   ageVerificationStatus: string;

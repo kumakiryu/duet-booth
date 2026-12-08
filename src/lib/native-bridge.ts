@@ -124,7 +124,7 @@ export async function hideNativeSplashScreen(): Promise<void> {
   if (!isNativeApp()) return;
   try {
     const { SplashScreen } = await import('@capacitor/splash-screen');
-    await SplashScreen.hide();
+    await SplashScreen.hide({ fadeOutDuration: 280 });
   } catch {
     // Ignore if splash screen is already hidden or plugin unavailable
   }

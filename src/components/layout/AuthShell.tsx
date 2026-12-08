@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { ArrowLeft, Camera, Moon, Sun } from 'lucide-react';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useRouter } from '../../router/RouterProvider';
 import { BrandWordmark } from './BrandWordmark';
 
 export interface AuthShellProps {
@@ -11,39 +12,67 @@ export interface AuthShellProps {
 
 export function AuthShell({ title, subtitle, children }: AuthShellProps) {
   const { isDarkroom, toggleTheme } = useTheme();
+  const { navigate } = useRouter();
 
   return (
-    <div className="min-h-screen bg-canvas text-ink grid grid-cols-1 lg:grid-cols-12">
+    <div className="min-h-[100dvh] bg-canvas text-ink grid grid-cols-1 lg:grid-cols-12">
       {/* Left Form Pane */}
-      <div className="lg:col-span-6 flex flex-col justify-between px-6 sm:px-10 lg:px-14 py-6">
+      <div className="lg:col-span-6 flex flex-col justify-between px-5 sm:px-10 lg:px-14 pt-safe pb-safe py-5 sm:py-6">
         <header className="flex items-center justify-between gap-4">
-          <BrandWordmark to="/" />
+          {/* Desktop wordmark */}
+          <div className="hidden lg:block">
+            <BrandWordmark to="/" />
+          </div>
+
+          {/* Mobile compact native-style back + camera glyph */}
+          <div className="flex lg:hidden items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              aria-label="Back to welcome"
+              className="w-11 h-11 -ml-1.5 rounded-full inline-flex items-center justify-center text-ink hover:bg-subtle active:scale-95 transition-transform cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="w-7 h-7 rounded-lg bg-shutter/12 text-shutter inline-flex items-center justify-center"
+                aria-hidden="true"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </span>
+              <span className="font-display text-base font-bold tracking-tight text-ink">
+                DuetBooth
+              </span>
+            </span>
+          </div>
+
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={
               isDarkroom ? 'Switch to Warm Studio Light theme' : 'Switch to Darkroom Capture Mode'
             }
-            className="inline-flex items-center gap-2 min-h-10 px-3 rounded-lg text-xs font-medium text-muted hover:text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 min-h-11 px-3 rounded-xl text-xs font-medium text-muted hover:text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer whitespace-nowrap"
           >
             {isDarkroom ? (
               <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
             ) : (
               <Moon className="w-4 h-4" aria-hidden="true" />
             )}
-            <span>{isDarkroom ? 'Studio Light' : 'Darkroom'}</span>
+            <span className="hidden sm:inline">{isDarkroom ? 'Studio Light' : 'Darkroom'}</span>
           </button>
         </header>
 
-        <main className="w-full max-w-md mx-auto py-10 space-y-6">
-          <div className="space-y-2">
+        <main className="w-full max-w-md mx-auto py-7 sm:py-10 space-y-6">
+          <div className="space-y-1.5">
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">{title}</h1>
             <p className="text-sm text-muted leading-relaxed">{subtitle}</p>
           </div>
           {children}
         </main>
 
-        <footer className="text-xs text-muted flex flex-wrap items-center gap-2">
+        <footer className="text-xs text-muted flex flex-wrap items-center gap-2 pb-2">
           <span>Respectful community</span>
           <span aria-hidden="true">·</span>
           <span>Explicit camera consent</span>

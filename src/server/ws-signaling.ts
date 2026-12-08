@@ -93,6 +93,7 @@ export class SignalingGateway {
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private expirationTimer: ReturnType<typeof setInterval> | null = null;
+  private expirationSweepInFlight = false;
   private attachedServer: HttpServer | null = null;
   private upgradeHandler: ((req: IncomingMessage, socket: Duplex, head: Buffer) => void) | null =
     null;
@@ -1369,8 +1370,16 @@ export class SignalingGateway {
   }
 
   private async runExpirationSweep() {
+    if (this.expirationSweepInFlight) return;
+    // Avoid polling PostgreSQL on a background timer when no live users or rooms are connected.
+    // On-demand HTTP session routes already expire stale rows whenever a user interacts.
+    if (this.clientsByUserId.size === 0 && this.rooms.size === 0) return;
+
+    this.expirationSweepInFlight = true;
     try {
-      const expiredList = await expireStaleSessionsAndInvitations();
+      const expiredList = await expireStaleSessionsAndInvitations(new Date(), {
+        backgroundSweep: true,
+      });
       for (const item of expiredList) {
         this.broadcastSessionTerminated(
           item.sessionId,
@@ -1381,6 +1390,8 @@ export class SignalingGateway {
       }
     } catch {
       // Keep periodic sweep resilient
+    } finally {
+      this.expirationSweepInFlight = false;
     }
   }
 

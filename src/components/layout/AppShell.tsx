@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  ArrowLeft,
   Camera,
   Compass,
   Gavel,
+  Grid2x2,
   Home,
   Images,
   LayoutDashboard,
   LogIn,
   LogOut,
-  Menu,
   MessageCircle,
   Moon,
   Newspaper,
@@ -32,6 +33,11 @@ import { SignalingProvider, useSignaling } from '../session/SignalingProvider';
 import { IncomingInviteBanner } from '../session/IncomingInviteBanner';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { isActiveSessionWorkspaceRoute } from '../../lib/photobooth/workspace-state';
+import {
+  isMobileAppExperience,
+  resolveMobileHeaderTitle,
+  shouldShowMobileBackButton,
+} from '../../lib/mobile-experience';
 import type { MessagingUnreadSummary } from '../messaging/types';
 
 const NAV_ICONS: Record<PrimaryNavId, ReactNode> = {
@@ -194,7 +200,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
       if (path === '/feed') {
         warm('/api/feed?filter=all&limit=15');
       } else if (path === '/discover') {
-        warm('/api/discover?limit=12');
+        warm('/api/discover?limit=50');
       } else if (path === '/connections') {
         warm('/api/connections?');
         warm('/api/connection-requests');
@@ -372,55 +378,94 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      {/* Mobile & Tablet Compact Top Bar (56px) — hidden inside active camera & studio workspaces which have their own compact top bar */}
+      {/* Mobile & Tablet Native Top App Bar (52px) — distinct from desktop sidebar & marketing navbar */}
       {!isCameraWorkspaceRoute && !isStudioWorkspaceRoute ? (
-        <header className="lg:hidden sticky top-0 z-40 h-14 bg-surface/95 backdrop-blur-sm border-b border-hairline px-4 flex items-center justify-between gap-2">
-          <BrandWordmark to="/" className="text-lg" />
-          <div className="flex items-center gap-1">
-            {canPrefetchMemberData ? (
-              <Link
-                to="/studio/preview"
-                onTouchStart={() => prefetchDestination('/studio/preview')}
-                onFocus={() => prefetchDestination('/studio/preview')}
-                aria-label="Open Creative Studio"
-                data-testid="mobile-header-studio-btn"
-                className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg bg-subtle border border-hairline text-xs font-medium text-ink hover:border-shutter hover:text-shutter transition-colors duration-150 whitespace-nowrap"
-              >
-                <Wand2 className="w-3.5 h-3.5 text-shutter shrink-0" aria-hidden="true" />
-                <span>Studio</span>
-              </Link>
-            ) : null}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={
-                isDarkroom ? 'Switch to Warm Studio Light theme' : 'Switch to Darkroom Capture Mode'
-              }
-              className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-muted hover:text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer"
-            >
-              {isDarkroom ? (
-                <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
+        <header
+          data-testid="mobile-app-header"
+          className="lg:hidden sticky top-0 z-40 pt-safe bg-canvas/90 backdrop-blur-md border-b border-hairline/80"
+        >
+          <div className="h-[52px] px-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {shouldShowMobileBackButton(route.screen) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.history.length > 1) {
+                      window.history.back();
+                    } else {
+                      navigate('/home');
+                    }
+                  }}
+                  aria-label="Go back"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-full text-ink hover:bg-subtle active:scale-95 transition-transform cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+                </button>
               ) : (
-                <Moon className="w-4 h-4" aria-hidden="true" />
+                <Link
+                  to={firebaseUser ? '/profile' : '/login'}
+                  aria-label={firebaseUser ? 'Open your profile' : 'Sign in'}
+                  className="inline-flex items-center justify-center w-9 h-9 ml-1 rounded-full bg-subtle border border-hairline text-xs font-display font-bold text-ink active:scale-95 transition-transform shrink-0 overflow-hidden"
+                >
+                  {accountBundle?.profile?.avatarUrl ? (
+                    <img
+                      src={accountBundle.profile.avatarUrl}
+                      alt={accountBundle.profile.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span>
+                      {(accountBundle?.profile?.displayName ?? firebaseUser?.email ?? 'D')
+                        .slice(0, 1)
+                        .toUpperCase()}
+                    </span>
+                  )}
+                </Link>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Open navigation menu"
-              aria-expanded={drawerOpen}
-              className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-ink hover:bg-subtle transition-colors duration-150 cursor-pointer"
-            >
-              <Menu className="w-5 h-5" aria-hidden="true" />
-            </button>
+              <span className="font-display text-base font-bold tracking-tight text-ink truncate">
+                {resolveMobileHeaderTitle(route.screen)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-0.5 shrink-0">
+              {canPrefetchMemberData ? (
+                <Link
+                  to="/studio/preview"
+                  onTouchStart={() => prefetchDestination('/studio/preview')}
+                  onFocus={() => prefetchDestination('/studio/preview')}
+                  aria-label="Open Creative Studio"
+                  data-testid="mobile-header-studio-btn"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-full text-ink hover:bg-subtle active:scale-95 transition-transform"
+                >
+                  <Wand2 className="w-[18px] h-[18px] text-shutter" aria-hidden="true" />
+                </Link>
+              ) : null}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={
+                  isDarkroom
+                    ? 'Switch to Warm Studio Light theme'
+                    : 'Switch to Darkroom Capture Mode'
+                }
+                className="inline-flex items-center justify-center w-11 h-11 rounded-full text-muted hover:text-ink hover:bg-subtle active:scale-95 transition-transform cursor-pointer"
+              >
+                {isDarkroom ? (
+                  <Sun className="w-[18px] h-[18px] text-warning" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-[18px] h-[18px]" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
         </header>
       ) : null}
 
-      {/* Mobile / Tablet Slide-Over Navigation Drawer */}
+      {/* Mobile Native Bottom Sheet Navigation Drawer */}
       {drawerOpen ? (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex justify-end bg-black/45"
+          className="lg:hidden fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-[2px]"
           role="presentation"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setDrawerOpen(false);
@@ -429,100 +474,135 @@ function AppShellLayout({ children }: { children: ReactNode }) {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Full navigation menu"
-            className="w-72 max-w-[85vw] h-full bg-surface border-l border-hairline flex flex-col shadow-overlay"
+            aria-label="App navigation sheet"
+            data-testid="mobile-bottom-sheet"
+            className="mobile-sheet-rise w-full max-h-[82dvh] rounded-t-3xl bg-surface border-t border-hairline flex flex-col shadow-[var(--shadow-overlay)] pb-safe"
           >
-            <div className="h-14 px-5 flex items-center justify-between border-b border-hairline">
-              <span className="font-display text-base font-semibold text-ink">Navigation</span>
+            {/* Native Grab Handle */}
+            <div className="pt-2.5 pb-1 flex justify-center">
+              <div className="w-10 h-1.5 rounded-full bg-hairline-strong" aria-hidden="true" />
+            </div>
+
+            <div className="px-5 py-2.5 flex items-center justify-between border-b border-hairline">
+              <div className="min-w-0">
+                <span className="font-display text-base font-bold text-ink block">
+                  Studio Menu
+                </span>
+                {identityLabel ? (
+                  <span className="text-xs font-mono text-muted truncate block">
+                    {identityLabel}
+                  </span>
+                ) : null}
+              </div>
               <button
                 ref={drawerCloseRef}
                 type="button"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close navigation menu"
-                className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+                className="inline-flex items-center justify-center w-11 h-11 rounded-full text-muted hover:text-ink hover:bg-subtle cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
-            <nav aria-label="Drawer navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {identityLabel ? (
-                <div className="px-3.5 py-2 mb-1 text-xs font-mono text-muted truncate border-b border-hairline">
-                  {identityLabel}
-                </div>
-              ) : null}
+            <nav
+              aria-label="Bottom sheet navigation"
+              className="flex-1 p-4 space-y-4 overflow-y-auto"
+            >
+              {/* 2-Column Tactile Native App Tile Grid */}
+              <div className="grid grid-cols-2 gap-2.5">
+                {PRIMARY_NAV_ITEMS.map((item) => {
+                  const isActive = route.activeNav === item.id;
+                  const showMsgBadge = item.id === 'messages' && totalMessageBadge > 0;
+                  const showFeedBadge = item.id === 'feed' && feedUnreadCount > 0;
+                  return (
+                    <Link
+                      key={item.id}
+                      to={item.path}
+                      onTouchStart={() => prefetchDestination(item.path)}
+                      onFocus={() => prefetchDestination(item.path)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={[
+                        'min-h-[54px] px-3.5 py-3 rounded-2xl flex items-center gap-3 text-sm font-medium border transition-transform active:scale-[0.98]',
+                        isActive
+                          ? 'bg-subtle border-hairline-strong text-ink'
+                          : 'bg-canvas/70 border-hairline text-ink-secondary hover:text-ink',
+                      ].join(' ')}
+                    >
+                      <span
+                        className={[
+                          'w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0',
+                          isActive
+                            ? 'bg-shutter/12 text-shutter'
+                            : 'bg-subtle text-muted',
+                        ].join(' ')}
+                      >
+                        {NAV_ICONS[item.id]}
+                      </span>
+                      <span className="truncate flex-1">
+                        {item.id === 'studio' ? 'Editor' : item.id === 'gallery' ? 'Gallery' : item.label}
+                      </span>
+                      {showMsgBadge ? (
+                        <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[10px] font-mono font-semibold tabular-nums">
+                          {badgeLabel}
+                        </span>
+                      ) : showFeedBadge ? (
+                        <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[10px] font-mono font-semibold tabular-nums">
+                          {feedBadgeLabel}
+                        </span>
+                      ) : null}
+                    </Link>
+                  );
+                })}
+              </div>
 
-              {PRIMARY_NAV_ITEMS.map((item) => {
-                const isActive = route.activeNav === item.id;
-                const showMsgBadge = item.id === 'messages' && totalMessageBadge > 0;
-                const showFeedBadge = item.id === 'feed' && feedUnreadCount > 0;
-                return (
+              {/* Staff, Safety & Account Controls */}
+              <div className="pt-3 border-t border-hairline space-y-1">
+                {!isMobileAppExperience() ? (
+                  <PWAInstallButton variant="drawer" onAction={() => setDrawerOpen(false)} />
+                ) : null}
+                <div className="grid grid-cols-2 gap-2">
                   <Link
-                    key={item.id}
-                    to={item.path}
-                    onMouseEnter={() => prefetchDestination(item.path)}
-                    onFocus={() => prefetchDestination(item.path)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={[
-                      'min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors duration-150',
-                      isActive ? 'bg-subtle text-ink' : 'text-muted hover:text-ink hover:bg-subtle/60',
-                    ].join(' ')}
+                    to="/settings/privacy"
+                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-medium text-muted hover:text-ink bg-canvas/50 border border-hairline"
                   >
-                    <span className={isActive ? 'text-shutter' : 'text-muted'}>
-                      {NAV_ICONS[item.id]}
-                    </span>
-                    <span className="flex-1">{item.label}</span>
-                    {showMsgBadge ? (
-                      <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums">
-                        {badgeLabel}
-                      </span>
-                    ) : showFeedBadge ? (
-                      <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-shutter text-shutter-ink text-[11px] font-mono font-semibold tabular-nums">
-                        {feedBadgeLabel}
-                      </span>
-                    ) : null}
+                    <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Privacy Center</span>
                   </Link>
-                );
-              })}
-              <div className="pt-3 mt-3 border-t border-hairline space-y-1">
-                <PWAInstallButton variant="drawer" onAction={() => setDrawerOpen(false)} />
-                <Link
-                  to="/settings/privacy"
-                  className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60"
-                >
-                  <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Privacy Center</span>
-                </Link>
-                <Link
-                  to="/safety"
-                  className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60"
-                >
-                  <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Report &amp; Safety</span>
-                </Link>
+                  <Link
+                    to="/safety"
+                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-medium text-muted hover:text-ink bg-canvas/50 border border-hairline"
+                  >
+                    <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Safety Center</span>
+                  </Link>
+                </div>
+
                 {isAdmin ? (
                   <Link
                     to="/admin"
-                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60"
+                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-ink bg-subtle/70 border border-hairline"
                   >
                     <LayoutDashboard className="w-4 h-4 shrink-0 text-shutter" aria-hidden="true" />
                     <span>Admin Dashboard</span>
                   </Link>
                 ) : null}
+
                 {isStaff ? (
                   <Link
                     to="/moderation"
-                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60"
+                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-ink bg-subtle/70 border border-hairline"
                   >
                     <Gavel className="w-4 h-4 shrink-0 text-shutter" aria-hidden="true" />
                     <span>Moderation Console</span>
                   </Link>
                 ) : null}
+
                 {firebaseUser ? (
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="w-full min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60 cursor-pointer"
+                    className="w-full min-h-11 px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-2 text-sm font-medium text-muted hover:text-ink hover:bg-subtle cursor-pointer"
                   >
                     <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Sign Out</span>
@@ -530,7 +610,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
                 ) : (
                   <Link
                     to="/login"
-                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-muted hover:text-ink hover:bg-subtle/60"
+                    className="min-h-11 px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold bg-shutter text-shutter-ink"
                   >
                     <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Sign In / Register</span>
@@ -547,14 +627,14 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         id="main-content"
         className={
           isMessagesRoute
-            ? 'flex-1 min-w-0 pb-14 lg:pb-0'
+            ? 'flex-1 min-w-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-0'
             : isCameraWorkspaceRoute
-              ? 'flex-1 min-w-0 pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-0 overflow-x-hidden'
+              ? 'flex-1 min-w-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-0 overflow-x-hidden'
               : isStudioWorkspaceRoute
-                ? 'flex-1 min-w-0 pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-10 overflow-x-hidden'
+                ? 'flex-1 min-w-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-10 overflow-x-hidden'
                 : isBoothLiveRoute
-                  ? 'flex-1 min-w-0 pb-16 lg:pb-4 overflow-x-hidden'
-                  : 'flex-1 min-w-0 pb-20 lg:pb-12'
+                  ? 'flex-1 min-w-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-4 overflow-x-hidden'
+                  : 'flex-1 min-w-0 pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-12'
         }
       >
         <div
@@ -567,7 +647,7 @@ function AppShellLayout({ children }: { children: ReactNode }) {
                   ? 'max-w-7xl mx-auto px-2 sm:px-4 lg:px-8 py-1.5 sm:py-2 lg:py-8'
                   : isBoothLiveRoute
                     ? 'max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 py-2 sm:py-3 lg:py-4'
-                    : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-10'
+                    : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-4 sm:py-7 lg:py-10'
           }
         >
           <IncomingInviteBanner />
@@ -575,52 +655,93 @@ function AppShellLayout({ children }: { children: ReactNode }) {
         </div>
       </main>
 
-      {/* Mobile Compact Bottom Navigation */}
+      {/* Mobile Native Floating Docked Bottom Tab Bar with Raised Shutter Booth CTA */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-14 pb-safe bg-surface/95 backdrop-blur-sm border-t border-hairline grid grid-cols-5"
+        data-testid="mobile-floating-dock"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 pb-safe px-3 pb-2 pointer-events-none"
       >
-        {mobilePrimaryItems.map((item) => {
-          const isActive = route.activeNav === item.id;
-          const showBadge = item.id === 'messages' && totalMessageBadge > 0;
-          return (
-            <Link
-              key={item.id}
-              to={item.path}
-              onTouchStart={() => prefetchDestination(item.path)}
-              onFocus={() => prefetchDestination(item.path)}
-              aria-current={isActive ? 'page' : undefined}
-              className={[
-                'relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors duration-150',
-                isActive ? 'text-shutter' : 'text-muted hover:text-ink',
-              ].join(' ')}
-            >
-              <span className="relative inline-flex">
-                {NAV_ICONS[item.id]}
-                {showBadge ? (
-                  <span
-                    aria-label={`${totalMessageBadge} unread`}
-                    className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-shutter text-shutter-ink text-[10px] font-mono font-semibold flex items-center justify-center tabular-nums"
-                  >
-                    {badgeLabel}
+        <div className="pointer-events-auto max-w-md mx-auto h-[58px] rounded-2xl bg-surface/95 backdrop-blur-md border border-hairline shadow-[var(--shadow-overlay)] grid grid-cols-5 items-center px-1">
+          {/* Tab 1: Home / Studio */}
+          {(() => {
+            const homeItem = mobilePrimaryItems.find((i) => i.id === 'home') ?? mobilePrimaryItems[0];
+            const discoverItem = mobilePrimaryItems.find((i) => i.id === 'discover') ?? mobilePrimaryItems[1];
+            const boothItem = mobilePrimaryItems.find((i) => i.id === 'booth') ?? mobilePrimaryItems[3];
+            const msgItem = mobilePrimaryItems.find((i) => i.id === 'messages') ?? mobilePrimaryItems[2];
+
+            const renderStandardTab = (item: (typeof mobilePrimaryItems)[number], shortLabel: string) => {
+              const isActive = route.activeNav === item.id;
+              const showBadge = item.id === 'messages' && totalMessageBadge > 0;
+              return (
+                <Link
+                  key={item.id}
+                  to={item.path}
+                  onTouchStart={() => prefetchDestination(item.path)}
+                  onFocus={() => prefetchDestination(item.path)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={[
+                    'relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold tracking-tight transition-colors duration-150 active:scale-95',
+                    isActive ? 'text-shutter' : 'text-muted hover:text-ink',
+                  ].join(' ')}
+                >
+                  <span className="relative inline-flex">
+                    {NAV_ICONS[item.id]}
+                    {showBadge ? (
+                      <span
+                        aria-label={`${totalMessageBadge} unread`}
+                        className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-shutter text-shutter-ink text-[9px] font-mono font-semibold flex items-center justify-center tabular-nums"
+                      >
+                        {badgeLabel}
+                      </span>
+                    ) : null}
                   </span>
-                ) : null}
-              </span>
-              <span className="truncate max-w-[68px]">
-                {item.id === 'gallery' ? 'Gallery' : item.label}
-              </span>
-            </Link>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          aria-label="More navigation destinations"
-          className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-muted hover:text-ink transition-colors duration-150 cursor-pointer"
-        >
-          <Menu className="w-4 h-4" aria-hidden="true" />
-          <span>More</span>
-        </button>
+                  <span className="truncate max-w-[60px]">{shortLabel}</span>
+                </Link>
+              );
+            };
+
+            const isBoothActive = route.activeNav === 'booth';
+
+            return (
+              <>
+                {renderStandardTab(homeItem, 'Studio')}
+                {renderStandardTab(discoverItem, 'Discover')}
+
+                {/* Center Raised Shutter CTA */}
+                <div className="flex items-center justify-center">
+                  <Link
+                    to={boothItem.path}
+                    onTouchStart={() => prefetchDestination(boothItem.path)}
+                    onFocus={() => prefetchDestination(boothItem.path)}
+                    aria-label="Open Photobooth"
+                    aria-current={isBoothActive ? 'page' : undefined}
+                    className={[
+                      '-mt-5 w-12 h-12 rounded-full flex items-center justify-center shadow-lg ring-4 ring-canvas transition-transform duration-150 active:scale-95',
+                      isBoothActive
+                        ? 'bg-shutter-hover text-shutter-ink'
+                        : 'bg-shutter text-shutter-ink hover:bg-shutter-hover',
+                    ].join(' ')}
+                  >
+                    <Camera className="w-5 h-5" aria-hidden="true" />
+                  </Link>
+                </div>
+
+                {renderStandardTab(msgItem, 'Chat')}
+
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  aria-label="More navigation destinations"
+                  aria-expanded={drawerOpen}
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold tracking-tight text-muted hover:text-ink transition-colors duration-150 active:scale-95 cursor-pointer"
+                >
+                  <Grid2x2 className="w-4 h-4" aria-hidden="true" />
+                  <span>Menu</span>
+                </button>
+              </>
+            );
+          })()}
+        </div>
       </nav>
     </div>
   );

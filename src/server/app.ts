@@ -177,15 +177,22 @@ import {
   listAdminAuditLogs,
   listAdminStaff,
   listAdminUsers,
+  prepareAdminPasswordChange,
+  recordAdminPasswordChanged,
+  recordAdminPasswordResetEmailSent,
+  revealAdminUserEmail,
   updateAdminUserRole,
 } from '../db/admin-repository.ts';
 import {
   VALID_ADMIN_AUDIT_OUTCOMES,
   buildAdminSystemHealthReport,
+  maskEmailForAdminDisplay,
   parseDateQueryParam,
   parsePaginationParams,
   parseStatusFilter,
   validateAdminAccountActionInput,
+  validateAdminPasswordChangeInput,
+  validateAdminPasswordResetEmailInput,
   validateAdminRoleUpdateInput,
   type AdminAuditOutcomeFilter,
 } from '../lib/admin.ts';
@@ -213,6 +220,11 @@ export interface ApiAppDependencies {
   invalidateUserTokenCache?: (uid: string) => void;
   isFirebaseConfigured?: () => boolean;
   deleteAuthIdentity: (uid: string) => Promise<void>;
+  updateAuthUserPassword?: (
+    uid: string,
+    newPassword: string,
+    options?: { revokeSessions?: boolean }
+  ) => Promise<void>;
   generatePasswordResetLink?: (
     email: string,
     actionCodeSettings?: { url: string; handleCodeInApp?: boolean }
@@ -222,6 +234,7 @@ export interface ApiAppDependencies {
     actionUrl: string;
     config: EmailSenderConfig;
   }) => Promise<void>;
+  sendAdminPasswordResetEmail?: (email: string, continueUrl?: string) => Promise<void>;
   emailEnv?: Record<string, string | undefined>;
   passwordResetRateLimiter?: SlidingWindowRateLimiter;
   signaling?: SignalingGateway;
@@ -3771,11 +3784,13 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
         const registeredFrom = parseDateQueryParam(req.query.registeredFrom, false);
         const registeredTo = parseDateQueryParam(req.query.registeredTo, true);
 
+        const includeEmail = req.query.includeEmail === 'true';
         const data = await listAdminUsers({
           search,
           status,
           registeredFrom,
           registeredTo,
+          includeEmail,
           page: pagination.page,
           pageSize: pagination.pageSize,
         });
@@ -3917,6 +3932,295 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
           userId: result.userId,
           previousStatus: result.previousStatus,
           accountStatus: result.nextStatus,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/users/:userId/reveal-email',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminReadRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Admin dashboard rate limit exceeded. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const revealed = await revealAdminUserEmail({
+          actor: {
+            userId: req.authUser!.userId,
+            role: req.authUser!.role,
+            accountStatus: req.authUser!.accountStatus,
+            ageVerified18Plus: req.authUser!.ageVerified18Plus,
+            onboardingCompleted: req.authUser!.onboardingCompleted,
+          },
+          targetUserId: req.params.userId,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(200).json(revealed);
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/users/:userId/password',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminMutationRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many administrative actions in a short window. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const check = validateAdminPasswordChangeInput(req.body);
+        if (!check.valid || !check.value) {
+          return res.status(400).json({
+            error: check.error ?? 'Provide a valid new password and administrative reason.',
+            code: check.code ?? 'INVALID_PAYLOAD',
+          });
+        }
+
+        if (!deps.updateAuthUserPassword) {
+          return res.status(503).json({
+            error:
+              'Server password update service is not configured in this environment. Set FIREBASE_SERVICE_ACCOUNT_JSON on the backend server.',
+            code: 'FIREBASE_ADMIN_CREDENTIALS_REQUIRED',
+          });
+        }
+
+        const actor = {
+          userId: req.authUser!.userId,
+          role: req.authUser!.role,
+          accountStatus: req.authUser!.accountStatus,
+          ageVerified18Plus: req.authUser!.ageVerified18Plus,
+          onboardingCompleted: req.authUser!.onboardingCompleted,
+        };
+
+        const target = await prepareAdminPasswordChange({
+          actor,
+          targetUserId: req.params.userId,
+        });
+
+        try {
+          await deps.updateAuthUserPassword(target.targetAuthUid, check.value.newPassword, {
+            revokeSessions: check.value.revokeSessions,
+          });
+        } catch (authError) {
+          const errCode =
+            typeof (authError as { code?: unknown } | null)?.code === 'string'
+              ? String((authError as { code: string }).code)
+              : '';
+          const errMsg = authError instanceof Error ? authError.message : '';
+          if (errCode === 'auth/user-not-found') {
+            return res.status(404).json({
+              error: 'No Firebase authentication record was found for this account.',
+              code: 'AUTH_IDENTITY_NOT_FOUND',
+            });
+          }
+          if (errCode === 'auth/invalid-password' || errCode === 'auth/weak-password') {
+            return res.status(400).json({
+              error: 'Password does not meet authentication provider security requirements.',
+              code: 'WEAK_PASSWORD',
+            });
+          }
+          if (
+            errCode === 'app/invalid-credential' ||
+            errCode === 'auth/insufficient-permission' ||
+            /default credentials|credential|metadata\.google\.internal|ENOTFOUND/i.test(errMsg)
+          ) {
+            return res.status(503).json({
+              error:
+                'Firebase Admin write credentials are not configured on the backend server. Add FIREBASE_SERVICE_ACCOUNT_JSON in your Render environment settings to enable admin password changes.',
+              code: 'FIREBASE_ADMIN_CREDENTIALS_REQUIRED',
+            });
+          }
+          return res.status(502).json({
+            error: 'Unable to update user password with the authentication provider right now.',
+            code: 'AUTH_PROVIDER_ERROR',
+          });
+        }
+
+        deps.invalidateUserTokenCache?.(target.targetAuthUid);
+        if (check.value.revokeSessions && target.userId !== actor.userId) {
+          deps.signaling?.disconnectRestrictedUser(target.userId, 'admin_password_changed');
+        }
+
+        await recordAdminPasswordChanged({
+          actor,
+          targetUserId: target.userId,
+          reason: check.value.reason,
+          revokeSessions: check.value.revokeSessions,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(200).json({
+          userId: target.userId,
+          passwordUpdated: true,
+          sessionsRevoked: check.value.revokeSessions,
+        });
+      } catch (error) {
+        return handleApiError(res, error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/users/:userId/password-reset-email',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const rate = adminMutationRateLimiter.checkAndConsume(req.authUser!.userId);
+        if (!rate.allowed) {
+          res.setHeader('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)));
+          return res.status(429).json({
+            error: 'Too many administrative actions in a short window. Please wait a moment.',
+            code: 'ADMIN_RATE_LIMITED',
+          });
+        }
+
+        const check = validateAdminPasswordResetEmailInput(req.body);
+        if (!check.valid || !check.value) {
+          return res.status(400).json({
+            error: check.error ?? 'Provide a valid administrative reason.',
+            code: check.code ?? 'INVALID_PAYLOAD',
+          });
+        }
+
+        if (!deps.sendAdminPasswordResetEmail) {
+          return res.status(503).json({
+            error: 'Password reset email delivery is not configured on this server.',
+            code: 'PASSWORD_RESET_UNAVAILABLE',
+          });
+        }
+
+        const actor = {
+          userId: req.authUser!.userId,
+          role: req.authUser!.role,
+          accountStatus: req.authUser!.accountStatus,
+          ageVerified18Plus: req.authUser!.ageVerified18Plus,
+          onboardingCompleted: req.authUser!.onboardingCompleted,
+        };
+
+        const target = await prepareAdminPasswordChange({
+          actor,
+          targetUserId: req.params.userId,
+        });
+
+        const emailEnv = deps.emailEnv ?? process.env;
+        const senderConfig = resolveEmailSenderConfig(emailEnv);
+        const appOrigin = resolveSafeAppOrigin({
+          requestOrigin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+          hostHeader: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+          protocol:
+            req.headers['x-forwarded-proto'] === 'https' || req.secure ? 'https' : 'http',
+          env: emailEnv,
+        });
+        const continueUrl = appOrigin ? `${appOrigin}/login` : undefined;
+
+        let delivery: 'custom_branded' | 'firebase_default' = 'firebase_default';
+        let sentViaBranded = false;
+
+        if (senderConfig.configured && deps.generatePasswordResetLink && appOrigin) {
+          try {
+            const firebaseLink = await deps.generatePasswordResetLink(target.email, {
+              url: `${appOrigin}/login`,
+              handleCodeInApp: false,
+            });
+            const brandedActionUrl = buildBrandedResetActionUrl(firebaseLink, appOrigin);
+            const sendFn = deps.sendPasswordResetEmail ?? sendBrandedPasswordResetEmail;
+            await sendFn({
+              toEmail: target.email,
+              actionUrl: brandedActionUrl,
+              config: senderConfig,
+            });
+            delivery = 'custom_branded';
+            sentViaBranded = true;
+          } catch (brandedErr) {
+            const bCode =
+              typeof (brandedErr as { code?: unknown } | null)?.code === 'string'
+                ? String((brandedErr as { code: string }).code)
+                : '';
+            if (bCode === 'auth/user-not-found') {
+              return res.status(404).json({
+                error: 'No Firebase authentication record was found for this account email.',
+                code: 'AUTH_IDENTITY_NOT_FOUND',
+              });
+            }
+            // Fall back cleanly to Firebase's built-in reset email when Admin credentials
+            // (FIREBASE_SERVICE_ACCOUNT_JSON) or Resend delivery are unavailable.
+          }
+        }
+
+        if (!sentViaBranded) {
+          if (!deps.sendAdminPasswordResetEmail) {
+            return res.status(503).json({
+              error: 'Password reset email delivery is not configured on this server.',
+              code: 'PASSWORD_RESET_UNAVAILABLE',
+            });
+          }
+          try {
+            await deps.sendAdminPasswordResetEmail(target.email, continueUrl);
+          } catch (authError) {
+            const errCode =
+              typeof (authError as { code?: unknown } | null)?.code === 'string'
+                ? String((authError as { code: string }).code)
+                : '';
+            if (errCode === 'auth/user-not-found') {
+              return res.status(404).json({
+                error: 'No Firebase authentication record was found for this account email.',
+                code: 'AUTH_IDENTITY_NOT_FOUND',
+              });
+            }
+            if (errCode === 'auth/invalid-email') {
+              return res.status(400).json({
+                error: 'This account does not have a valid email address for password reset.',
+                code: 'INVALID_EMAIL',
+              });
+            }
+            if (errCode === 'auth/too-many-requests') {
+              return res.status(429).json({
+                error:
+                  'Too many reset emails were sent recently for this account. Please wait a few minutes.',
+                code: 'RATE_LIMITED',
+              });
+            }
+            return res.status(502).json({
+              error:
+                'Unable to send the password reset email right now. Please try again shortly.',
+              code: 'AUTH_PROVIDER_ERROR',
+            });
+          }
+        }
+
+        await recordAdminPasswordResetEmailSent({
+          actor,
+          targetUserId: target.userId,
+          reason: check.value.reason,
+        });
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(200).json({
+          userId: target.userId,
+          resetEmailSent: true,
+          delivery,
+          emailMasked: maskEmailForAdminDisplay(target.email),
         });
       } catch (error) {
         return handleApiError(res, error);

@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, lt, lte, or, sql } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, withDbRetry } from './index.ts';
 import {
   blocks,
   connections,
@@ -273,13 +273,14 @@ async function areUsersConnected(userId1: string, userId2: string): Promise<bool
 
 async function expireStaleMessageRequests(): Promise<void> {
   const now = new Date();
-  await db
-    .update(messageRequests)
-    .set({ status: 'expired', respondedAt: now, updatedAt: now })
-    .where(and(eq(messageRequests.status, 'pending'), lte(messageRequests.expiresAt, now)))
-    .catch(() => {
-      // Non-blocking cleanup
-    });
+  await withDbRetry(() =>
+    db
+      .update(messageRequests)
+      .set({ status: 'expired', respondedAt: now, updatedAt: now })
+      .where(and(eq(messageRequests.status, 'pending'), lte(messageRequests.expiresAt, now)))
+  ).catch(() => {
+    // Non-blocking cleanup
+  });
 }
 
 async function loadConversationAndParticipant(viewerUserId: string, conversationId: string) {

@@ -57,7 +57,7 @@ const pool = createPool();
  */
 export async function withDbRetry<T>(
   operation: () => Promise<T>,
-  maxAttempts = 2
+  maxAttempts = 3
 ): Promise<T> {
   return withRetry(() => operation(), {
     maxAttempts,

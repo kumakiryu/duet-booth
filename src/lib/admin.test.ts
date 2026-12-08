@@ -5,6 +5,7 @@ import {
   buildAdminSystemHealthReport,
   evaluateAdminAccess,
   evaluateAdminAccountActionPermission,
+  evaluateAdminPasswordChangePermission,
   evaluateAdminRoleChangePermission,
   maskEmailForAdminDisplay,
   parseAnalyticsRange,
@@ -12,6 +13,8 @@ import {
   parsePaginationParams,
   parseStatusFilter,
   validateAdminAccountActionInput,
+  validateAdminPasswordChangeInput,
+  validateAdminPasswordResetEmailInput,
   validateAdminReason,
   validateAdminRoleUpdateInput,
 } from './admin.ts';
@@ -303,3 +306,115 @@ test('buildAdminSystemHealthReport outputs safe statuses without secrets', () =>
   });
   assert.equal(degraded.overallStatus, 'unavailable');
 });
+
+test('validateAdminPasswordChangeInput enforces length, non-whitespace, and required reason', () => {
+  assert.equal(validateAdminPasswordChangeInput({}).valid, false);
+  assert.equal(
+    validateAdminPasswordChangeInput({ newPassword: 'short', reason: 'User requested reset' }).valid,
+    false
+  );
+  assert.equal(
+    validateAdminPasswordChangeInput({ newPassword: '        ', reason: 'Whitespace password' }).valid,
+    false
+  );
+  assert.equal(
+    validateAdminPasswordChangeInput({ newPassword: 'ValidPass123!', reason: '' }).valid,
+    false
+  );
+  assert.equal(
+    validateAdminPasswordChangeInput({
+      newPassword: 'a'.repeat(129),
+      reason: 'Exceeds max length',
+    }).valid,
+    false
+  );
+
+  const validDefault = validateAdminPasswordChangeInput({
+    newPassword: 'StrongTempPass!2026',
+    reason: 'Account recovery verified via support ticket',
+  });
+  assert.equal(validDefault.valid, true);
+  assert.equal(validDefault.value?.newPassword, 'StrongTempPass!2026');
+  assert.equal(validDefault.value?.revokeSessions, true);
+
+  const keepSessions = validateAdminPasswordChangeInput({
+    newPassword: 'StrongTempPass!2026',
+    reason: 'Scheduled credential rotation',
+    revokeSessions: false,
+  });
+  assert.equal(keepSessions.valid, true);
+  assert.equal(keepSessions.value?.revokeSessions, false);
+});
+
+test('validateAdminPasswordResetEmailInput requires a valid administrative reason', () => {
+  assert.equal(validateAdminPasswordResetEmailInput(null).valid, false);
+  assert.equal(validateAdminPasswordResetEmailInput({}).valid, false);
+  assert.equal(validateAdminPasswordResetEmailInput({ reason: 'ok' }).valid, false);
+
+  const valid = validateAdminPasswordResetEmailInput({
+    reason: '  User requested password recovery email via support  ',
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.value?.reason, 'User requested password recovery email via support');
+});
+
+test('evaluateAdminPasswordChangePermission blocks non-admins, deleted accounts, and peer admins while allowing members and self', () => {
+  const modAttempt = evaluateAdminPasswordChangePermission({
+    actorUserId: 'mod-1',
+    actorRole: 'moderator',
+    actorAccountStatus: 'active',
+    actorAgeVerified18Plus: true,
+    targetUserId: 'member-1',
+    targetRole: 'member',
+    targetAccountStatus: 'active',
+  });
+  assert.equal(modAttempt.allowed, false);
+  assert.equal(modAttempt.code, 'ADMIN_FORBIDDEN');
+
+  const deletedTarget = evaluateAdminPasswordChangePermission({
+    actorUserId: 'admin-1',
+    actorRole: 'admin',
+    actorAccountStatus: 'active',
+    actorAgeVerified18Plus: true,
+    targetUserId: 'member-del',
+    targetRole: 'member',
+    targetAccountStatus: 'deleted',
+  });
+  assert.equal(deletedTarget.allowed, false);
+  assert.equal(deletedTarget.code, 'ACCOUNT_DELETED');
+
+  const peerAdmin = evaluateAdminPasswordChangePermission({
+    actorUserId: 'admin-1',
+    actorRole: 'admin',
+    actorAccountStatus: 'active',
+    actorAgeVerified18Plus: true,
+    targetUserId: 'admin-2',
+    targetRole: 'admin',
+    targetAccountStatus: 'active',
+  });
+  assert.equal(peerAdmin.allowed, false);
+  assert.equal(peerAdmin.code, 'PEER_ADMIN_PASSWORD_FORBIDDEN');
+
+  const memberAllowed = evaluateAdminPasswordChangePermission({
+    actorUserId: 'admin-1',
+    actorRole: 'admin',
+    actorAccountStatus: 'active',
+    actorAgeVerified18Plus: true,
+    targetUserId: 'member-1',
+    targetRole: 'member',
+    targetAccountStatus: 'active',
+  });
+  assert.equal(memberAllowed.allowed, true);
+
+  const selfAllowed = evaluateAdminPasswordChangePermission({
+    actorUserId: 'admin-1',
+    actorRole: 'admin',
+    actorAccountStatus: 'active',
+    actorAgeVerified18Plus: true,
+    targetUserId: 'admin-1',
+    targetRole: 'admin',
+    targetAccountStatus: 'active',
+  });
+  assert.equal(selfAllowed.allowed, true);
+});
+

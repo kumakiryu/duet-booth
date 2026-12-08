@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  isNativeApiBaseMissing,
   normalizeAuthDomainHost,
   normalizeHttpBaseUrl,
   normalizeWsBaseUrl,
@@ -112,3 +113,26 @@ test('resolveFirebaseAuthDomain preserves default authDomain unless VITE_FIREBAS
   );
   assert.equal(normalizeAuthDomainHost('javascript:alert(1)'), '');
 });
+
+test('isNativeApiBaseMissing flags native Capacitor builds missing VITE_API_BASE_URL without affecting web', () => {
+  assert.equal(
+    isNativeApiBaseMissing({}, { protocol: 'https:', host: 'duet-booth.vercel.app' }),
+    false
+  );
+  assert.equal(
+    isNativeApiBaseMissing({}, { protocol: 'http:', host: 'localhost:3000' }),
+    false
+  );
+  assert.equal(
+    isNativeApiBaseMissing({}, { protocol: 'capacitor:', host: 'localhost' }),
+    true
+  );
+  assert.equal(
+    isNativeApiBaseMissing(
+      { VITE_API_BASE_URL: 'https://duetbooth-api.onrender.com' },
+      { protocol: 'capacitor:', host: 'localhost' }
+    ),
+    false
+  );
+});
+

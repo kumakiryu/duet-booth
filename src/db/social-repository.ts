@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, inArray, lte, ne, or, sql } from 'drizzle-orm';
-import { db } from './index.ts';
+import { and, asc, desc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { db, withDbRetry } from './index.ts';
 import {
   blocks,
   connectionRequests,
@@ -13,7 +13,9 @@ import {
 } from './schema.ts';
 import { DomainError } from './repository.ts';
 import {
+  DEFAULT_PROFILE_VISIBILITY,
   projectPublicProfile,
+  resolveDefaultProfileVisibility,
   validateUsername,
   type PublicProfileProjection,
 } from '../lib/validation.ts';
@@ -168,18 +170,20 @@ async function fetchInterestsByUserIds(userIds: string[]) {
 }
 
 export async function expireStaleConnectionRequests() {
-  await db
-    .update(connectionRequests)
-    .set({
-      status: 'expired',
-      respondedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(connectionRequests.status, 'pending'),
-        lte(connectionRequests.expiresAt, new Date())
+  await withDbRetry(() =>
+    db
+      .update(connectionRequests)
+      .set({
+        status: 'expired',
+        respondedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(connectionRequests.status, 'pending'),
+          lte(connectionRequests.expiresAt, new Date())
+        )
       )
-    );
+  );
 }
 
 async function resolveTargetUser(input: { targetUserId?: string; targetUsername?: string }) {
@@ -255,10 +259,12 @@ export async function discoverProfiles(
     const viewer = await getViewerProfileContext(viewerId);
     const blockedIds = await getBlockedUserIdSet(viewerId);
 
-    const limit = Math.max(1, Math.min(30, params.limit ?? 12));
+    const limit = Math.max(1, Math.min(100, params.limit ?? 50));
     const decodedCursor = decodeDiscoveryCursor(params.cursor);
 
     // Fetch all eligible adult active profiles with eligible_discovery visibility
+    // Uses leftJoin on privacyPreferences so onboarded profiles without an explicit
+    // privacy row default safely to 'eligible_discovery' instead of vanishing silently.
     const candidateRows = await db
       .select({
         userId: profiles.userId,
@@ -274,7 +280,7 @@ export async function discoverProfiles(
       })
       .from(profiles)
       .innerJoin(users, eq(profiles.userId, users.id))
-      .innerJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
+      .leftJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
       .where(
         and(
           ne(profiles.userId, viewerId),
@@ -282,11 +288,20 @@ export async function discoverProfiles(
           eq(users.ageVerificationStatus, 'verified_18_plus'),
           eq(users.onboardingCompleted, true),
           eq(users.accountStatus, 'active'),
-          eq(privacyPreferences.profileVisibility, 'eligible_discovery')
+          or(
+            isNull(privacyPreferences.profileVisibility),
+            eq(privacyPreferences.profileVisibility, DEFAULT_PROFILE_VISIBILITY)
+          )
         )
       );
 
-    const eligibleRows = candidateRows.filter((row) => !blockedIds.has(row.userId));
+    const eligibleRows = candidateRows
+      .filter((row) => !blockedIds.has(row.userId))
+      .map((row) => ({
+        ...row,
+        showOnlineStatus: row.showOnlineStatus ?? 'connections_only',
+        allowSessionInvitesFrom: row.allowSessionInvitesFrom ?? 'connections_only',
+      }));
     if (eligibleRows.length === 0) {
       return { items: [], nextCursor: null, totalMatching: 0 };
     }
@@ -500,7 +515,7 @@ export async function getDetailedPublicProfile(
       })
       .from(profiles)
       .innerJoin(users, eq(profiles.userId, users.id))
-      .innerJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
+      .leftJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
       .where(eq(profiles.username, normalizedUsername))
       .limit(1);
 
@@ -513,6 +528,10 @@ export async function getDetailedPublicProfile(
     ) {
       throw new DomainError(404, 'PROFILE_NOT_FOUND', 'Profile not found.');
     }
+
+    const effectiveVisibility = resolveDefaultProfileVisibility(target.profileVisibility);
+    const effectiveOnlineStatus = target.showOnlineStatus ?? 'connections_only';
+    const effectiveInvitePolicy = target.allowSessionInvitesFrom ?? 'connections_only';
 
     const isSelf = target.userId === viewerId;
     let connectionId: string | null = null;
@@ -547,10 +566,10 @@ export async function getDetailedPublicProfile(
 
       connectionId = connRow?.id ?? null;
 
-      if (target.profileVisibility === 'hidden') {
+      if (effectiveVisibility === 'hidden') {
         throw new DomainError(404, 'PROFILE_NOT_FOUND', 'Profile not found.');
       }
-      if (target.profileVisibility === 'connections_only' && !connectionId) {
+      if (effectiveVisibility === 'connections_only' && !connectionId) {
         throw new DomainError(404, 'PROFILE_NOT_FOUND', 'Profile not found.');
       }
 
@@ -609,7 +628,7 @@ export async function getDetailedPublicProfile(
         connectionIntent: target.connectionIntent,
         availabilityStatus: target.availabilityStatus,
       },
-      privacy: { showOnlineStatus: target.showOnlineStatus },
+      privacy: { showOnlineStatus: effectiveOnlineStatus },
       interests: targetInterests,
       viewerIsConnection,
     });
@@ -624,16 +643,13 @@ export async function getDetailedPublicProfile(
     const canInviteToSession =
       !isSelf &&
       (Boolean(connectionId) ||
-        (target.allowSessionInvitesFrom === 'compatible_matches' &&
+        (effectiveInvitePolicy === 'compatible_matches' &&
           compatibility.sharedInterestIds.length > 0));
 
     const customization = await getResolvedProfileCustomizationForViewer(target.userId, viewerId, {
       isSelf,
       isConnection: Boolean(connectionId),
-      profileVisibility: target.profileVisibility as
-        | 'eligible_discovery'
-        | 'connections_only'
-        | 'hidden',
+      profileVisibility: effectiveVisibility,
     });
 
     return {

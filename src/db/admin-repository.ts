@@ -16,6 +16,7 @@ import { DomainError } from './repository.ts';
 import { terminateAllActiveSessionsForUser } from './session-repository.ts';
 import {
   evaluateAdminAccountActionPermission,
+  evaluateAdminPasswordChangePermission,
   evaluateAdminRoleChangePermission,
   maskEmailForAdminDisplay,
   parseAnalyticsRange,
@@ -220,6 +221,7 @@ export interface AdminUserListItem {
   username: string | null;
   displayName: string | null;
   emailMasked: string;
+  email?: string;
   role: UserRole;
   accountStatus: AccountStatus;
   ageVerificationStatus: string;
@@ -249,6 +251,7 @@ export async function listAdminUsers(params: {
   status: AdminUserStatusFilter;
   registeredFrom?: Date | null;
   registeredTo?: Date | null;
+  includeEmail?: boolean;
   page: number;
   pageSize: number;
 }): Promise<AdminUsersListResponse> {
@@ -355,6 +358,7 @@ export async function listAdminUsers(params: {
         username: row.username ?? null,
         displayName: row.displayName ?? null,
         emailMasked: maskEmailForAdminDisplay(row.email),
+        ...(params.includeEmail === true ? { email: row.email } : {}),
         role: row.role as UserRole,
         accountStatus: row.accountStatus as AccountStatus,
         ageVerificationStatus: row.ageVerificationStatus,
@@ -681,6 +685,158 @@ export async function executeAdminAccountAction(params: {
     };
   } catch (error) {
     wrapAdminDbError('Failed to execute admin account action:', error);
+  }
+}
+
+export async function revealAdminUserEmail(params: {
+  actor: AdminActorContext;
+  targetUserId: string;
+}): Promise<{ userId: string; email: string; emailMasked: string }> {
+  if (!UUID_RE.test(params.targetUserId)) {
+    throw new DomainError(400, 'INVALID_USER_ID', 'Target user ID must be a valid UUID.');
+  }
+
+  try {
+    const [row] = await db
+      .select({
+        id: users.id,
+        email: users.email,
+      })
+      .from(users)
+      .where(eq(users.id, params.targetUserId))
+      .limit(1);
+
+    if (!row) {
+      throw new DomainError(404, 'USER_NOT_FOUND', 'Account not found.');
+    }
+
+    await db.insert(safetyAuditEvents).values({
+      eventType: 'admin_email_viewed',
+      actorUserId: params.actor.userId,
+      targetUserId: row.id,
+      outcome: 'completed',
+      metadata: sanitizeAuditMetadata({
+        source: 'admin_dashboard',
+      }),
+      createdAt: new Date(),
+    });
+
+    return {
+      userId: row.id,
+      email: row.email,
+      emailMasked: maskEmailForAdminDisplay(row.email),
+    };
+  } catch (error) {
+    wrapAdminDbError('Failed to reveal user email for admin:', error);
+  }
+}
+
+export async function prepareAdminPasswordChange(params: {
+  actor: AdminActorContext;
+  targetUserId: string;
+}): Promise<{
+  userId: string;
+  targetAuthUid: string;
+  email: string;
+  targetRole: UserRole;
+  targetAccountStatus: AccountStatus;
+}> {
+  if (!UUID_RE.test(params.targetUserId)) {
+    throw new DomainError(400, 'INVALID_USER_ID', 'Target user ID must be a valid UUID.');
+  }
+
+  try {
+    const [targetUser] = await db
+      .select({
+        id: users.id,
+        authUid: users.authUid,
+        email: users.email,
+        role: users.role,
+        accountStatus: users.accountStatus,
+      })
+      .from(users)
+      .where(eq(users.id, params.targetUserId))
+      .limit(1);
+
+    if (!targetUser) {
+      throw new DomainError(404, 'USER_NOT_FOUND', 'Target account not found.');
+    }
+
+    const decision = evaluateAdminPasswordChangePermission({
+      actorUserId: params.actor.userId,
+      actorRole: params.actor.role,
+      actorAccountStatus: params.actor.accountStatus,
+      actorAgeVerified18Plus: params.actor.ageVerified18Plus,
+      actorOnboardingCompleted: params.actor.onboardingCompleted,
+      targetUserId: targetUser.id,
+      targetRole: targetUser.role,
+      targetAccountStatus: targetUser.accountStatus,
+    });
+
+    if (!decision.allowed) {
+      throw new DomainError(
+        decision.statusCode ?? 403,
+        decision.code ?? 'ADMIN_ACTION_FORBIDDEN',
+        decision.error ?? 'Administrative password update is not permitted.'
+      );
+    }
+
+    return {
+      userId: targetUser.id,
+      targetAuthUid: targetUser.authUid,
+      email: targetUser.email,
+      targetRole: targetUser.role as UserRole,
+      targetAccountStatus: targetUser.accountStatus as AccountStatus,
+    };
+  } catch (error) {
+    wrapAdminDbError('Failed to validate admin password change target:', error);
+  }
+}
+
+export async function recordAdminPasswordChanged(params: {
+  actor: AdminActorContext;
+  targetUserId: string;
+  reason: string;
+  revokeSessions: boolean;
+}): Promise<void> {
+  try {
+    await db.insert(safetyAuditEvents).values({
+      eventType: 'admin_password_changed',
+      actorUserId: params.actor.userId,
+      targetUserId: params.targetUserId,
+      outcome: 'completed',
+      metadata: sanitizeAuditMetadata({
+        source: 'admin_dashboard',
+        reason: params.reason,
+        sessionsRevoked: params.revokeSessions,
+      }),
+      createdAt: new Date(),
+    });
+  } catch (error) {
+    wrapAdminDbError('Failed to audit admin password change:', error);
+  }
+}
+
+export async function recordAdminPasswordResetEmailSent(params: {
+  actor: AdminActorContext;
+  targetUserId: string;
+  reason: string;
+}): Promise<void> {
+  try {
+    await db.insert(safetyAuditEvents).values({
+      eventType: 'admin_password_reset_email_sent',
+      actorUserId: params.actor.userId,
+      targetUserId: params.targetUserId,
+      outcome: 'completed',
+      metadata: sanitizeAuditMetadata({
+        source: 'admin_dashboard',
+        reason: params.reason,
+        delivery: 'firebase_password_reset_email',
+      }),
+      createdAt: new Date(),
+    });
+  } catch (error) {
+    wrapAdminDbError('Failed to audit admin password reset email:', error);
   }
 }
 

@@ -44,6 +44,8 @@ export type AdminAuditOutcomeFilter = (typeof VALID_ADMIN_AUDIT_OUTCOMES)[number
 
 export const MIN_ADMIN_REASON_LENGTH = 3;
 export const MAX_ADMIN_REASON_LENGTH = 1000;
+export const MIN_ADMIN_PASSWORD_LENGTH = 8;
+export const MAX_ADMIN_PASSWORD_LENGTH = 128;
 
 export type AdminHealthStatus =
   | 'operational'
@@ -240,6 +242,137 @@ export function validateAdminRoleUpdateInput(raw: unknown): {
       reason: reasonCheck.reason,
     },
   };
+}
+
+export function validateAdminPasswordChangeInput(raw: unknown): {
+  valid: boolean;
+  value?: { newPassword: string; reason: string; revokeSessions: boolean };
+  code?: string;
+  error?: string;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      valid: false,
+      code: 'INVALID_PAYLOAD',
+      error: 'Invalid password change payload.',
+    };
+  }
+  const body = raw as Record<string, unknown>;
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+  if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
+    return {
+      valid: false,
+      code: 'WEAK_PASSWORD',
+      error: `New password must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters long.`,
+    };
+  }
+  if (newPassword.length > MAX_ADMIN_PASSWORD_LENGTH) {
+    return {
+      valid: false,
+      code: 'INVALID_PASSWORD',
+      error: `New password must be ${MAX_ADMIN_PASSWORD_LENGTH} characters or fewer.`,
+    };
+  }
+  if (!newPassword.trim()) {
+    return {
+      valid: false,
+      code: 'WEAK_PASSWORD',
+      error: 'New password cannot be blank whitespace.',
+    };
+  }
+  const reasonCheck = validateAdminReason(body.reason);
+  if (!reasonCheck.valid || !reasonCheck.reason) {
+    return {
+      valid: false,
+      code: reasonCheck.code,
+      error: reasonCheck.error,
+    };
+  }
+  const revokeSessions = body.revokeSessions !== false;
+  return {
+    valid: true,
+    value: {
+      newPassword,
+      reason: reasonCheck.reason,
+      revokeSessions,
+    },
+  };
+}
+
+export function validateAdminPasswordResetEmailInput(raw: unknown): {
+  valid: boolean;
+  value?: { reason: string };
+  code?: string;
+  error?: string;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      valid: false,
+      code: 'INVALID_PAYLOAD',
+      error: 'Invalid password reset email payload.',
+    };
+  }
+  const body = raw as Record<string, unknown>;
+  const reasonCheck = validateAdminReason(body.reason);
+  if (!reasonCheck.valid || !reasonCheck.reason) {
+    return {
+      valid: false,
+      code: reasonCheck.code,
+      error: reasonCheck.error,
+    };
+  }
+  return {
+    valid: true,
+    value: { reason: reasonCheck.reason },
+  };
+}
+
+/**
+ * Enforces strict server-side rules for administrative password updates:
+ * - Actor must be an active, 18+ verified administrator.
+ * - Cannot change passwords on deleted accounts.
+ * - Prevents horizontal takeover by blocking changes to another administrator's password
+ *   (administrators may change members, moderators, or their own account password).
+ */
+export function evaluateAdminPasswordChangePermission(input: {
+  actorUserId: string;
+  actorRole: string;
+  actorAccountStatus: string;
+  actorAgeVerified18Plus: boolean;
+  actorOnboardingCompleted?: boolean;
+  targetUserId: string;
+  targetRole: string;
+  targetAccountStatus: string;
+}): AdminPolicyDecision {
+  const access = evaluateAdminAccess({
+    role: input.actorRole,
+    accountStatus: input.actorAccountStatus,
+    ageVerified18Plus: input.actorAgeVerified18Plus,
+    onboardingCompleted: input.actorOnboardingCompleted ?? true,
+  });
+  if (!access.allowed) {
+    return access;
+  }
+
+  if (input.targetAccountStatus === 'deleted') {
+    return {
+      allowed: false,
+      statusCode: 409,
+      code: 'ACCOUNT_DELETED',
+      error: 'Passwords cannot be changed for deleted accounts.',
+    };
+  }
+
+  if (input.targetRole === 'admin' && input.actorUserId !== input.targetUserId) {
+    return {
+      allowed: false,
+      statusCode: 403,
+      code: 'PEER_ADMIN_PASSWORD_FORBIDDEN',
+      error: 'Administrators cannot directly change another administrator account password.',
+    };
+  }
+
+  return { allowed: true };
 }
 
 /**

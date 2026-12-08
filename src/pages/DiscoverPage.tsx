@@ -77,12 +77,17 @@ const CATEGORY_TABS: readonly TabItem<CategoryFilter>[] = [
   { id: 'Tech & Maker', label: 'Tech & Maker' },
 ];
 
+const DISCOVER_PAGE_SIZE = 50;
+
 export function DiscoverPage() {
   const { navigate } = useRouter();
   const { pushToast } = useToast();
   const { firebaseUser, apiFetch } = useAuth();
   const uid = firebaseUser?.uid ?? null;
-  const initialCached = getCachedQuery<DiscoverResponse>(uid, '/api/discover?limit=12');
+  const initialCached = getCachedQuery<DiscoverResponse>(
+    uid,
+    `/api/discover?limit=${DISCOVER_PAGE_SIZE}`
+  );
 
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -97,9 +102,11 @@ export function DiscoverPage() {
   const [nextCursor, setNextCursor] = useState<string | null>(() => initialCached?.nextCursor ?? null);
   const [loading, setLoading] = useState(() => !initialCached);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Modal targets
   const [connectTarget, setConnectTarget] = useState<{
@@ -130,7 +137,7 @@ export function DiscoverPage() {
       if (boothMode) qs.set('boothMode', boothMode);
       if (intent) qs.set('intent', intent);
       if (onlyShared) qs.set('onlyShared', 'true');
-      qs.set('limit', '12');
+      qs.set('limit', String(DISCOVER_PAGE_SIZE));
       if (cursor) qs.set('cursor', cursor);
       return qs.toString();
     },
@@ -138,14 +145,16 @@ export function DiscoverPage() {
   );
 
   const fetchDiscovery = useCallback(
-    async (cursor?: string | null, options?: { force?: boolean }) => {
+    async (cursor?: string | null, options?: { force?: boolean; manualRefresh?: boolean }) => {
       const isAppend = Boolean(cursor);
       const url = `/api/discover?${buildQueryString(cursor)}`;
       const seq = ++requestSeqRef.current;
 
-      const cached = !isAppend && !options?.force ? getCachedQuery<DiscoverResponse>(uid, url) : null;
+      const cached = !isAppend ? getCachedQuery<DiscoverResponse>(uid, url) : null;
       if (isAppend) {
         setLoadingMore(true);
+      } else if (options?.manualRefresh) {
+        setRefreshing(true);
       } else if (cached) {
         setItems(cached.items);
         setNextCursor(cached.nextCursor);
@@ -160,7 +169,7 @@ export function DiscoverPage() {
         const res = isAppend
           ? await apiFetch<DiscoverResponse>(url)
           : await fetchCachedQuery<DiscoverResponse>(uid, url, () => apiFetch<DiscoverResponse>(url), {
-              force: options?.force,
+              force: options?.force ?? true,
             });
         if (seq !== requestSeqRef.current) return;
 
@@ -177,13 +186,14 @@ export function DiscoverPage() {
         setTotalMatching(res.totalMatching);
       } catch (err) {
         if (seq !== requestSeqRef.current) return;
-        if (!cached) {
+        if (!cached || options?.manualRefresh) {
           setError(err instanceof Error ? err.message : 'Unable to load discovery profiles.');
         }
       } finally {
         if (seq === requestSeqRef.current) {
           setLoading(false);
           setLoadingMore(false);
+          setRefreshing(false);
         }
       }
     },
@@ -191,8 +201,25 @@ export function DiscoverPage() {
   );
 
   useEffect(() => {
-    void fetchDiscovery(null);
+    void fetchDiscovery(null, { force: true });
   }, [fetchDiscovery]);
+
+  // Automatically load subsequent pages as the user scrolls so all discoverable members appear seamlessly
+  useEffect(() => {
+    if (!nextCursor || loading || loadingMore) return;
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void fetchDiscovery(nextCursor);
+        }
+      },
+      { rootMargin: '240px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [nextCursor, loading, loadingMore, fetchDiscovery]);
 
   const invalidateDiscoveryCaches = useCallback(() => {
     invalidateQueryPrefix('/api/discover');
@@ -260,28 +287,51 @@ export function DiscoverPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Discover"
-        description="Find people who share your interests and favorite photobooth styles."
-        action={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              icon={<Shuffle className="w-4 h-4" />}
-              onClick={() => navigate('/match')}
-            >
-              Random Match
-            </Button>
-            <Button variant="secondary" onClick={() => navigate('/connections/requests')}>
-              Requests
-            </Button>
-          </div>
-        }
-      />
+    <div className="space-y-4 lg:space-y-6">
+      {/* Compact Mobile Action Row (Mobile top bar already shows "Discover") */}
+      <div className="lg:hidden grid grid-cols-2 gap-2.5" data-testid="mobile-discover-actions">
+        <button
+          type="button"
+          onClick={() => navigate('/match')}
+          className="h-11 px-3.5 rounded-2xl bg-shutter hover:bg-shutter-hover text-shutter-ink text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform cursor-pointer whitespace-nowrap"
+        >
+          <Shuffle className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Random Match</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/connections/requests')}
+          className="h-11 px-3.5 rounded-2xl bg-surface border border-hairline text-ink text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform cursor-pointer whitespace-nowrap"
+        >
+          <UserPlus className="w-4 h-4 shrink-0 text-muted" aria-hidden="true" />
+          <span>Requests</span>
+        </button>
+      </div>
+
+      {/* Desktop Page Header */}
+      <div className="hidden lg:block">
+        <PageHeader
+          title="Discover"
+          description="Find people who share your interests and favorite photobooth styles."
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                icon={<Shuffle className="w-4 h-4" />}
+                onClick={() => navigate('/match')}
+              >
+                Random Match
+              </Button>
+              <Button variant="secondary" onClick={() => navigate('/connections/requests')}>
+                Requests
+              </Button>
+            </div>
+          }
+        />
+      </div>
 
       {/* Search & Filters Surface */}
-      <Surface padding="md" className="space-y-4">
+      <Surface padding="md" className="space-y-3.5 rounded-2xl">
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
           <div className="relative flex-1">
             <label htmlFor="discover-search" className="sr-only">
@@ -310,6 +360,19 @@ export function DiscoverPage() {
               onClick={() => setShowMoreFilters((v) => !v)}
             >
               Filters{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={refreshing}
+              aria-label="Refresh discovery list"
+              icon={<RefreshCw className="w-4 h-4" />}
+              onClick={() => {
+                invalidateQueryPrefix('/api/discover');
+                void fetchDiscovery(null, { force: true, manualRefresh: true });
+              }}
+            >
+              Refresh
             </Button>
             {hasActiveFilters ? (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
@@ -501,30 +564,33 @@ export function DiscoverPage() {
                       {card.profile.bio || 'No intro added yet.'}
                     </p>
 
-                    {/* Shared & Profile Interests */}
-                    <div className="flex flex-wrap gap-1.5">
-                      {card.profile.interests.slice(0, 3).map((interest) => {
-                        const isShared = sharedIds.has(interest.id);
-                        return (
-                          <span
-                            key={interest.id}
-                            className={[
-                              'px-2 py-0.5 rounded-md text-xs border',
-                              isShared
-                                ? 'bg-subtle border-shutter text-ink font-medium'
-                                : 'bg-canvas border-hairline text-muted',
-                            ].join(' ')}
-                          >
-                            {interest.label}
-                          </span>
-                        );
-                      })}
-                      {card.profile.interests.length > 3 ? (
-                        <span className="text-xs font-mono text-muted self-center pl-1">
-                          +{card.profile.interests.length - 3}
+                    {/* Shared & Profile Interests (Clean Unboxed Typographic Metadata) */}
+                    <p className="text-xs text-muted leading-relaxed truncate">
+                      {card.profile.interests.length > 0 ? (
+                        card.profile.interests.slice(0, 4).map((interest, index) => {
+                          const isShared = sharedIds.has(interest.id);
+                          return (
+                            <span key={interest.id}>
+                              {index > 0 ? (
+                                <span aria-hidden="true" className="mx-1.5 text-hairline-strong">
+                                  ·
+                                </span>
+                              ) : null}
+                              <span className={isShared ? 'text-ink font-medium' : 'text-muted'}>
+                                {interest.label}
+                              </span>
+                            </span>
+                          );
+                        })
+                      ) : (
+                        <span>Studio member</span>
+                      )}
+                      {card.profile.interests.length > 4 ? (
+                        <span className="font-mono text-muted pl-1.5">
+                          +{card.profile.interests.length - 4}
                         </span>
                       ) : null}
-                    </div>
+                    </p>
                   </div>
 
                   {/* Card Footer Actions */}
@@ -647,13 +713,13 @@ export function DiscoverPage() {
           </div>
 
           {nextCursor ? (
-            <div className="flex justify-center pt-2">
+            <div ref={loadMoreSentinelRef} className="flex justify-center pt-2">
               <Button
                 variant="secondary"
                 loading={loadingMore}
                 onClick={() => void fetchDiscovery(nextCursor)}
               >
-                Load More Profiles
+                Load More Profiles ({totalMatching - items.length} remaining)
               </Button>
             </div>
           ) : null}

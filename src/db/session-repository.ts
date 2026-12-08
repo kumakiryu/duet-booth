@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, lte, or, sql } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, withDbRetry } from './index.ts';
+import { isTransientPgError } from '../lib/resilience.ts';
 import {
   blocks,
   connections,
@@ -211,19 +212,23 @@ async function fetchPublicProfileMap(userIds: string[]) {
  * Automatically expires timed-out pending invitations (60s TTL) and over-duration active sessions.
  * Returns IDs of expired sessions so live WebSocket rooms can be notified.
  */
-export async function expireStaleSessionsAndInvitations(now = new Date()): Promise<
+export async function expireStaleSessionsAndInvitations(
+  now = new Date(),
+  options?: { backgroundSweep?: boolean }
+): Promise<
   Array<{ sessionId: string; initiatorId: string; inviteeId: string; reason: string }>
 > {
   try {
-    const expiredNotifications: Array<{
-      sessionId: string;
-      initiatorId: string;
-      inviteeId: string;
-      reason: string;
-    }> = [];
+    return await withDbRetry(async () => {
+      const expiredNotifications: Array<{
+        sessionId: string;
+        initiatorId: string;
+        inviteeId: string;
+        reason: string;
+      }> = [];
 
-    // 1. Expire unanswered pending invitations past invitation_expires_at
-    const staleInvites = await db
+      // 1. Expire unanswered pending invitations past invitation_expires_at
+      const staleInvites = await db
       .select({
         id: sessions.id,
         initiatorId: sessions.initiatorId,
@@ -350,8 +355,12 @@ export async function expireStaleSessionsAndInvitations(now = new Date()): Promi
       });
     }
 
-    return expiredNotifications;
+      return expiredNotifications;
+    });
   } catch (error) {
+    if (options?.backgroundSweep && isTransientPgError(error)) {
+      return [];
+    }
     wrapSessionDbError('Failed to expire stale sessions:', error);
   }
 }

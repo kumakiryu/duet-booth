@@ -21,7 +21,7 @@ import {
   type AuthError,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { resolveFirebaseAuthDomain } from './runtime-config';
+import { isCapacitorNativeRuntime, resolveFirebaseAuthDomain } from './runtime-config';
 
 const effectiveAuthDomain = resolveFirebaseAuthDomain(firebaseConfig.authDomain);
 
@@ -39,6 +39,8 @@ const isEmbeddedIframe = (() => {
   }
 })();
 
+const isNativeWebView = isCapacitorNativeRuntime();
+
 const app = getApps().length
   ? getApps()[0]
   : initializeApp({
@@ -48,6 +50,11 @@ const app = getApps().length
 
 function createResilientAuth(): Auth {
   try {
+    if (isNativeWebView) {
+      return initializeAuth(app, {
+        persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
+      });
+    }
     return initializeAuth(app, {
       persistence: isEmbeddedIframe
         ? [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence]

@@ -63,6 +63,18 @@ export const VALID_PROFILE_VISIBILITIES = [
 ] as const;
 export type ProfileVisibility = (typeof VALID_PROFILE_VISIBILITIES)[number];
 
+export const DEFAULT_PROFILE_VISIBILITY: ProfileVisibility = 'eligible_discovery';
+
+export function resolveDefaultProfileVisibility(raw?: unknown): ProfileVisibility {
+  if (
+    typeof raw === 'string' &&
+    VALID_PROFILE_VISIBILITIES.includes(raw as ProfileVisibility)
+  ) {
+    return raw as ProfileVisibility;
+  }
+  return DEFAULT_PROFILE_VISIBILITY;
+}
+
 export const VALID_ONLINE_STATUS_VISIBILITIES = [
   'everyone_eligible',
   'connections_only',
@@ -321,6 +333,15 @@ export interface PrivacyPatchInput {
   hideMessagePreviews?: boolean;
   showActivityInFeed?: boolean;
   activityNotificationsEnabled?: boolean;
+}
+
+export function withOnboardingPrivacyDefaults(
+  patch: PrivacyPatchInput
+): PrivacyPatchInput & { profileVisibility: ProfileVisibility } {
+  return {
+    ...patch,
+    profileVisibility: resolveDefaultProfileVisibility(patch.profileVisibility),
+  };
 }
 
 export function validatePrivacyPatch(raw: unknown): {

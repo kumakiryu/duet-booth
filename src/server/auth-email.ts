@@ -226,6 +226,8 @@ export function buildPasswordResetEmail(options: {
     `— ${brand}`,
   ].join('\n');
 
+  const preheader = `Use this secure one-time link to choose a new ${escapedBrand} password.`;
+
   const html = `<!doctype html>
 <html lang="en">
   <head>
@@ -234,51 +236,71 @@ export function buildPasswordResetEmail(options: {
     <meta name="color-scheme" content="light" />
     <title>${escapeHtml(subject)}</title>
   </head>
-  <body style="margin:0;padding:0;background-color:#F7F5F2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#141312;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F7F5F2;padding:32px 16px;">
+  <body style="margin:0;padding:0;background-color:#F5F2ED;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#141312;-webkit-font-smoothing:antialiased;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${preheader}</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F5F2ED;padding:36px 16px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background-color:#FFFFFF;border:1px solid #E7E2DC;border-radius:16px;overflow:hidden;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background-color:#FFFFFF;border:1px solid #E5DFD7;border-radius:20px;overflow:hidden;box-shadow:0 8px 30px rgba(20,19,18,0.06);">
             <tr>
-              <td style="height:4px;background-color:#E11D48;font-size:0;line-height:0;">&nbsp;</td>
-            </tr>
-            <tr>
-              <td style="padding:28px 32px 20px 32px;border-bottom:1px solid #F0ECE7;">
-                <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+              <td style="background-color:#141312;padding:24px 32px;border-bottom:3px solid #E11D48;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                   <tr>
-                    <td style="width:32px;height:32px;border-radius:9px;background-color:#E11D48;text-align:center;vertical-align:middle;color:#FFFFFF;font-weight:700;font-size:15px;letter-spacing:-0.02em;">
-                      db
+                    <td style="width:42px;vertical-align:middle;">
+                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="width:36px;height:36px;border-radius:10px;background-color:#23211F;border:1px solid #35322F;">
+                        <tr>
+                          <td align="center" valign="middle" style="padding:5px;">
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                              <tr>
+                                <td style="width:9px;height:14px;border-radius:3px;background-color:#FFFFFF;">&nbsp;</td>
+                                <td style="width:4px;">&nbsp;</td>
+                                <td style="width:9px;height:14px;border-radius:3px;background-color:#E11D48;">&nbsp;</td>
+                              </tr>
+                            </table>
+                          </td>
+                        </tr>
+                      </table>
                     </td>
-                    <td style="padding-left:12px;">
-                      <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em;color:#141312;line-height:1.2;">${escapedBrand}</div>
-                      <div style="font-size:12px;color:#6E6862;line-height:1.3;">Account Security</div>
+                    <td style="padding-left:12px;vertical-align:middle;">
+                      <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em;color:#FAF8F5;line-height:1.15;">${escapedBrand}</div>
+                      <div style="font-size:11px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;text-transform:uppercase;letter-spacing:0.1em;color:#A8A19A;margin-top:3px;">Shared Photobooth Studio</div>
+                    </td>
+                    <td align="right" style="vertical-align:middle;">
+                      <span style="display:inline-block;padding:4px 9px;border-radius:6px;background-color:#23211F;border:1px solid #35322F;font-size:10px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;text-transform:uppercase;letter-spacing:0.08em;color:#E7E2DC;">Security</span>
                     </td>
                   </tr>
                 </table>
               </td>
             </tr>
             <tr>
-              <td style="padding:28px 32px;">
-                <h1 style="margin:0 0 12px 0;font-size:22px;font-weight:700;letter-spacing:-0.02em;color:#141312;line-height:1.25;">
+              <td style="padding:32px 32px 28px 32px;">
+                <p style="margin:0 0 8px 0;font-size:11px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;text-transform:uppercase;letter-spacing:0.1em;color:#E11D48;font-weight:600;">
+                  Password Recovery
+                </p>
+                <h1 style="margin:0 0 14px 0;font-size:24px;font-weight:700;letter-spacing:-0.025em;color:#141312;line-height:1.2;">
                   Reset your password
                 </h1>
-                <p style="margin:0 0 22px 0;font-size:15px;line-height:1.6;color:#45413D;">
-                  We received a request to reset the password for your <strong>${escapedBrand}</strong> account. Click the button below to choose a new password.
+                <p style="margin:0 0 24px 0;font-size:15px;line-height:1.6;color:#45413D;">
+                  We received a request to reset the password for your <strong style="color:#141312;">${escapedBrand}</strong> account. Click the button below to choose a fresh password and get back into the studio.
                 </p>
-                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px 0;">
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 26px 0;">
                   <tr>
-                    <td style="border-radius:10px;background-color:#E11D48;">
-                      <a href="${escapedUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 24px;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:10px;">
+                    <td style="border-radius:12px;background-color:#E11D48;">
+                      <a href="${escapedUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:600;letter-spacing:-0.01em;color:#FFFFFF;text-decoration:none;border-radius:12px;">
                         Reset Password
                       </a>
                     </td>
                   </tr>
                 </table>
-                <p style="margin:0 0 12px 0;font-size:13px;line-height:1.55;color:#6E6862;">
-                  For your security, this link expires automatically and can only be used once. If you didn&rsquo;t ask to reset your password, you can safely ignore this message &mdash; nothing on your account has changed.
-                </p>
-                <div style="margin-top:20px;padding:14px 16px;background-color:#FAF8F6;border:1px solid #ECE7E1;border-radius:10px;">
-                  <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:#6E6862;margin-bottom:6px;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;background-color:#FAF8F5;border:1px solid #ECE7E1;border-radius:12px;">
+                  <tr>
+                    <td style="padding:14px 16px;font-size:13px;line-height:1.55;color:#57524C;">
+                      <strong style="color:#141312;">One-time link:</strong> This link expires automatically for your protection. If you didn&rsquo;t request a password reset, you can safely ignore this message &mdash; your password won&rsquo;t change.
+                    </td>
+                  </tr>
+                </table>
+                <div style="padding:14px 16px;background-color:#FFFFFF;border:1px dashed #DDD6CE;border-radius:12px;">
+                  <div style="font-size:11px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;text-transform:uppercase;letter-spacing:0.06em;color:#6E6862;margin-bottom:6px;">
                     Button not working? Paste this link into your browser
                   </div>
                   <div style="font-size:12px;line-height:1.45;word-break:break-all;color:#45413D;">
@@ -288,8 +310,8 @@ export function buildPasswordResetEmail(options: {
               </td>
             </tr>
             <tr>
-              <td style="padding:18px 32px;background-color:#FAF8F6;border-top:1px solid #F0ECE7;font-size:12px;color:#857E77;line-height:1.5;">
-                Sent by <strong style="color:#45413D;">${escapedBrand}</strong> &middot; Automated account security email.
+              <td style="padding:18px 32px;background-color:#FAF8F5;border-top:1px solid #ECE7E1;font-size:12px;color:#78716A;line-height:1.5;">
+                Sent by <strong style="color:#141312;">${escapedBrand}</strong> &middot; Automated account security notice. Please do not forward this link.
               </td>
             </tr>
           </table>

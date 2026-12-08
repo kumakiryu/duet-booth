@@ -21,6 +21,7 @@ import {
   type InterestCatalogItem,
 } from '../auth/AuthProvider';
 import {
+  DEFAULT_PROFILE_VISIBILITY,
   MAX_INTERESTS,
   MIN_INTERESTS,
   VALID_BOOTH_MODES,
@@ -364,7 +365,15 @@ export function LoginPage() {
 export function RegisterPage() {
   const { navigate } = useRouter();
   const { pushToast } = useToast();
-  const { firebaseUser, accountBundle, syncError, signInWithGoogle, registerWithEmail } = useAuth();
+  const {
+    firebaseUser,
+    accountBundle,
+    syncError,
+    signInWithGoogle,
+    registerWithEmail,
+    refreshAccount,
+    logout,
+  } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -378,6 +387,7 @@ export function RegisterPage() {
   }>({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [retryingSync, setRetryingSync] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
   useEffect(() => {
@@ -453,6 +463,12 @@ export function RegisterPage() {
     setSubmitting(true);
     try {
       const bundle = await registerWithEmail(email, password);
+      if (!bundle?.account) {
+        setFormError(
+          'Your login was created, but the server could not sync your profile yet. Tap Finish Account Setup below.'
+        );
+        return;
+      }
       pushToast({
         tone: 'success',
         title: 'Account created',
@@ -469,9 +485,92 @@ export function RegisterPage() {
   return (
     <AuthShell
       title="Create your DuetBooth account"
-      subtitle="Start with Google Sign-In or Email and Password, then personalize your profile and interests."
+      subtitle={
+        isNativeApp()
+          ? 'Create your account with Email and Password, then personalize your profile and interests.'
+          : 'Start with Google Sign-In or Email and Password, then personalize your profile and interests.'
+      }
     >
       <div className="space-y-5">
+        {firebaseUser && accountBundle ? (
+          <Alert tone="info" title="You are already signed in">
+            <div className="space-y-3">
+              <p>
+                Signed in as{' '}
+                <span className="font-medium text-ink">
+                  {accountBundle.profile
+                    ? `${accountBundle.profile.displayName} (@${accountBundle.profile.username})`
+                    : accountBundle.account.email}
+                </span>
+                .
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => navigate(destinationForBundle(accountBundle))}
+                >
+                  {accountBundle.account.onboardingCompleted
+                    ? 'Open Studio Workspace'
+                    : 'Continue Onboarding'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    await logout();
+                    setFormError('');
+                    pushToast({ tone: 'info', title: 'Signed out' });
+                  }}
+                >
+                  Sign Out
+                </Button>
+              </div>
+            </div>
+          </Alert>
+        ) : firebaseUser && !accountBundle ? (
+          <Alert tone="warning" title="Account created — finish server sync">
+            <div className="space-y-3">
+              <p>
+                Your login for <span className="font-medium text-ink">{firebaseUser.email}</span>{' '}
+                is signed in, but syncing with the DuetBooth server did not finish yet.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={retryingSync}
+                  onClick={async () => {
+                    setRetryingSync(true);
+                    setFormError('');
+                    try {
+                      const synced = await refreshAccount();
+                      if (synced?.account) {
+                        navigate(destinationForBundle(synced));
+                      }
+                    } finally {
+                      setRetryingSync(false);
+                    }
+                  }}
+                >
+                  Finish Account Setup
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={retryingSync}
+                  onClick={async () => {
+                    await logout();
+                    setFormError('');
+                  }}
+                >
+                  Sign Out
+                </Button>
+              </div>
+            </div>
+          </Alert>
+        ) : null}
+
         {!isNativeApp() ? (
           <>
             <Button
@@ -636,7 +735,7 @@ export function OnboardingPage() {
 
   // Step 4: Privacy defaults
   const [profileVisibility, setProfileVisibility] =
-    useState<ProfileVisibility>('eligible_discovery');
+    useState<ProfileVisibility>(DEFAULT_PROFILE_VISIBILITY);
   const [showOnlineStatus, setShowOnlineStatus] =
     useState<OnlineStatusVisibility>('connections_only');
   const [allowSessionInvitesFrom, setAllowSessionInvitesFrom] =
@@ -1199,8 +1298,9 @@ export function OnboardingPage() {
               label="Profile visibility"
               value={profileVisibility}
               onChange={(e) => setProfileVisibility(e.target.value as ProfileVisibility)}
+              helperText="Your profile appears in Discover by default so other members can find and connect with you."
               options={[
-                { value: 'eligible_discovery', label: 'Everyone in Discover' },
+                { value: 'eligible_discovery', label: 'Everyone in Discover (Default)' },
                 { value: 'connections_only', label: 'Mutual Connections Only' },
                 { value: 'hidden', label: 'Hidden from Discovery' },
               ]}

@@ -9,8 +9,8 @@ import { EmptyState } from './components/ui/EmptyState';
 import { Button } from './components/ui/Button';
 import { Alert } from './components/ui/Alert';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
+import { AppSplashScreen } from './components/feedback/AppSplashScreen';
 import {
-  hideNativeSplashScreen,
   isNativeApp,
   minimizeOrExitNativeApp,
   registerNativeLifecycleListeners,
@@ -528,11 +528,6 @@ function NativeRuntimeManager() {
 
   useEffect(() => {
     if (!isNativeApp()) return;
-    void hideNativeSplashScreen();
-  }, []);
-
-  useEffect(() => {
-    if (!isNativeApp()) return;
     return registerNativeLifecycleListeners({
       onBackButton: (canGoBack) => {
         if (shouldExitOnAndroidBackButton(pathnameRef.current, canGoBack)) {
@@ -558,6 +553,7 @@ function NativeRuntimeManager() {
 
 export default function App() {
   const { route } = useRouter();
+  const { authLoading, syncStatusMessage } = useAuth();
 
   const content = (
     <ErrorBoundary resetKey={route.pathname} scope="route">
@@ -567,10 +563,13 @@ export default function App() {
     </ErrorBoundary>
   );
 
+  const splash = <AppSplashScreen ready={!authLoading} statusMessage={syncStatusMessage} />;
+
   if (route.shell === 'app') {
     return (
       <>
         <NativeRuntimeManager />
+        {splash}
         <AppShell>{content}</AppShell>
         <OfflineIndicator />
       </>
@@ -580,6 +579,7 @@ export default function App() {
   return (
     <>
       <NativeRuntimeManager />
+      {splash}
       {content}
       <OfflineIndicator />
     </>
