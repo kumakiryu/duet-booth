@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { db, withDbRetry } from './index.ts';
 import {
   blocks,
@@ -143,30 +143,79 @@ export async function upsertUserFromAuth(
 
       let user = existing;
       let bootstrappedReason: 'initial_insert' | 'promoted_from_member' | null = null;
+      let relinkedFromUid: string | null = null;
 
-      if (!existing) {
-      const inserted = await db
-        .insert(users)
-        .values({
-          authUid,
-          email: normalizedEmail,
-          role: shouldBootstrapAdmin ? 'admin' : 'member',
-          lastActiveAt: now,
-        })
-        .onConflictDoUpdate({
-          target: users.authUid,
-          set: {
-            email: normalizedEmail,
-            lastActiveAt: now,
-            updatedAt: now,
-          },
-        })
-        .returning();
-      user = inserted[0];
-      if (shouldBootstrapAdmin && user.role === 'admin') {
-        bootstrappedReason = 'initial_insert';
+      if (!existing && emailVerified && normalizedEmail) {
+        const emailMatches = await db
+          .select()
+          .from(users)
+          .where(
+            and(
+              sql`lower(${users.email}) = ${normalizedEmail}`,
+              ne(users.accountStatus, 'deleted')
+            )
+          )
+          .limit(2);
+
+        // Only re-link when a unique non-deleted account matches the verified email
+        if (emailMatches.length === 1) {
+          const matched = emailMatches[0];
+          const relinked = await db
+            .update(users)
+            .set({
+              authUid,
+              email: normalizedEmail,
+              lastActiveAt: now,
+              updatedAt: now,
+            })
+            .where(eq(users.id, matched.id))
+            .returning();
+          if (relinked[0]) {
+            user = relinked[0];
+            relinkedFromUid = matched.authUid;
+          }
+        }
       }
-    } else if (existing.email !== normalizedEmail) {
+
+      if (!user) {
+        const inserted = await db
+          .insert(users)
+          .values({
+            authUid,
+            email: normalizedEmail,
+            role: shouldBootstrapAdmin ? 'admin' : 'member',
+            lastActiveAt: now,
+          })
+          .onConflictDoUpdate({
+            target: users.authUid,
+            set: {
+              email: normalizedEmail,
+              lastActiveAt: now,
+              updatedAt: now,
+            },
+          })
+          .returning();
+        user = inserted[0];
+        if (shouldBootstrapAdmin && user.role === 'admin') {
+          bootstrappedReason = 'initial_insert';
+        }
+      } else if (relinkedFromUid) {
+        await db
+          .insert(safetyAuditEvents)
+          .values({
+            eventType: 'auth_identity_relinked',
+            actorUserId: user.id,
+            targetUserId: user.id,
+            outcome: 'completed',
+            metadata: {
+              reason: 'verified_email_identity_migration',
+              emailVerified: true,
+            },
+          })
+          .catch((auditErr) => {
+            console.error('Failed to record auth identity relink audit event:', auditErr);
+          });
+      } else if (existing && existing.email !== normalizedEmail) {
       const updated = await db
         .update(users)
         .set({

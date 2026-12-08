@@ -2,11 +2,11 @@
   "rewrites": [
     {
       "source": "/__/auth/:path*",
-      "destination": "https://oval-graph-w40px.firebaseapp.com/__/auth/:path*"
+      "destination": "https://duet-booth.firebaseapp.com/__/auth/:path*"
     },
     {
       "source": "/__/firebase/init.json",
-      "destination": "https://oval-graph-w40px.firebaseapp.com/__/firebase/init.json"
+      "destination": "https://duet-booth.firebaseapp.com/__/firebase/init.json"
     },
     {
       "source": "/((?!assets/|src/assets/|favicon\\.ico|robots\\.txt|__/auth/|__/firebase/).*)",
