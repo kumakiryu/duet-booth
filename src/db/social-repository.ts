@@ -22,7 +22,7 @@ import {
 import {
   REQUEST_TTL_MS,
   canonicalConnectionPair,
-  compareDiscoveryCandidates,
+  compareDiscoveryBySort,
   computeCompatibility,
   decodeDiscoveryCursor,
   encodeDiscoveryCursor,
@@ -30,6 +30,8 @@ import {
   isAfterDiscoveryCursor,
   type CompatibilityBreakdown,
   type ConnectionRequestStatus,
+  type DiscoveryScope,
+  type DiscoverySort,
   type RelationshipState,
   type ReportCategory,
 } from '../lib/discovery.ts';
@@ -45,6 +47,8 @@ export interface DiscoveryCardItem {
   pendingRequestId: string | null;
   connectionId: string | null;
   canInviteToSession: boolean;
+  isOnlineNow?: boolean;
+  joinedAt?: string;
 }
 
 export interface DetailedProfileView extends DiscoveryCardItem {
@@ -98,19 +102,20 @@ function wrapSocialDbError(message: string, error: unknown): never {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function getViewerProfileContext(viewerId: string) {
-  const [viewerProfile] = await db
-    .select({
-      preferredBoothModes: profiles.preferredBoothModes,
-      connectionIntent: profiles.connectionIntent,
-    })
-    .from(profiles)
-    .where(eq(profiles.userId, viewerId))
-    .limit(1);
-
-  const viewerInterestRows = await db
-    .select({ interestId: userInterests.interestId })
-    .from(userInterests)
-    .where(eq(userInterests.userId, viewerId));
+  const [[viewerProfile], viewerInterestRows] = await Promise.all([
+    db
+      .select({
+        preferredBoothModes: profiles.preferredBoothModes,
+        connectionIntent: profiles.connectionIntent,
+      })
+      .from(profiles)
+      .where(eq(profiles.userId, viewerId))
+      .limit(1),
+    db
+      .select({ interestId: userInterests.interestId })
+      .from(userInterests)
+      .where(eq(userInterests.userId, viewerId)),
+  ]);
 
   return {
     preferredBoothModes: viewerProfile?.preferredBoothModes ?? [],
@@ -169,18 +174,26 @@ async function fetchInterestsByUserIds(userIds: string[]) {
   return map;
 }
 
-export async function expireStaleConnectionRequests() {
+let lastRequestExpirationSweepMs = 0;
+const REQUEST_EXPIRATION_THROTTLE_MS = 15_000;
+
+export async function expireStaleConnectionRequests(force = true) {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastRequestExpirationSweepMs < REQUEST_EXPIRATION_THROTTLE_MS) {
+    return;
+  }
+  lastRequestExpirationSweepMs = nowMs;
   await withDbRetry(() =>
     db
       .update(connectionRequests)
       .set({
         status: 'expired',
-        respondedAt: new Date(),
+        respondedAt: new Date(nowMs),
       })
       .where(
         and(
           eq(connectionRequests.status, 'pending'),
-          lte(connectionRequests.expiresAt, new Date())
+          lte(connectionRequests.expiresAt, new Date(nowMs))
         )
       )
   );
@@ -245,6 +258,9 @@ export async function discoverProfiles(
     boothMode?: string;
     intent?: string;
     onlyShared?: boolean;
+    scope?: DiscoveryScope;
+    sort?: DiscoverySort;
+    onlineUserIds?: ReadonlySet<string>;
     limit?: number;
     cursor?: string;
   }
@@ -252,72 +268,79 @@ export async function discoverProfiles(
   items: DiscoveryCardItem[];
   nextCursor: string | null;
   totalMatching: number;
+  totalOnline: number;
+  totalAppMembers: number;
 }> {
   try {
-    await expireStaleConnectionRequests();
-
-    const viewer = await getViewerProfileContext(viewerId);
-    const blockedIds = await getBlockedUserIdSet(viewerId);
+    await expireStaleConnectionRequests(false);
 
     const limit = Math.max(1, Math.min(100, params.limit ?? 50));
     const decodedCursor = decodeDiscoveryCursor(params.cursor);
+    const scope: DiscoveryScope = params.scope ?? 'all';
+    const sort: DiscoverySort = params.sort ?? 'best_match';
+    const onlineSet = params.onlineUserIds ?? new Set<string>();
 
-    // Fetch all eligible adult active profiles with eligible_discovery visibility
-    // Uses leftJoin on privacyPreferences so onboarded profiles without an explicit
-    // privacy row default safely to 'eligible_discovery' instead of vanishing silently.
-    const candidateRows = await db
-      .select({
-        userId: profiles.userId,
-        username: profiles.username,
-        displayName: profiles.displayName,
-        bio: profiles.bio,
-        avatarUrl: profiles.avatarUrl,
-        preferredBoothModes: profiles.preferredBoothModes,
-        connectionIntent: profiles.connectionIntent,
-        availabilityStatus: profiles.availabilityStatus,
-        showOnlineStatus: privacyPreferences.showOnlineStatus,
-        allowSessionInvitesFrom: privacyPreferences.allowSessionInvitesFrom,
-      })
-      .from(profiles)
-      .innerJoin(users, eq(profiles.userId, users.id))
-      .leftJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
-      .where(
-        and(
-          ne(profiles.userId, viewerId),
-          eq(users.ageVerified18Plus, true),
-          eq(users.ageVerificationStatus, 'verified_18_plus'),
-          eq(users.onboardingCompleted, true),
-          eq(users.accountStatus, 'active'),
-          or(
-            isNull(privacyPreferences.profileVisibility),
-            eq(privacyPreferences.profileVisibility, DEFAULT_PROFILE_VISIBILITY)
-          )
-        )
-      );
-
-    const eligibleRows = candidateRows
-      .filter((row) => !blockedIds.has(row.userId))
-      .map((row) => ({
-        ...row,
-        showOnlineStatus: row.showOnlineStatus ?? 'connections_only',
-        allowSessionInvitesFrom: row.allowSessionInvitesFrom ?? 'connections_only',
-      }));
-    if (eligibleRows.length === 0) {
-      return { items: [], nextCursor: null, totalMatching: 0 };
-    }
-
-    const eligibleUserIds = eligibleRows.map((row) => row.userId);
-    const interestsByUser = await fetchInterestsByUserIds(eligibleUserIds);
-
-    // Fetch viewer's established connections & active pending requests to compute accurate relationship state
-    const existingConnections = await db
-      .select({
-        id: connections.id,
-        userAId: connections.userAId,
-        userBId: connections.userBId,
-      })
-      .from(connections)
-      .where(or(eq(connections.userAId, viewerId), eq(connections.userBId, viewerId)));
+    // Run independent discovery queries in parallel for fast response times
+    const [viewer, blockedIds, candidateRows, existingConnections, pendingRequests] =
+      await Promise.all([
+        getViewerProfileContext(viewerId),
+        getBlockedUserIdSet(viewerId),
+        db
+          .select({
+            userId: profiles.userId,
+            username: profiles.username,
+            displayName: profiles.displayName,
+            bio: profiles.bio,
+            avatarUrl: profiles.avatarUrl,
+            preferredBoothModes: profiles.preferredBoothModes,
+            connectionIntent: profiles.connectionIntent,
+            availabilityStatus: profiles.availabilityStatus,
+            joinedAt: users.createdAt,
+            profileVisibility: privacyPreferences.profileVisibility,
+            showOnlineStatus: privacyPreferences.showOnlineStatus,
+            allowSessionInvitesFrom: privacyPreferences.allowSessionInvitesFrom,
+          })
+          .from(profiles)
+          .innerJoin(users, eq(profiles.userId, users.id))
+          .leftJoin(privacyPreferences, eq(profiles.userId, privacyPreferences.userId))
+          .where(
+            and(
+              ne(profiles.userId, viewerId),
+              eq(users.ageVerified18Plus, true),
+              eq(users.ageVerificationStatus, 'verified_18_plus'),
+              eq(users.onboardingCompleted, true),
+              eq(users.accountStatus, 'active'),
+              or(
+                isNull(privacyPreferences.profileVisibility),
+                ne(privacyPreferences.profileVisibility, 'hidden')
+              )
+            )
+          ),
+        db
+          .select({
+            id: connections.id,
+            userAId: connections.userAId,
+            userBId: connections.userBId,
+          })
+          .from(connections)
+          .where(or(eq(connections.userAId, viewerId), eq(connections.userBId, viewerId))),
+        db
+          .select({
+            id: connectionRequests.id,
+            senderId: connectionRequests.senderId,
+            recipientId: connectionRequests.recipientId,
+          })
+          .from(connectionRequests)
+          .where(
+            and(
+              eq(connectionRequests.status, 'pending'),
+              or(
+                eq(connectionRequests.senderId, viewerId),
+                eq(connectionRequests.recipientId, viewerId)
+              )
+            )
+          ),
+      ]);
 
     const connectionByOtherUser = new Map<string, string>();
     for (const conn of existingConnections) {
@@ -325,22 +348,36 @@ export async function discoverProfiles(
       connectionByOtherUser.set(otherId, conn.id);
     }
 
-    const pendingRequests = await db
-      .select({
-        id: connectionRequests.id,
-        senderId: connectionRequests.senderId,
-        recipientId: connectionRequests.recipientId,
+    // Include all eligible_discovery (or default) members across the app, plus already-connected friends
+    // even if they set profileVisibility='connections_only'. Cold connections_only strangers and hidden users stay excluded.
+    const eligibleRows = candidateRows
+      .filter((row) => {
+        if (blockedIds.has(row.userId)) return false;
+        const vis = row.profileVisibility ?? DEFAULT_PROFILE_VISIBILITY;
+        if (vis === 'hidden') return false;
+        if (vis === 'connections_only' && !connectionByOtherUser.has(row.userId)) {
+          return false;
+        }
+        return true;
       })
-      .from(connectionRequests)
-      .where(
-        and(
-          eq(connectionRequests.status, 'pending'),
-          or(
-            eq(connectionRequests.senderId, viewerId),
-            eq(connectionRequests.recipientId, viewerId)
-          )
-        )
-      );
+      .map((row) => ({
+        ...row,
+        showOnlineStatus: row.showOnlineStatus ?? 'connections_only',
+        allowSessionInvitesFrom: row.allowSessionInvitesFrom ?? 'connections_only',
+      }));
+
+    if (eligibleRows.length === 0) {
+      return {
+        items: [],
+        nextCursor: null,
+        totalMatching: 0,
+        totalOnline: 0,
+        totalAppMembers: 0,
+      };
+    }
+
+    const eligibleUserIds = eligibleRows.map((row) => row.userId);
+    const interestsByUser = await fetchInterestsByUserIds(eligibleUserIds);
 
     const pendingByOtherUser = new Map<
       string,
@@ -367,9 +404,32 @@ export async function discoverProfiles(
     const intentFilter = (params.intent ?? '').trim();
 
     const cards: DiscoveryCardItem[] = [];
+    let totalAppOnline = 0;
 
     for (const row of eligibleRows) {
       const candidateInterests = interestsByUser.get(row.userId) ?? [];
+      const connectionId = connectionByOtherUser.get(row.userId) ?? null;
+      const pending = pendingByOtherUser.get(row.userId) ?? null;
+      const viewerIsConnection = Boolean(connectionId);
+
+      // Genuine real-time online presence gated by the member's privacy preference
+      const canShowPresence =
+        row.showOnlineStatus === 'everyone_eligible' ||
+        (row.showOnlineStatus === 'connections_only' && viewerIsConnection);
+      const isOnlineNow = canShowPresence && onlineSet.has(row.userId);
+      if (isOnlineNow) {
+        totalAppOnline += 1;
+      }
+
+      if (scope === 'online' && !isOnlineNow) {
+        continue;
+      }
+      if (scope === 'connected' && !viewerIsConnection) {
+        continue;
+      }
+      if (scope === 'not_connected' && viewerIsConnection) {
+        continue;
+      }
 
       if (
         categoryFilter &&
@@ -418,9 +478,6 @@ export async function discoverProfiles(
         continue;
       }
 
-      const connectionId = connectionByOtherUser.get(row.userId) ?? null;
-      const pending = pendingByOtherUser.get(row.userId) ?? null;
-
       let relationship: RelationshipState = 'none';
       if (connectionId) {
         relationship = 'connected';
@@ -428,7 +485,6 @@ export async function discoverProfiles(
         relationship = pending.direction;
       }
 
-      const viewerIsConnection = Boolean(connectionId);
       const sharedIdSet = new Set(compatibility.sharedInterestIds);
       const sharedInterests = candidateInterests.filter((i) => sharedIdSet.has(i.id));
 
@@ -461,27 +517,45 @@ export async function discoverProfiles(
         pendingRequestId: pending?.id ?? null,
         connectionId,
         canInviteToSession,
+        isOnlineNow,
+        joinedAt: row.joinedAt.toISOString(),
       });
     }
 
-    cards.sort(compareDiscoveryCandidates);
+    cards.sort((a, b) => compareDiscoveryBySort(a, b, sort));
 
     const totalMatching = cards.length;
-    const afterCursor = decodedCursor
-      ? cards.filter((item) => isAfterDiscoveryCursor(item, decodedCursor))
-      : cards;
+    let pageItems: DiscoveryCardItem[];
+    let hasMore: boolean;
+    let nextOffset = 0;
 
-    const pageItems = afterCursor.slice(0, limit);
-    const hasMore = afterCursor.length > limit;
+    if (sort === 'best_match') {
+      const afterCursor = decodedCursor
+        ? cards.filter((item) => isAfterDiscoveryCursor(item, decodedCursor))
+        : cards;
+      pageItems = afterCursor.slice(0, limit);
+      hasMore = afterCursor.length > limit;
+    } else {
+      const startOffset =
+        decodedCursor && decodedCursor.m === sort && typeof decodedCursor.o === 'number'
+          ? decodedCursor.o
+          : 0;
+      pageItems = cards.slice(startOffset, startOffset + limit);
+      nextOffset = startOffset + pageItems.length;
+      hasMore = nextOffset < cards.length;
+    }
+
     const nextCursor =
       hasMore && pageItems.length > 0
-        ? encodeDiscoveryCursor(pageItems[pageItems.length - 1])
+        ? encodeDiscoveryCursor(pageItems[pageItems.length - 1], { sort, nextOffset })
         : null;
 
     return {
       items: pageItems,
       nextCursor,
       totalMatching,
+      totalOnline: totalAppOnline,
+      totalAppMembers: eligibleRows.length,
     };
   } catch (error) {
     wrapSocialDbError('Failed to run discovery query:', error);

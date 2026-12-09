@@ -85,6 +85,7 @@ export class WebRTCPeerManager {
     const pc = new RTCPeerConnection({
       iceServers: this.iceConfig.iceServers,
       iceTransportPolicy: this.iceConfig.iceTransportPolicy,
+      iceCandidatePoolSize: 4,
     });
     this.pc = pc;
 
@@ -111,6 +112,12 @@ export class WebRTCPeerManager {
       }
     };
 
+    const emitRemoteStreamSnapshot = () => {
+      if (this.closed || !this.remoteStream) return;
+      const liveTracks = this.remoteStream.getTracks().filter((t) => t.readyState !== 'ended');
+      this.callbacks.onRemoteStream(new MediaStream(liveTracks));
+    };
+
     pc.ontrack = (event) => {
       if (this.closed || !this.remoteStream) return;
       const track = event.track;
@@ -118,13 +125,19 @@ export class WebRTCPeerManager {
       if (!existing) {
         this.remoteStream.addTrack(track);
       }
+      track.onmute = () => {
+        emitRemoteStreamSnapshot();
+      };
+      track.onunmute = () => {
+        emitRemoteStreamSnapshot();
+      };
       track.onended = () => {
         if (this.remoteStream) {
           this.remoteStream.removeTrack(track);
-          this.callbacks.onRemoteStream(new MediaStream(this.remoteStream.getTracks()));
+          emitRemoteStreamSnapshot();
         }
       };
-      this.callbacks.onRemoteStream(new MediaStream(this.remoteStream.getTracks()));
+      emitRemoteStreamSnapshot();
     };
 
     pc.ondatachannel = (event) => {
@@ -371,45 +384,70 @@ export class WebRTCPeerManager {
     }
   }
 
+  private ensureTransceiverSendRecv(sender: RTCRtpSender) {
+    if (!this.pc || typeof this.pc.getTransceivers !== 'function') return;
+    try {
+      const transceiver = this.pc.getTransceivers().find((t) => t.sender === sender);
+      if (transceiver && (transceiver.direction === 'recvonly' || transceiver.direction === 'inactive')) {
+        transceiver.direction = 'sendrecv';
+      }
+    } catch {
+      // Ignore if browser restricts transceiver direction mutation
+    }
+  }
+
   /**
-   * Attaches or removes an explicit local camera video track on the peer connection.
+   * Attaches, replaces, or mutes (via replaceTrack(null)) an explicit local camera video track.
+   * Keeping the sender alive avoids SDP renegotiation collisions and ensures the remote peer
+   * immediately receives frames again when the user turns their camera off and back on.
    */
   public async setVideoTrack(track: MediaStreamTrack | null, stream: MediaStream | null) {
     if (this.closed || !this.pc) return;
     if (track && stream) {
       if (this.videoSender) {
+        this.ensureTransceiverSendRecv(this.videoSender);
         await this.videoSender.replaceTrack(track);
       } else {
         this.videoSender = this.pc.addTrack(track, stream);
       }
     } else if (this.videoSender) {
       try {
-        this.pc.removeTrack(this.videoSender);
+        await this.videoSender.replaceTrack(null);
       } catch {
-        // Ignore if sender already detached
+        // Fallback only if replaceTrack(null) is unsupported
+        try {
+          this.pc.removeTrack(this.videoSender);
+        } catch {
+          // Ignore if sender already detached
+        }
+        this.videoSender = null;
       }
-      this.videoSender = null;
     }
   }
 
   /**
-   * Attaches or removes an explicit local microphone audio track on the peer connection.
+   * Attaches, replaces, or mutes (via replaceTrack(null)) an explicit local microphone audio track.
    */
   public async setAudioTrack(track: MediaStreamTrack | null, stream: MediaStream | null) {
     if (this.closed || !this.pc) return;
     if (track && stream) {
       if (this.audioSender) {
+        this.ensureTransceiverSendRecv(this.audioSender);
         await this.audioSender.replaceTrack(track);
       } else {
         this.audioSender = this.pc.addTrack(track, stream);
       }
     } else if (this.audioSender) {
       try {
-        this.pc.removeTrack(this.audioSender);
+        await this.audioSender.replaceTrack(null);
       } catch {
-        // Ignore if sender already detached
+        try {
+          this.pc.removeTrack(this.audioSender);
+        } catch {
+          // Ignore if sender already detached
+        }
+        this.audioSender = null;
       }
-      this.audioSender = null;
     }
   }
 

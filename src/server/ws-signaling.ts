@@ -8,6 +8,7 @@ import {
   expireStaleSessionsAndInvitations,
   getRandomMatchParticipantContext,
   getSessionDetailForUser,
+  getSessionDetailsForBothParticipants,
   joinSessionAsParticipant,
   recordSessionTransportTransition,
   terminateSessionForParticipant,
@@ -90,6 +91,16 @@ export class SignalingGateway {
   private readonly studioSyncRateLimiter = new SlidingWindowRateLimiter(30, 10_000);
   // Real-time Random Match queue (authenticated, block-aware, interest-prioritized)
   private readonly randomMatchQueue = new RandomMatchQueue();
+  // Short-lived signaling auth cache (15s TTL) keyed by `${sessionId}:${userId}` so ICE candidates relay in <1ms
+  private readonly signalingAuthCache = new Map<
+    string,
+    {
+      peerUserId: string;
+      sessionStatus: Parameters<typeof canRelayWebRtcInState>[0];
+      bothConsented: boolean;
+      expiresAt: number;
+    }
+  >();
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private expirationTimer: ReturnType<typeof setInterval> | null = null;
@@ -369,18 +380,89 @@ export class SignalingGateway {
     }
   }
 
+  /**
+   * Returns a snapshot set of user IDs with an active authenticated WebSocket connection.
+   * Used by Discover to show genuine real-time online presence (zero fabricated status).
+   */
+  public getOnlineUserIds(): Set<string> {
+    return new Set(this.clientsByUserId.keys());
+  }
+
+  private invalidateSignalingAuthForSession(sessionId: string) {
+    const prefix = `${sessionId}:`;
+    for (const key of this.signalingAuthCache.keys()) {
+      if (key.startsWith(prefix)) {
+        this.signalingAuthCache.delete(key);
+      }
+    }
+  }
+
+  private invalidateSignalingAuthForUser(userId: string) {
+    const suffix = `:${userId}`;
+    for (const [key, entry] of this.signalingAuthCache.entries()) {
+      if (key.endsWith(suffix) || entry.peerUserId === userId) {
+        this.signalingAuthCache.delete(key);
+      }
+    }
+  }
+
+  private async getCachedSignalingAuthorization(userId: string, sessionId: string) {
+    const key = `${sessionId}:${userId}`;
+    const now = Date.now();
+    const cached = this.signalingAuthCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return {
+        allowed: true as const,
+        peerUserId: cached.peerUserId,
+        sessionStatus: cached.sessionStatus,
+        bothConsented: cached.bothConsented,
+      };
+    }
+
+    const authz = await verifySignalingAuthorization(userId, sessionId);
+    if (authz.allowed && canRelayWebRtcInState(authz.sessionStatus) && authz.bothConsented) {
+      this.signalingAuthCache.set(key, {
+        peerUserId: authz.peerUserId,
+        sessionStatus: authz.sessionStatus,
+        bothConsented: authz.bothConsented,
+        expiresAt: now + 15_000,
+      });
+    } else {
+      this.signalingAuthCache.delete(key);
+    }
+    return authz;
+  }
+
   public async broadcastSessionState(sessionId: string, participantIds: readonly string[]) {
-    for (const uid of participantIds) {
-      const client = this.clientsByUserId.get(uid);
-      if (!client) continue;
-      try {
-        const detail = await getSessionDetailForUser(uid, sessionId);
+    this.invalidateSignalingAuthForSession(sessionId);
+    const connectedIds = participantIds.filter((uid) => this.clientsByUserId.has(uid));
+    if (connectedIds.length === 0) return;
+
+    try {
+      const viewsByUser = await getSessionDetailsForBothParticipants(sessionId);
+      for (const uid of connectedIds) {
+        const client = this.clientsByUserId.get(uid);
+        const detail = viewsByUser.get(uid);
+        if (!client || !detail) continue;
         this.sendJson(client.socket, {
           type: 'session:state',
           session: detail,
         });
-      } catch {
-        // Skip if participant lost access
+      }
+    } catch {
+      // Fallback per-participant fetch if needed
+      for (const uid of connectedIds) {
+        const client = this.clientsByUserId.get(uid);
+        if (!client) continue;
+        try {
+          const detail = await getSessionDetailForUser(uid, sessionId);
+          this.sendJson(client.socket, {
+            type: 'session:state',
+            session: detail,
+          });
+        } catch {
+          // Skip if participant lost access
+        }
       }
     }
   }
@@ -391,6 +473,7 @@ export class SignalingGateway {
     reason: string,
     status: 'ended' | 'failed' | 'expired' = 'ended'
   ) {
+    this.invalidateSignalingAuthForSession(sessionId);
     // Clear any pending reconnect timers for this session
     for (const uid of participantIds) {
       const key = `${sessionId}:${uid}`;
@@ -423,6 +506,7 @@ export class SignalingGateway {
    * was restricted, suspended, disabled, or deleted.
    */
   public disconnectRestrictedUser(userId: string, reason = 'account_restricted') {
+    this.invalidateSignalingAuthForUser(userId);
     this.randomMatchQueue.leave(userId);
     const client = this.clientsByUserId.get(userId);
     if (!client) return;
@@ -778,7 +862,7 @@ export class SignalingGateway {
         case 'webrtc:answer':
         case 'webrtc:ice_candidate':
         case 'webrtc:ice_restart': {
-          const authz = await verifySignalingAuthorization(client.userId, message.sessionId);
+          const authz = await this.getCachedSignalingAuthorization(client.userId, message.sessionId);
           if (!authz.allowed) {
             this.sendJson(client.socket, {
               type: 'error',
@@ -809,16 +893,6 @@ export class SignalingGateway {
             return;
           }
 
-          // Advance ready -> connecting automatically once SDP negotiation begins
-          if (authz.sessionStatus === 'ready') {
-            await recordSessionTransportTransition({
-              sessionId: message.sessionId,
-              actorUserId: client.userId,
-              targetStatus: 'connecting',
-              eventType: 'webrtc_negotiation_started',
-            });
-          }
-
           const peerClient = this.clientsByUserId.get(authz.peerUserId);
           if (!peerClient) {
             this.sendJson(client.socket, {
@@ -828,7 +902,7 @@ export class SignalingGateway {
             return;
           }
 
-          // Relay strictly to the other participant with server-verified fromUserId
+          // Relay immediately to the other participant with server-verified fromUserId
           if (message.type === 'webrtc:offer') {
             this.sendJson(peerClient.socket, {
               type: 'webrtc:offer',
@@ -857,11 +931,26 @@ export class SignalingGateway {
               fromUserId: client.userId,
             });
           }
+
+          // Advance ready -> connecting in the background so SDP offers & ICE candidates relay with zero DB lag
+          if (authz.sessionStatus === 'ready') {
+            const cacheKey = `${message.sessionId}:${client.userId}`;
+            const cachedEntry = this.signalingAuthCache.get(cacheKey);
+            if (cachedEntry) {
+              cachedEntry.sessionStatus = 'connecting';
+            }
+            void recordSessionTransportTransition({
+              sessionId: message.sessionId,
+              actorUserId: client.userId,
+              targetStatus: 'connecting',
+              eventType: 'webrtc_negotiation_started',
+            }).catch(() => {});
+          }
           return;
         }
 
         case 'webrtc:connection_state': {
-          const authz = await verifySignalingAuthorization(client.userId, message.sessionId);
+          const authz = await this.getCachedSignalingAuthorization(client.userId, message.sessionId);
           if (!authz.allowed) {
             this.sendJson(client.socket, {
               type: 'error',

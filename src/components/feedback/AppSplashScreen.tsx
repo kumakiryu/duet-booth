@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { hideNativeSplashScreen, isNativeApp } from '../../lib/native-bridge';
 import { isMobileAppExperience, shouldSkipSplashOverlay } from '../../lib/mobile-experience';
+import { BrandLogoMark } from '../layout/BrandLogoMark';
 
 interface AppSplashScreenProps {
   /** Signals that initial auth hydration has settled. */
@@ -10,7 +11,7 @@ interface AppSplashScreenProps {
 }
 
 /**
- * Smooth brand splash overlay that eliminates jarring skeleton flashes on app launch
+ * Fast brand splash overlay that eliminates jarring skeleton flashes on app launch
  * and hands off seamlessly from Capacitor's native splash screen on Android & iOS.
  * Only animates compositor properties (transform, opacity) and respects reduced motion.
  */
@@ -44,10 +45,10 @@ export function AppSplashScreen({ ready, statusMessage }: AppSplashScreenProps) 
   useEffect(() => {
     if (phase === 'gone') return;
 
-    const minDurationMs = mobileApp ? 560 : 380;
+    const minDurationMs = mobileApp ? 200 : 140;
     const minTimer = window.setTimeout(() => setMinElapsed(true), minDurationMs);
-    const hintTimer = window.setTimeout(() => setShowStatusHint(true), 950);
-    const maxTimer = window.setTimeout(() => setMaxElapsed(true), 2200);
+    const hintTimer = window.setTimeout(() => setShowStatusHint(true), 850);
+    const maxTimer = window.setTimeout(() => setMaxElapsed(true), 1800);
 
     return () => {
       window.clearTimeout(minTimer);
@@ -67,7 +68,7 @@ export function AppSplashScreen({ ready, statusMessage }: AppSplashScreenProps) 
     if (phase !== 'exiting') return;
     const doneTimer = window.setTimeout(() => {
       setPhase('gone');
-    }, 340);
+    }, 200);
     return () => window.clearTimeout(doneTimer);
   }, [phase]);
 
@@ -90,56 +91,19 @@ export function AppSplashScreen({ ready, statusMessage }: AppSplashScreenProps) 
       className={[
         'fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 select-none',
         surfaceClass,
-        'transition-[opacity,transform] duration-[340ms] ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform]',
+        'transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform]',
         phase === 'exiting'
-          ? 'opacity-0 scale-[1.03] pointer-events-none'
+          ? 'opacity-0 scale-[1.02] pointer-events-none'
           : 'opacity-100 scale-100',
       ].join(' ')}
     >
-      <div className="flex flex-col items-center gap-6">
-        {/* Dual-Frame Aperture Emblem */}
-        <div className="relative w-20 h-20 flex items-center justify-center">
-          <svg
-            viewBox="0 0 80 80"
-            className="w-20 h-20 overflow-visible"
-            fill="none"
-            aria-hidden="true"
-          >
-            {/* Left frame sliding cleanly into duet alignment */}
-            <rect
-              x="12"
-              y="18"
-              width="28"
-              height="40"
-              rx="8"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              className="opacity-35 splash-frame-left"
-            />
-            {/* Right frame */}
-            <rect
-              x="40"
-              y="22"
-              width="28"
-              height="40"
-              rx="8"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              className="opacity-90 splash-frame-right"
-            />
-            {/* Rose shutter center accent */}
-            <circle
-              cx="40"
-              cy="40"
-              r="7"
-              fill={nativeRuntime ? '#F43F5E' : 'var(--color-shutter)'}
-              className="splash-shutter-mark"
-            />
-          </svg>
+      <div className="flex flex-col items-center gap-5">
+        <div className="relative flex items-center justify-center">
+          <BrandLogoMark size={72} className="shadow-xl rounded-[18px]" />
         </div>
 
         {/* Brand Wordmark */}
-        <div className="text-center space-y-1.5">
+        <div className="text-center space-y-1">
           <p className="font-display text-2xl font-bold tracking-tight">DuetBooth</p>
           <p
             className={[

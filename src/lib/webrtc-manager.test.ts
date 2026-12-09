@@ -10,9 +10,12 @@ class FakeTrack {
   public kind: 'video' | 'audio';
   public readyState: 'live' | 'ended' = 'live';
   public enabled = true;
+  public muted = false;
   public label: string;
   public stopped = false;
   public onended: (() => void) | null = null;
+  public onmute: (() => void) | null = null;
+  public onunmute: (() => void) | null = null;
   constructor(id: string, kind: 'video' | 'audio') {
     this.id = id;
     this.kind = kind;
@@ -69,6 +72,7 @@ class FakeRTCPeerConnection {
 
   public offerCalls: Array<{ iceRestart?: boolean }> = [];
   public senders: Array<{ track: FakeTrack | null; replaceTrack: (t: FakeTrack | null) => Promise<void> }> = [];
+  public removeTrackCalls = 0;
   public closed = false;
 
   constructor(_config: RTCConfiguration) {
@@ -113,6 +117,7 @@ class FakeRTCPeerConnection {
   }
 
   removeTrack(sender: { track: FakeTrack | null }) {
+    this.removeTrackCalls += 1;
     sender.track = null;
   }
 
@@ -229,12 +234,38 @@ test('WebRTCPeerManager preserves single peer connection across dual tracks, rec
     assert.equal(pc.senders[0].track, localTrack2);
     assert.equal(FakeRTCPeerConnection.instances.length, 1);
 
-    // Receive remote camera track (dual-camera stream)
+    // Simulate Camera OFF -> Camera ON toggle: must call replaceTrack(null) then replaceTrack(newTrack)
+    // WITHOUT calling pc.removeTrack() so remote peer resumes immediately with zero SDP renegotiation stalls
+    await manager.setVideoTrack(null, null);
+    assert.equal(pc.removeTrackCalls, 0, 'Disabling camera must NOT call removeTrack');
+    assert.equal(pc.senders.length, 1);
+    assert.equal(pc.senders[0].track, null);
+
+    const localTrack3 = new FakeTrack('cam-3', 'video');
+    const localStream3 = new FakeMediaStream([localTrack3]);
+    await manager.setVideoTrack(
+      localTrack3 as unknown as MediaStreamTrack,
+      localStream3 as unknown as MediaStream
+    );
+    assert.equal(pc.removeTrackCalls, 0);
+    assert.equal(pc.senders.length, 1, 'Re-enabling camera must reuse existing sender');
+    assert.equal(pc.senders[0].track, localTrack3);
+
+    // Receive remote camera track (dual-camera stream) and verify mute -> unmute emits fresh snapshots
     const remoteVideoTrack = new FakeTrack('remote-cam-1', 'video');
     pc.ontrack?.({ track: remoteVideoTrack });
     assert.ok(remoteStreams.length >= 2);
     const latestRemote = remoteStreams[remoteStreams.length - 1] as unknown as FakeMediaStream;
     assert.equal(latestRemote.getVideoTracks().length, 1);
+
+    const beforeMuteCount = remoteStreams.length;
+    remoteVideoTrack.muted = true;
+    remoteVideoTrack.onmute?.();
+    assert.equal(remoteStreams.length, beforeMuteCount + 1, 'Remote track mute must emit stream snapshot');
+
+    remoteVideoTrack.muted = false;
+    remoteVideoTrack.onunmute?.();
+    assert.equal(remoteStreams.length, beforeMuteCount + 2, 'Remote track unmute must emit stream snapshot');
 
     // Connect initially
     pc.connectionState = 'connected';

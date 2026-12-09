@@ -44,6 +44,7 @@ export class SignalingClient {
   }
 
   private visibilityHandler: (() => void) | null = null;
+  private onlineHandler: (() => void) | null = null;
 
   private setStatus(next: SignalingConnectionState) {
     this.status = next;
@@ -93,6 +94,7 @@ export class SignalingClient {
 
   public connect() {
     this.closedManually = false;
+    this.installNetworkListeners();
     if (
       this.ws &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
@@ -102,10 +104,49 @@ export class SignalingClient {
     this.openSocket();
   }
 
+  private installNetworkListeners() {
+    if (typeof window !== 'undefined' && !this.onlineHandler) {
+      this.onlineHandler = () => {
+        if (this.closedManually) return;
+        if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+          this.reconnectAttempts = 0;
+          this.openSocket();
+        }
+      };
+      window.addEventListener('online', this.onlineHandler);
+    }
+    if (typeof document !== 'undefined' && !this.visibilityHandler) {
+      this.visibilityHandler = () => {
+        if (this.closedManually || document.visibilityState !== 'visible') return;
+        if (this.ws && this.ws.readyState === WebSocket.OPEN && this.status === 'connected') {
+          this.sendRaw({ type: 'ping', clientTime: Date.now() });
+        } else if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+          this.reconnectAttempts = 0;
+          this.openSocket();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
+  }
+
+  private removeNetworkListeners() {
+    if (typeof window !== 'undefined' && this.onlineHandler) {
+      window.removeEventListener('online', this.onlineHandler);
+      this.onlineHandler = null;
+    }
+    if (typeof document !== 'undefined' && this.visibilityHandler) {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
+  }
+
   private openSocket() {
     if (this.closedManually) return;
     this.clearTimers();
     this.setStatus(this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting');
+
+    // Prefetch token in parallel with TCP/TLS/WS upgrade so auth sends immediately on open
+    const tokenPromise = this.getToken().catch(() => null);
 
     let ws: WebSocket;
     try {
@@ -119,7 +160,7 @@ export class SignalingClient {
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.setStatus('authenticating');
-      void this.getToken()
+      void tokenPromise
         .then((token) => {
           if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
           if (!token) {
@@ -195,29 +236,12 @@ export class SignalingClient {
         this.sendRaw({ type: 'ping', clientTime: Date.now() });
       }
     }, this.heartbeatIntervalMs);
-    if (typeof document !== 'undefined' && !this.visibilityHandler) {
-      this.visibilityHandler = () => {
-        if (
-          document.visibilityState === 'visible' &&
-          this.ws &&
-          this.ws.readyState === WebSocket.OPEN &&
-          this.status === 'connected'
-        ) {
-          this.sendRaw({ type: 'ping', clientTime: Date.now() });
-        }
-      };
-      document.addEventListener('visibilitychange', this.visibilityHandler);
-    }
   }
 
   private clearHeartbeat() {
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
-    }
-    if (typeof document !== 'undefined' && this.visibilityHandler) {
-      document.removeEventListener('visibilitychange', this.visibilityHandler);
-      this.visibilityHandler = null;
     }
   }
 
@@ -232,7 +256,7 @@ export class SignalingClient {
   private scheduleReconnect() {
     if (this.closedManually) return;
     this.reconnectAttempts += 1;
-    const delayMs = Math.min(5000, 500 * Math.pow(2, Math.min(4, this.reconnectAttempts - 1)));
+    const delayMs = Math.min(4000, 250 * Math.pow(2, Math.min(4, this.reconnectAttempts - 1)));
     this.setStatus('reconnecting');
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
@@ -269,6 +293,7 @@ export class SignalingClient {
     this.joinedSessionId = null;
     this.pendingQueue = [];
     this.clearTimers();
+    this.removeNetworkListeners();
     if (this.ws) {
       try {
         this.ws.close(1000, 'CLIENT_DISCONNECT');

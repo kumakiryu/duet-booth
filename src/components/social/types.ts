@@ -28,6 +28,8 @@ export interface DiscoveryCardData {
   pendingRequestId: string | null;
   connectionId: string | null;
   canInviteToSession: boolean;
+  isOnlineNow?: boolean;
+  joinedAt?: string;
 }
 
 export interface DetailedProfileData extends DiscoveryCardData {

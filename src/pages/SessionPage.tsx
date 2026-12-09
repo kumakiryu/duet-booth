@@ -765,6 +765,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [remoteVideoReady, setRemoteVideoReady] = useState(false);
   const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
+  const [peerCameraHint, setPeerCameraHint] = useState<boolean | null>(null);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -801,6 +802,8 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
       webrtcRef.current = null;
     }
     setRemoteStream(null);
+    setRemoteVideoReady(false);
+    setPeerCameraHint(null);
     setDiagnostics((prev) => ({
       ...prev,
       peerConnectionState: 'closed',
@@ -817,8 +820,21 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         `/api/sessions/${encodeURIComponent(sessionId)}`
       );
       setSession(res.session);
+      setPeerCameraHint(null);
       if (isTerminalSessionStatus(res.session.status)) {
         cleanupHardwareAndTransport();
+      } else if (!iceConfigRef.current) {
+        // Prefetch ICE/TURN config immediately so WebRTC starts with zero extra round-trip upon consent
+        void apiFetch<IceConfigData>(
+          `/api/sessions/${encodeURIComponent(res.session.sessionId)}/ice-config`
+        )
+          .then((cfg) => {
+            iceConfigRef.current = cfg;
+            setIceConfig(cfg);
+          })
+          .catch(() => {
+            // Will retry on peer connection startup if needed
+          });
       }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load session.');
@@ -1021,6 +1037,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
     return subscribe((event) => {
       if (event.type === 'session:state' && event.session.sessionId === sessionId) {
         setSession(event.session);
+        setPeerCameraHint(null);
         if (event.session.status === 'connected' || event.session.status === 'connecting') {
           setPeerReconnectingNotice(null);
         }
@@ -1163,46 +1180,79 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
   ]);
 
   // Attach remote MediaStream to remote <video> and <audio> elements
-  const remoteVideoTrackCount = remoteStream
-    ? remoteStream.getVideoTracks().filter((t) => t.readyState === 'live').length
-    : 0;
+  const liveRemoteVideoTracks = remoteStream
+    ? remoteStream.getVideoTracks().filter((t) => t.readyState === 'live')
+    : [];
+  const remoteVideoTrackCount = liveRemoteVideoTracks.length;
+  const hasUnmutedRemoteVideo = liveRemoteVideoTracks.some((t) => !t.muted);
   const remoteAudioTrackCount = remoteStream
     ? remoteStream.getAudioTracks().filter((t) => t.readyState === 'live').length
     : 0;
+
+  // Authoritative peer camera state combining instant DataChannel hint, server session state, and unmuted RTP track
+  const peerCameraOn =
+    peerCameraHint !== null
+      ? peerCameraHint
+      : Boolean(session?.peer.cameraEnabled) || hasUnmutedRemoteVideo;
+  const remoteVideoActive = peerCameraOn && remoteVideoTrackCount > 0;
 
   useEffect(() => {
     captureCoordinatorRef.current?.setLocalCameraAvailable(mediaSnap.cameraEnabled);
   }, [mediaSnap.cameraEnabled]);
 
   useEffect(() => {
-    captureCoordinatorRef.current?.setRemoteCameraAvailable(remoteVideoTrackCount > 0);
-  }, [remoteVideoTrackCount]);
+    captureCoordinatorRef.current?.setRemoteCameraAvailable(remoteVideoActive);
+  }, [remoteVideoActive]);
 
   useEffect(() => {
-    if (remoteVideoTrackCount === 0) {
+    if (!remoteVideoActive) {
       setRemoteVideoReady(false);
     }
     if (!showReviewView) {
       const videoEl = remoteVideoRef.current;
       if (videoEl) {
-        videoEl.srcObject = remoteVideoTrackCount > 0 ? remoteStream : null;
-        if (remoteVideoTrackCount > 0) {
-          void videoEl.play().catch(() => {
-            setRemoteAudioBlocked(true);
-          });
+        if (remoteVideoActive && remoteStream) {
+          if (videoEl.srcObject !== remoteStream) {
+            videoEl.srcObject = remoteStream;
+          }
+          if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+            setRemoteVideoReady(true);
+          }
+          void videoEl
+            .play()
+            .then(() => {
+              if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+                setRemoteVideoReady(true);
+              }
+            })
+            .catch(() => {
+              setRemoteAudioBlocked(true);
+            });
+        } else {
+          videoEl.srcObject = null;
         }
       }
     }
     const audioEl = remoteAudioRef.current;
     if (audioEl) {
-      audioEl.srcObject = remoteAudioTrackCount > 0 ? remoteStream : null;
-      if (remoteAudioTrackCount > 0) {
+      if (remoteAudioTrackCount > 0 && remoteStream) {
+        if (audioEl.srcObject !== remoteStream) {
+          audioEl.srcObject = remoteStream;
+        }
         void audioEl.play().catch(() => {
           setRemoteAudioBlocked(true);
         });
+      } else {
+        audioEl.srcObject = null;
       }
     }
-  }, [showReviewView, remoteStream, remoteVideoTrackCount, remoteAudioTrackCount]);
+  }, [
+    showReviewView,
+    remoteStream,
+    remoteVideoActive,
+    hasUnmutedRemoteVideo,
+    remoteAudioTrackCount,
+  ]);
 
   // Establish REAL WebRTC RTCPeerConnection once BOTH participants grant explicit consent
   const canNegotiateTransport = Boolean(
@@ -1260,10 +1310,40 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               });
             },
             onDataChannelMessage: (raw) => {
+              try {
+                const parsed = JSON.parse(raw) as {
+                  type?: string;
+                  cameraEnabled?: boolean;
+                  micEnabled?: boolean;
+                };
+                if (parsed?.type === 'duet:media_state') {
+                  if (typeof parsed.cameraEnabled === 'boolean') {
+                    setPeerCameraHint(parsed.cameraEnabled);
+                    if (!parsed.cameraEnabled) {
+                      setRemoteVideoReady(false);
+                    }
+                  }
+                  return;
+                }
+              } catch {
+                // Non-JSON or capture coordinator payload handled below
+              }
               captureCoordinatorRef.current?.handleInboundMessage(raw);
             },
             onDataChannelStateChange: (dcState) => {
               captureCoordinatorRef.current?.setDataChannelOpen(dcState === 'open');
+              if (dcState === 'open') {
+                const snap = mediaControllerRef.current?.getSnapshot();
+                if (snap) {
+                  webrtcRef.current?.sendDataChannelMessage(
+                    JSON.stringify({
+                      type: 'duet:media_state',
+                      cameraEnabled: snap.cameraEnabled,
+                      micEnabled: snap.micEnabled,
+                    })
+                  );
+                }
+              }
             },
           },
         });
@@ -1345,8 +1425,15 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         setCameraSnap(nextCamSnap);
         setMediaSnap(nextCamSnap.media);
         await webrtcRef.current?.setVideoTrack(null, null);
+        webrtcRef.current?.sendDataChannelMessage(
+          JSON.stringify({
+            type: 'duet:media_state',
+            cameraEnabled: false,
+            micEnabled: nextCamSnap.media.micEnabled,
+          })
+        );
         if (session.me.mediaConsentGranted) {
-          await syncConsentWithServer({ cameraEnabled: false });
+          void syncConsentWithServer({ cameraEnabled: false }).catch(() => {});
         }
       } else {
         const result = await cameraManagerRef.current.enableCamera(preferredResolution);
@@ -1355,8 +1442,15 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         if (result.ok && result.track) {
           const stream = result.stream as MediaStream | null;
           await webrtcRef.current?.setVideoTrack(result.track as unknown as MediaStreamTrack, stream);
+          webrtcRef.current?.sendDataChannelMessage(
+            JSON.stringify({
+              type: 'duet:media_state',
+              cameraEnabled: true,
+              micEnabled: result.snapshot.media.micEnabled,
+            })
+          );
           if (session.me.mediaConsentGranted) {
-            await syncConsentWithServer({ cameraEnabled: true });
+            void syncConsentWithServer({ cameraEnabled: true }).catch(() => {});
           }
         }
       }
@@ -1401,8 +1495,15 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         const nextSnap = mediaControllerRef.current.disableMicrophone();
         setMediaSnap(nextSnap);
         await webrtcRef.current?.setAudioTrack(null, null);
+        webrtcRef.current?.sendDataChannelMessage(
+          JSON.stringify({
+            type: 'duet:media_state',
+            cameraEnabled: nextSnap.cameraEnabled,
+            micEnabled: false,
+          })
+        );
         if (session.me.mediaConsentGranted) {
-          await syncConsentWithServer({ micEnabled: false });
+          void syncConsentWithServer({ micEnabled: false }).catch(() => {});
         }
       } else {
         const result = await mediaControllerRef.current.enableMicrophone();
@@ -1410,8 +1511,15 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
         if (result.ok && result.track) {
           const stream = mediaControllerRef.current.getAudioStream() as MediaStream | null;
           await webrtcRef.current?.setAudioTrack(result.track as unknown as MediaStreamTrack, stream);
+          webrtcRef.current?.sendDataChannelMessage(
+            JSON.stringify({
+              type: 'duet:media_state',
+              cameraEnabled: result.snapshot.cameraEnabled,
+              micEnabled: true,
+            })
+          );
           if (session.me.mediaConsentGranted) {
-            await syncConsentWithServer({ micEnabled: true });
+            void syncConsentWithServer({ micEnabled: true }).catch(() => {});
           }
         }
       }
@@ -1857,15 +1965,28 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
             ref={remoteVideoRef}
             playsInline
             autoPlay
-            onLoadedData={() => setRemoteVideoReady(true)}
-            onPlaying={() => setRemoteVideoReady(true)}
+            onLoadedData={() => {
+              if (remoteVideoActive) setRemoteVideoReady(true);
+            }}
+            onCanPlay={() => {
+              if (remoteVideoActive) setRemoteVideoReady(true);
+            }}
+            onPlaying={() => {
+              if (remoteVideoActive) setRemoteVideoReady(true);
+            }}
+            onResize={() => {
+              const el = remoteVideoRef.current;
+              if (remoteVideoActive && el && el.videoWidth > 0) {
+                setRemoteVideoReady(true);
+              }
+            }}
             onEmptied={() => setRemoteVideoReady(false)}
             style={{ filter: liveFilterCss }}
             data-testid="dual-remote-video"
             className={
-              remoteVideoTrackCount > 0 && remoteVideoReady
+              remoteVideoActive && remoteVideoReady
                 ? 'w-full h-full object-cover'
-                : remoteVideoTrackCount > 0
+                : remoteVideoActive
                   ? 'absolute inset-0 w-full h-full object-cover opacity-0 pointer-events-none'
                   : 'hidden'
             }
@@ -1873,7 +1994,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
           <LiveCameraEffectCanvas
             videoRef={remoteVideoRef}
             effectId={selectedEffectId}
-            active={remoteVideoTrackCount > 0 && remoteVideoReady}
+            active={remoteVideoActive && remoteVideoReady}
             mirrored={false}
             cssFilter={liveFilterCss}
             maxPreviewWidth={960}
@@ -1898,7 +2019,7 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
             </div>
           ) : null}
 
-          {remoteVideoTrackCount === 0 || !remoteVideoReady ? (
+          {!remoteVideoActive || !remoteVideoReady ? (
             <div className="relative z-15 text-center px-3 py-2.5 rounded-2xl bg-surface/90 backdrop-blur-xs border border-hairline space-y-1.5 max-w-[220px]">
               <div className="flex justify-center">
                 <ProfileAvatar
@@ -1908,7 +2029,9 @@ function ActiveSessionRoomView({ sessionId }: { sessionId: string }) {
               </div>
               <p className="text-xs font-semibold text-ink truncate">
                 {diagnostics.peerConnectionState === 'connected'
-                  ? `${session.peer.profile.displayName}'s camera is off`
+                  ? peerCameraOn
+                    ? `Starting ${session.peer.profile.displayName}'s video...`
+                    : `${session.peer.profile.displayName}'s camera is off`
                   : `Connecting to ${session.peer.profile.displayName}...`}
               </p>
             </div>

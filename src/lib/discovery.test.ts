@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canonicalConnectionPair,
+  compareDiscoveryBySort,
   compareDiscoveryCandidates,
   computeCompatibility,
   decodeDiscoveryCursor,
@@ -109,6 +110,41 @@ test('discovery sorting and cursor pagination remain deterministic without dupli
     ['zara', 'carol']
   );
   assert.equal(decodeDiscoveryCursor('not-valid-base64!'), null);
+
+  const liveCandidates = [
+    {
+      compatibility: { score: 90, sharedInterestIds: ['a', 'b'] },
+      profile: { username: 'older_offline' },
+      isOnlineNow: false,
+      joinedAt: '2025-01-01T00:00:00.000Z',
+    },
+    {
+      compatibility: { score: 40, sharedInterestIds: ['a'] },
+      profile: { username: 'live_member' },
+      isOnlineNow: true,
+      joinedAt: '2025-02-01T00:00:00.000Z',
+    },
+    {
+      compatibility: { score: 60, sharedInterestIds: ['a'] },
+      profile: { username: 'newest_offline' },
+      isOnlineNow: false,
+      joinedAt: '2025-06-01T00:00:00.000Z',
+    },
+  ];
+
+  const byOnline = [...liveCandidates].sort((a, b) => compareDiscoveryBySort(a, b, 'online_first'));
+  assert.equal(byOnline[0].profile.username, 'live_member');
+  assert.equal(byOnline[1].profile.username, 'older_offline');
+
+  const byNewest = [...liveCandidates].sort((a, b) => compareDiscoveryBySort(a, b, 'newest'));
+  assert.equal(byNewest[0].profile.username, 'newest_offline');
+  assert.equal(byNewest[1].profile.username, 'live_member');
+
+  const sortCursor = decodeDiscoveryCursor(
+    encodeDiscoveryCursor(byOnline[0], { sort: 'online_first', nextOffset: 1 })
+  );
+  assert.equal(sortCursor?.m, 'online_first');
+  assert.equal(sortCursor?.o, 1);
 });
 
 test('evaluateRequestTransition enforces sender/recipient roles and valid pending state transitions', () => {

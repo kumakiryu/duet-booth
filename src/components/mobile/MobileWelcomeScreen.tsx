@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Camera, Lock, Moon, Sparkles, Sun } from 'lucide-react';
+import { ArrowRight, Lock, Moon, Sparkles, Sun } from 'lucide-react';
 import { Link, useRouter } from '../../router/RouterProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import { useAuth } from '../../auth/AuthProvider';
+import { BrandLogoMark } from '../layout/BrandLogoMark';
 
 type PreviewPresetId = 'strip' | 'duet' | 'polaroid';
 
@@ -47,12 +48,7 @@ export function MobileWelcomeScreen() {
       {/* Minimal Native Top Row */}
       <header className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span
-            className="w-8 h-8 rounded-xl bg-[#16181D] border border-white/10 inline-flex items-center justify-center text-[#F43F5E]"
-            aria-hidden="true"
-          >
-            <Camera className="w-4 h-4" />
-          </span>
+          <BrandLogoMark size={32} />
           <span className="font-display text-lg font-bold tracking-tight text-white">
             DuetBooth
           </span>

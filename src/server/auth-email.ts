@@ -6,23 +6,55 @@
  * and rewrites Firebase reset links to duet-booth's own `/auth/action` page.
  */
 
+import nodemailer from 'nodemailer';
+
 export const BRAND_NAME = 'duet-booth';
 export const RESET_ACTION_PATH = '/auth/action';
 
 const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const SAFE_SMTP_HOST_RE = /^[a-z0-9.-]+$/i;
+
+export type EmailProvider = 'smtp' | 'brevo' | 'resend' | 'none';
+
+export interface SmtpTransportConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+}
 
 export interface EmailSenderConfig {
   configured: boolean;
-  provider: 'resend' | 'none';
+  provider: EmailProvider;
   apiKey: string;
   from: string;
   replyTo?: string;
+  smtp?: SmtpTransportConfig;
 }
 
 export interface RenderedAuthEmail {
   subject: string;
   html: string;
   text: string;
+}
+
+export interface SmtpMailMessage {
+  from: string;
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  replyTo?: string;
+}
+
+export interface SmtpTransportLike {
+  sendMail: (mail: SmtpMailMessage) => Promise<unknown>;
+  close?: () => void;
+}
+
+function stripHeaderNewlines(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
 }
 
 export function escapeHtml(input: string): string {
@@ -36,7 +68,7 @@ export function escapeHtml(input: string): string {
 
 export function isValidEmailAddress(email: string): boolean {
   const trimmed = email.trim();
-  if (!trimmed || trimmed.length > 254) return false;
+  if (!trimmed || trimmed.length > 254 || /[\r\n]/.test(trimmed)) return false;
   return SIMPLE_EMAIL_RE.test(trimmed);
 }
 
@@ -45,7 +77,7 @@ export function isValidEmailAddress(email: string): boolean {
  * unless the caller explicitly provided a formatted `"Name <addr@domain>"` value.
  */
 export function formatBrandedFromHeader(rawFrom: string, brandName = BRAND_NAME): string {
-  const trimmed = rawFrom.trim();
+  const trimmed = stripHeaderNewlines(rawFrom);
   if (!trimmed) return '';
   if (trimmed.includes('<') && trimmed.includes('>')) {
     return trimmed;
@@ -53,29 +85,161 @@ export function formatBrandedFromHeader(rawFrom: string, brandName = BRAND_NAME)
   return `${brandName} <${trimmed}>`;
 }
 
-export function resolveEmailSenderConfig(
-  env: Record<string, string | undefined> = process.env
-): EmailSenderConfig {
-  const apiKey = (env.RESEND_API_KEY ?? '').trim();
-  const rawFrom = (env.EMAIL_FROM ?? '').trim();
-  const rawReplyTo = (env.EMAIL_REPLY_TO ?? '').trim();
-
-  if (!apiKey || !rawFrom) {
-    return {
-      configured: false,
-      provider: 'none',
-      apiKey: '',
-      from: '',
-    };
+/**
+ * Extracts display name and email address from either `"Name <addr@domain>"` or `"addr@domain"`.
+ */
+export function parseSenderAddress(
+  rawFrom: string,
+  defaultName = BRAND_NAME
+): { name: string; email: string } {
+  const cleaned = stripHeaderNewlines(rawFrom);
+  const angleMatch = cleaned.match(/^(.*?)\s*<([^<>]+)>$/);
+  if (angleMatch) {
+    const name = angleMatch[1].trim().replace(/^["']|["']$/g, '') || defaultName;
+    const email = angleMatch[2].trim();
+    return { name, email };
   }
+  return { name: defaultName, email: cleaned };
+}
+
+function isResendSandboxAddress(rawFrom: string): boolean {
+  const { email } = parseSenderAddress(rawFrom);
+  return email.toLowerCase().endsWith('@resend.dev');
+}
+
+function isGmailAddress(email: string): boolean {
+  const lower = email.trim().toLowerCase();
+  return lower.endsWith('@gmail.com') || lower.endsWith('@googlemail.com');
+}
+
+function resolveSmtpSenderConfig(
+  env: Record<string, string | undefined>,
+  replyTo?: string
+): EmailSenderConfig | null {
+  const user = stripHeaderNewlines(env.SMTP_USER ?? '');
+  const rawPass = (env.SMTP_PASS ?? '').trim();
+  if (!user || !rawPass) return null;
+
+  const explicitHost = stripHeaderNewlines(env.SMTP_HOST ?? '');
+  const gmailInferred = !explicitHost && isGmailAddress(user);
+  const host = explicitHost || (gmailInferred ? 'smtp.gmail.com' : '');
+  if (!host || !SAFE_SMTP_HOST_RE.test(host)) return null;
+
+  const isGmailHost = host.toLowerCase() === 'smtp.gmail.com' || gmailInferred;
+  // Google displays 16-char App Passwords with spaces ("abcd efgh ijkl mnop"); strip whitespace automatically.
+  const pass = isGmailHost ? rawPass.replace(/\s+/g, '') : rawPass;
+  if (!pass) return null;
+
+  const rawPort = (env.SMTP_PORT ?? '').trim();
+  const parsedPort = rawPort ? Number.parseInt(rawPort, 10) : Number.NaN;
+  const rawSecure = (env.SMTP_SECURE ?? '').trim().toLowerCase();
+
+  let port: number;
+  if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) {
+    port = parsedPort;
+  } else if (rawSecure === 'true' || isGmailHost) {
+    port = 465;
+  } else {
+    port = 587;
+  }
+
+  const secure =
+    rawSecure === 'true' ? true : rawSecure === 'false' ? false : port === 465;
+
+  const rawFrom = stripHeaderNewlines(env.SMTP_FROM ?? env.EMAIL_FROM ?? '');
+  const parsedFrom = rawFrom ? parseSenderAddress(rawFrom) : null;
+  const useRawFrom =
+    Boolean(parsedFrom && isValidEmailAddress(parsedFrom.email)) &&
+    !isResendSandboxAddress(rawFrom);
+
+  let from = '';
+  if (useRawFrom) {
+    from = formatBrandedFromHeader(rawFrom);
+  } else if (isValidEmailAddress(user)) {
+    from = formatBrandedFromHeader(user);
+  } else {
+    return null;
+  }
+
+  return {
+    configured: true,
+    provider: 'smtp',
+    apiKey: '',
+    from,
+    ...(replyTo ? { replyTo } : {}),
+    smtp: { host, port, secure, user, pass },
+  };
+}
+
+function resolveBrevoSenderConfig(
+  env: Record<string, string | undefined>,
+  replyTo?: string
+): EmailSenderConfig | null {
+  const apiKey = (env.BREVO_API_KEY ?? '').trim();
+  if (!apiKey) return null;
+
+  const rawFrom = stripHeaderNewlines(env.BREVO_FROM ?? env.EMAIL_FROM ?? '');
+  if (!rawFrom || isResendSandboxAddress(rawFrom)) return null;
+
+  const parsed = parseSenderAddress(rawFrom);
+  if (!isValidEmailAddress(parsed.email)) return null;
+
+  return {
+    configured: true,
+    provider: 'brevo',
+    apiKey,
+    from: formatBrandedFromHeader(rawFrom),
+    ...(replyTo ? { replyTo } : {}),
+  };
+}
+
+function resolveResendSenderConfig(
+  env: Record<string, string | undefined>,
+  replyTo?: string
+): EmailSenderConfig | null {
+  const apiKey = (env.RESEND_API_KEY ?? '').trim();
+  const rawFrom = stripHeaderNewlines(env.EMAIL_FROM ?? '');
+  if (!apiKey || !rawFrom) return null;
 
   return {
     configured: true,
     provider: 'resend',
     apiKey,
     from: formatBrandedFromHeader(rawFrom),
-    ...(rawReplyTo && isValidEmailAddress(rawReplyTo) ? { replyTo: rawReplyTo } : {}),
+    ...(replyTo ? { replyTo } : {}),
   };
+}
+
+export function resolveEmailSenderConfig(
+  env: Record<string, string | undefined> = process.env
+): EmailSenderConfig {
+  const rawReplyTo = stripHeaderNewlines(env.EMAIL_REPLY_TO ?? '');
+  const replyTo = rawReplyTo && isValidEmailAddress(rawReplyTo) ? rawReplyTo : undefined;
+  const preferredProvider = (env.EMAIL_PROVIDER ?? '').trim().toLowerCase();
+
+  const unconfigured: EmailSenderConfig = {
+    configured: false,
+    provider: 'none',
+    apiKey: '',
+    from: '',
+  };
+
+  if (preferredProvider === 'smtp') {
+    return resolveSmtpSenderConfig(env, replyTo) ?? unconfigured;
+  }
+  if (preferredProvider === 'brevo') {
+    return resolveBrevoSenderConfig(env, replyTo) ?? unconfigured;
+  }
+  if (preferredProvider === 'resend') {
+    return resolveResendSenderConfig(env, replyTo) ?? unconfigured;
+  }
+
+  return (
+    resolveSmtpSenderConfig(env, replyTo) ??
+    resolveBrevoSenderConfig(env, replyTo) ??
+    resolveResendSenderConfig(env, replyTo) ??
+    unconfigured
+  );
 }
 
 /**
@@ -329,36 +493,137 @@ export async function sendBrandedPasswordResetEmail(options: {
   actionUrl: string;
   config: EmailSenderConfig;
   fetchImpl?: typeof fetch;
+  smtpTransportImpl?: SmtpTransportLike;
 }): Promise<void> {
-  if (!options.config.configured || options.config.provider !== 'resend') {
+  if (!options.config.configured || options.config.provider === 'none') {
     throw new Error('Branded transactional email sender is not configured.');
   }
 
+  const safeToEmail = stripHeaderNewlines(options.toEmail);
+  if (!isValidEmailAddress(safeToEmail)) {
+    throw new Error('Invalid recipient email address.');
+  }
+
   const rendered = buildPasswordResetEmail({ actionUrl: options.actionUrl });
+
+  if (options.config.provider === 'smtp') {
+    const smtp = options.config.smtp;
+    if (!smtp) {
+      throw new Error('SMTP transport configuration is missing.');
+    }
+
+    const ownedTransport = !options.smtpTransportImpl;
+    const transport: SmtpTransportLike =
+      options.smtpTransportImpl ??
+      nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.secure,
+        auth: {
+          user: smtp.user,
+          pass: smtp.pass,
+        },
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
+      });
+
+    try {
+      await transport.sendMail({
+        from: stripHeaderNewlines(options.config.from),
+        to: safeToEmail,
+        subject: stripHeaderNewlines(rendered.subject),
+        html: rendered.html,
+        text: rendered.text,
+        ...(options.config.replyTo ? { replyTo: stripHeaderNewlines(options.config.replyTo) } : {}),
+      });
+      return;
+    } catch (error) {
+      const code =
+        typeof (error as { code?: unknown } | null)?.code === 'string'
+          ? (error as { code: string }).code
+          : '';
+      const responseCode =
+        typeof (error as { responseCode?: unknown } | null)?.responseCode === 'number'
+          ? String((error as { responseCode: number }).responseCode)
+          : '';
+      const detail = [code, responseCode].filter(Boolean).join(' / ') || 'transport_error';
+      throw new Error(`SMTP email delivery failed (${detail}).`);
+    } finally {
+      if (ownedTransport) {
+        transport.close?.();
+      }
+    }
+  }
+
   const fetchFn = options.fetchImpl ?? fetch;
 
-  const payload: Record<string, unknown> = {
-    from: options.config.from,
-    to: [options.toEmail],
-    subject: rendered.subject,
-    html: rendered.html,
-    text: rendered.text,
-  };
-  if (options.config.replyTo) {
-    payload.reply_to = options.config.replyTo;
+  if (options.config.provider === 'brevo') {
+    const sender = parseSenderAddress(options.config.from);
+    const payload: Record<string, unknown> = {
+      sender: {
+        name: sender.name,
+        email: sender.email,
+      },
+      to: [{ email: safeToEmail }],
+      subject: rendered.subject,
+      htmlContent: rendered.html,
+      textContent: rendered.text,
+    };
+    if (options.config.replyTo) {
+      payload.replyTo = { email: stripHeaderNewlines(options.config.replyTo) };
+    }
+
+    const response = await fetchFn('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': options.config.apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12_000),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      throw new Error(
+        `Brevo email delivery failed (${response.status}): ${errorText.slice(0, 200)}`
+      );
+    }
+    return;
   }
 
-  const response = await fetchFn('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${options.config.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
+  if (options.config.provider === 'resend') {
+    const payload: Record<string, unknown> = {
+      from: stripHeaderNewlines(options.config.from),
+      to: [safeToEmail],
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+    };
+    if (options.config.replyTo) {
+      payload.reply_to = stripHeaderNewlines(options.config.replyTo);
+    }
 
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => '');
-    throw new Error(`Transactional email delivery failed (${response.status}): ${errorText.slice(0, 200)}`);
+    const response = await fetchFn('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${options.config.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12_000),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      throw new Error(
+        `Transactional email delivery failed (${response.status}): ${errorText.slice(0, 200)}`
+      );
+    }
+    return;
   }
+
+  throw new Error('Branded transactional email sender is not configured.');
 }

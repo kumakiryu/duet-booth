@@ -12,6 +12,7 @@ import {
   sanitizeErrorForLog,
 } from './src/lib/production-readiness.ts';
 import { mountApiRoutes } from './src/server/app.ts';
+import { resolveEmailSenderConfig } from './src/server/auth-email.ts';
 import {
   createMediaStorageAdapter,
   validateStorageStartupConfig,
@@ -127,6 +128,11 @@ async function startServer() {
       `[DuetBooth Storage] Provider="${health.provider}" configured=${health.configured} (${health.notice})`
     );
   }
+
+  const authEmailConfig = resolveEmailSenderConfig(process.env);
+  console.log(
+    `[DuetBooth Auth Email] Provider="${authEmailConfig.provider}" configured=${authEmailConfig.configured}`
+  );
 
   const signaling = new SignalingGateway({
     verifyToken,

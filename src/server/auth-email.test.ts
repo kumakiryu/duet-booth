@@ -7,15 +7,18 @@ import {
   buildBrandedResetActionUrl,
   buildPasswordResetEmail,
   formatBrandedFromHeader,
+  parseSenderAddress,
   resolveEmailSenderConfig,
   resolveSafeAppOrigin,
+  sendBrandedPasswordResetEmail,
+  type SmtpMailMessage,
 } from './auth-email.ts';
 import { mountApiRoutes } from './app.ts';
 import { SlidingWindowRateLimiter } from '../lib/session.ts';
 
 test('buildBrandedResetActionUrl rewrites Firebase action links to duet-booth /auth/action', () => {
   const firebaseLink =
-    'https://oval-graph-w40px.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc_123-XYZ&apiKey=testKey&lang=en';
+    'https://duet-booth.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc_123-XYZ&apiKey=testKey&lang=en';
   const rewritten = buildBrandedResetActionUrl(firebaseLink, 'https://duet-booth.app');
   const parsed = new URL(rewritten);
 
@@ -24,7 +27,7 @@ test('buildBrandedResetActionUrl rewrites Firebase action links to duet-booth /a
   assert.equal(parsed.searchParams.get('mode'), 'resetPassword');
   assert.equal(parsed.searchParams.get('oobCode'), 'abc_123-XYZ');
   assert.equal(parsed.searchParams.get('lang'), 'en');
-  assert.equal(rewritten.includes('oval-graph-w40px'), false);
+  assert.equal(rewritten.includes('firebaseapp.com'), false);
   assert.equal(rewritten.includes('apiKey'), false);
 });
 
@@ -42,7 +45,7 @@ test('buildPasswordResetEmail brands as duet-booth and never exposes personal em
   assert.equal(rendered.text.includes('gmail.com'), false);
 });
 
-test('formatBrandedFromHeader wraps raw address with duet-booth display name', () => {
+test('formatBrandedFromHeader and parseSenderAddress handle raw and formatted senders cleanly', () => {
   assert.equal(
     formatBrandedFromHeader('noreply@duet-booth.app'),
     'duet-booth <noreply@duet-booth.app>'
@@ -51,6 +54,108 @@ test('formatBrandedFromHeader wraps raw address with duet-booth display name', (
     formatBrandedFromHeader('duet-booth <security@duet-booth.app>'),
     'duet-booth <security@duet-booth.app>'
   );
+  assert.deepEqual(parseSenderAddress('duet-booth <hello@duet-booth.app>'), {
+    name: 'duet-booth',
+    email: 'hello@duet-booth.app',
+  });
+  assert.deepEqual(parseSenderAddress('duetbooth.app@gmail.com'), {
+    name: 'duet-booth',
+    email: 'duetbooth.app@gmail.com',
+  });
+});
+
+test('resolveEmailSenderConfig auto-configures Gmail SMTP, strips App Password spaces, and overrides Resend sandbox defaults', () => {
+  const smtpConfig = resolveEmailSenderConfig({
+    SMTP_USER: 'duetbooth.app@gmail.com',
+    SMTP_PASS: 'abcd efgh ijkl mnop',
+    RESEND_API_KEY: 're_old_key',
+    EMAIL_FROM: 'duet-booth <onboarding@resend.dev>',
+  });
+
+  assert.equal(smtpConfig.configured, true);
+  assert.equal(smtpConfig.provider, 'smtp');
+  assert.equal(smtpConfig.from, 'duet-booth <duetbooth.app@gmail.com>');
+  assert.deepEqual(smtpConfig.smtp, {
+    host: 'smtp.gmail.com',
+    port: 465,
+    secure: true,
+    user: 'duetbooth.app@gmail.com',
+    pass: 'abcdefghijklmnop',
+  });
+});
+
+test('resolveEmailSenderConfig supports Brevo HTTP API and explicit EMAIL_PROVIDER overrides', () => {
+  const brevoConfig = resolveEmailSenderConfig({
+    BREVO_API_KEY: 'xkeysib-test-123',
+    EMAIL_FROM: 'duetbooth.app@gmail.com',
+    RESEND_API_KEY: 're_test_123',
+  });
+
+  assert.equal(brevoConfig.configured, true);
+  assert.equal(brevoConfig.provider, 'brevo');
+  assert.equal(brevoConfig.from, 'duet-booth <duetbooth.app@gmail.com>');
+
+  const forcedResend = resolveEmailSenderConfig({
+    EMAIL_PROVIDER: 'resend',
+    BREVO_API_KEY: 'xkeysib-test-123',
+    RESEND_API_KEY: 're_test_123',
+    EMAIL_FROM: 'noreply@duet-booth.app',
+  });
+  assert.equal(forcedResend.configured, true);
+  assert.equal(forcedResend.provider, 'resend');
+});
+
+test('sendBrandedPasswordResetEmail delivers via SMTP transport and Brevo HTTP API', async () => {
+  const smtpMessages: SmtpMailMessage[] = [];
+  const smtpConfig = resolveEmailSenderConfig({
+    SMTP_USER: 'duetbooth.app@gmail.com',
+    SMTP_PASS: 'aaaa bbbb cccc dddd',
+    EMAIL_REPLY_TO: 'support@duet-booth.app',
+  });
+
+  await sendBrandedPasswordResetEmail({
+    toEmail: 'member@example.com',
+    actionUrl: 'https://duet-booth.vercel.app/auth/action?mode=resetPassword&oobCode=SMTP_CODE',
+    config: smtpConfig,
+    smtpTransportImpl: {
+      sendMail: async (mail) => {
+        smtpMessages.push(mail);
+      },
+    },
+  });
+
+  assert.equal(smtpMessages.length, 1);
+  assert.equal(smtpMessages[0].from, 'duet-booth <duetbooth.app@gmail.com>');
+  assert.equal(smtpMessages[0].to, 'member@example.com');
+  assert.equal(smtpMessages[0].replyTo, 'support@duet-booth.app');
+  assert.ok(smtpMessages[0].html.includes('https://duet-booth.vercel.app/auth/action?mode=resetPassword&amp;oobCode=SMTP_CODE'));
+
+  const brevoCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+  const brevoConfig = resolveEmailSenderConfig({
+    BREVO_API_KEY: 'xkeysib-secret',
+    BREVO_FROM: 'duet-booth <hello@example.com>',
+  });
+
+  await sendBrandedPasswordResetEmail({
+    toEmail: 'member@example.com',
+    actionUrl: 'https://duet-booth.vercel.app/auth/action?mode=resetPassword&oobCode=BREVO_CODE',
+    config: brevoConfig,
+    fetchImpl: (async (url: string | URL, init?: RequestInit) => {
+      brevoCalls.push({
+        url: String(url),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify({ messageId: '<msg-1>' }), { status: 201 });
+    }) as typeof fetch,
+  });
+
+  assert.equal(brevoCalls.length, 1);
+  assert.equal(brevoCalls[0].url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(brevoCalls[0].headers['api-key'], 'xkeysib-secret');
+  assert.deepEqual(brevoCalls[0].body.sender, { name: 'duet-booth', email: 'hello@example.com' });
+  assert.deepEqual(brevoCalls[0].body.to, [{ email: 'member@example.com' }]);
+  assert.ok(String(brevoCalls[0].body.htmlContent).includes('BREVO_CODE'));
 });
 
 test('resolveSafeAppOrigin prefers allowlisted APP_URL over spoofed Host/Origin headers', () => {
@@ -67,6 +172,7 @@ test('resolveSafeAppOrigin prefers allowlisted APP_URL over spoofed Host/Origin 
     EMAIL_FROM: 'noreply@duet-booth.app',
   });
   assert.equal(sender.configured, true);
+  assert.equal(sender.provider, 'resend');
   assert.equal(sender.from, 'duet-booth <noreply@duet-booth.app>');
   assert.equal(sender.replyTo, undefined);
 });
@@ -77,7 +183,7 @@ async function startTestApp(options: {
   sendPasswordResetEmail?: (args: {
     toEmail: string;
     actionUrl: string;
-    config: { from: string };
+    config: { from: string; provider: string };
   }) => Promise<void>;
   rateLimitMax?: number;
 }) {
@@ -103,12 +209,12 @@ async function startTestApp(options: {
 }
 
 test('POST /api/auth/password-reset sends branded email, prevents enumeration, and enforces rate limits', async () => {
-  const sent: Array<{ toEmail: string; actionUrl: string; from: string }> = [];
+  const sent: Array<{ toEmail: string; actionUrl: string; from: string; provider: string }> = [];
   const srv = await startTestApp({
     emailEnv: {
       APP_URL: 'https://duet-booth.app',
-      RESEND_API_KEY: 're_test_secret',
-      EMAIL_FROM: 'noreply@duet-booth.app',
+      SMTP_USER: 'duetbooth.app@gmail.com',
+      SMTP_PASS: 'aaaa bbbb cccc dddd',
     },
     generatePasswordResetLink: async (email) => {
       if (email === 'missing@example.com') {
@@ -116,10 +222,10 @@ test('POST /api/auth/password-reset sends branded email, prevents enumeration, a
         err.code = 'auth/user-not-found';
         throw err;
       }
-      return 'https://oval-graph-w40px.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=LIVE_CODE_99';
+      return 'https://duet-booth.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=LIVE_CODE_99';
     },
     sendPasswordResetEmail: async ({ toEmail, actionUrl, config }) => {
-      sent.push({ toEmail, actionUrl, from: config.from });
+      sent.push({ toEmail, actionUrl, from: config.from, provider: config.provider });
     },
     rateLimitMax: 2,
   });
@@ -133,7 +239,7 @@ test('POST /api/auth/password-reset sends branded email, prevents enumeration, a
     });
     assert.equal(badRes.status, 400);
 
-    // 2. Sends branded email for existing account
+    // 2. Sends branded email for existing account via SMTP
     const okRes = await fetch(`${srv.baseUrl}/api/auth/password-reset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -144,7 +250,8 @@ test('POST /api/auth/password-reset sends branded email, prevents enumeration, a
     assert.equal(okJson.ok, true);
     assert.equal(okJson.delivery, 'custom_branded');
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].from, 'duet-booth <noreply@duet-booth.app>');
+    assert.equal(sent[0].provider, 'smtp');
+    assert.equal(sent[0].from, 'duet-booth <duetbooth.app@gmail.com>');
     assert.equal(
       sent[0].actionUrl,
       'https://duet-booth.app/auth/action?mode=resetPassword&oobCode=LIVE_CODE_99'
@@ -175,10 +282,10 @@ test('POST /api/auth/password-reset sends branded email, prevents enumeration, a
   }
 });
 
-test('POST /api/auth/password-reset gracefully signals fallback_client when RESEND_API_KEY is unset', async () => {
-  const srv = await startTestApp({ emailEnv: {} });
+test('POST /api/auth/password-reset falls back to fallback_client when provider delivery fails or is unset', async () => {
+  const srvUnset = await startTestApp({ emailEnv: {} });
   try {
-    const res = await fetch(`${srv.baseUrl}/api/auth/password-reset`, {
+    const res = await fetch(`${srvUnset.baseUrl}/api/auth/password-reset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'member@example.com' }),
@@ -188,6 +295,32 @@ test('POST /api/auth/password-reset gracefully signals fallback_client when RESE
     assert.equal(json.ok, true);
     assert.equal(json.delivery, 'fallback_client');
   } finally {
-    await srv.close();
+    await srvUnset.close();
+  }
+
+  const srvFailing = await startTestApp({
+    emailEnv: {
+      APP_URL: 'https://duet-booth.app',
+      RESEND_API_KEY: 're_test_key',
+      EMAIL_FROM: 'duet-booth <onboarding@resend.dev>',
+    },
+    generatePasswordResetLink: async () =>
+      'https://duet-booth.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=FAIL_CODE',
+    sendPasswordResetEmail: async () => {
+      throw new Error('Transactional email delivery failed (403): domain not verified');
+    },
+  });
+  try {
+    const res = await fetch(`${srvFailing.baseUrl}/api/auth/password-reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'member@example.com' }),
+    });
+    assert.equal(res.status, 200);
+    const json = (await res.json()) as { ok: boolean; delivery: string };
+    assert.equal(json.ok, true);
+    assert.equal(json.delivery, 'fallback_client');
+  } finally {
+    await srvFailing.close();
   }
 });

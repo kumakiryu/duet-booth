@@ -144,6 +144,12 @@ export function computeCompatibility(
   };
 }
 
+export const VALID_DISCOVERY_SCOPES = ['all', 'online', 'not_connected', 'connected'] as const;
+export type DiscoveryScope = (typeof VALID_DISCOVERY_SCOPES)[number];
+
+export const VALID_DISCOVERY_SORTS = ['best_match', 'online_first', 'newest'] as const;
+export type DiscoverySort = (typeof VALID_DISCOVERY_SORTS)[number];
+
 export interface SortableDiscoveryItem {
   compatibility: {
     score: number;
@@ -152,12 +158,16 @@ export interface SortableDiscoveryItem {
   profile: {
     username: string;
   };
+  isOnlineNow?: boolean;
+  joinedAt?: string;
 }
 
 export interface DiscoveryCursor {
   s: number; // compatibility score
   c: number; // shared interest count
   u: string; // normalized username
+  o?: number; // optional offset for non-default sort modes
+  m?: DiscoverySort; // sort mode when cursor was issued
 }
 
 export function compareDiscoveryCandidates(
@@ -175,12 +185,41 @@ export function compareDiscoveryCandidates(
   return a.profile.username.localeCompare(b.profile.username);
 }
 
-export function encodeDiscoveryCursor(item: SortableDiscoveryItem): string {
+export function compareDiscoveryBySort(
+  a: SortableDiscoveryItem,
+  b: SortableDiscoveryItem,
+  sort: DiscoverySort = 'best_match'
+): number {
+  if (sort === 'online_first') {
+    const aOnline = a.isOnlineNow ? 1 : 0;
+    const bOnline = b.isOnlineNow ? 1 : 0;
+    if (bOnline !== aOnline) return bOnline - aOnline;
+    return compareDiscoveryCandidates(a, b);
+  }
+  if (sort === 'newest') {
+    const aTime = a.joinedAt ? Date.parse(a.joinedAt) : 0;
+    const bTime = b.joinedAt ? Date.parse(b.joinedAt) : 0;
+    const safeA = Number.isFinite(aTime) ? aTime : 0;
+    const safeB = Number.isFinite(bTime) ? bTime : 0;
+    if (safeB !== safeA) return safeB - safeA;
+    return compareDiscoveryCandidates(a, b);
+  }
+  return compareDiscoveryCandidates(a, b);
+}
+
+export function encodeDiscoveryCursor(
+  item: SortableDiscoveryItem,
+  options?: { sort?: DiscoverySort; nextOffset?: number }
+): string {
   const payload: DiscoveryCursor = {
     s: item.compatibility.score,
     c: item.compatibility.sharedInterestIds.length,
     u: item.profile.username,
   };
+  if (options?.sort && options.sort !== 'best_match' && typeof options.nextOffset === 'number') {
+    payload.m = options.sort;
+    payload.o = options.nextOffset;
+  }
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
@@ -198,7 +237,18 @@ export function decodeDiscoveryCursor(raw: unknown): DiscoveryCursor | null {
       parsed.u.length >= 3 &&
       parsed.u.length <= 24
     ) {
-      return { s: parsed.s, c: parsed.c, u: parsed.u };
+      const cursor: DiscoveryCursor = { s: parsed.s, c: parsed.c, u: parsed.u };
+      if (
+        typeof parsed.o === 'number' &&
+        Number.isInteger(parsed.o) &&
+        parsed.o >= 0 &&
+        typeof parsed.m === 'string' &&
+        (VALID_DISCOVERY_SORTS as readonly string[]).includes(parsed.m)
+      ) {
+        cursor.o = parsed.o;
+        cursor.m = parsed.m as DiscoverySort;
+      }
+      return cursor;
     }
     return null;
   } catch {

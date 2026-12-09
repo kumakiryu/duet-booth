@@ -1312,6 +1312,14 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
       const boothMode = typeof req.query.boothMode === 'string' ? req.query.boothMode : undefined;
       const intent = typeof req.query.intent === 'string' ? req.query.intent : undefined;
       const onlyShared = req.query.onlyShared === 'true' || req.query.onlyShared === '1';
+      const rawScope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+      const scope =
+        rawScope === 'online' || rawScope === 'not_connected' || rawScope === 'connected'
+          ? rawScope
+          : 'all';
+      const rawSort = typeof req.query.sort === 'string' ? req.query.sort.trim() : '';
+      const sort =
+        rawSort === 'online_first' || rawSort === 'newest' ? rawSort : 'best_match';
       const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
       const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
       const limit =
@@ -1324,6 +1332,9 @@ export function mountApiRoutes(app: Express, deps: ApiAppDependencies) {
         boothMode,
         intent,
         onlyShared,
+        scope,
+        sort,
+        onlineUserIds: deps.signaling?.getOnlineUserIds(),
         limit,
         cursor,
       });

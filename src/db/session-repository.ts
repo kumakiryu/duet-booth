@@ -208,16 +208,27 @@ async function fetchPublicProfileMap(userIds: string[]) {
   return map;
 }
 
+let lastSessionExpirationSweepMs = 0;
+const SESSION_EXPIRATION_THROTTLE_MS = 10_000;
+
 /**
  * Automatically expires timed-out pending invitations (60s TTL) and over-duration active sessions.
  * Returns IDs of expired sessions so live WebSocket rooms can be notified.
  */
 export async function expireStaleSessionsAndInvitations(
-  now = new Date(),
-  options?: { backgroundSweep?: boolean }
+  customNow?: Date,
+  options?: { backgroundSweep?: boolean; throttled?: boolean }
 ): Promise<
   Array<{ sessionId: string; initiatorId: string; inviteeId: string; reason: string }>
 > {
+  const nowMs = Date.now();
+  const shouldThrottle = Boolean(options?.throttled) && !customNow && !options?.backgroundSweep;
+  if (shouldThrottle && nowMs - lastSessionExpirationSweepMs < SESSION_EXPIRATION_THROTTLE_MS) {
+    return [];
+  }
+  const now = customNow ?? new Date(nowMs);
+  lastSessionExpirationSweepMs = nowMs;
+
   try {
     return await withDbRetry(async () => {
       const expiredNotifications: Array<{
@@ -793,7 +804,7 @@ export async function getSessionDetailForUser(
       throw new DomainError(404, 'SESSION_NOT_FOUND', 'Session not found.');
     }
 
-    await expireStaleSessionsAndInvitations();
+    await expireStaleSessionsAndInvitations(undefined, { throttled: true });
 
     const [sess] = await db
       .select()
@@ -809,25 +820,21 @@ export async function getSessionDetailForUser(
       throw new DomainError(403, 'NOT_SESSION_PARTICIPANT', 'You are not authorized to access this session.');
     }
 
-    const [inv] = await db
-      .select({ note: sessionInvitations.note })
-      .from(sessionInvitations)
-      .where(eq(sessionInvitations.sessionId, sess.id))
-      .limit(1);
-
-    const participantRows = await db
-      .select()
-      .from(sessionParticipants)
-      .where(eq(sessionParticipants.sessionId, sess.id));
-
-    const eventRows = await db
-      .select()
-      .from(sessionEvents)
-      .where(eq(sessionEvents.sessionId, sess.id))
-      .orderBy(desc(sessionEvents.createdAt))
-      .limit(20);
-
-    const profileMap = await fetchPublicProfileMap([sess.initiatorId, sess.inviteeId]);
+    const [[inv], participantRows, eventRows, profileMap] = await Promise.all([
+      db
+        .select({ note: sessionInvitations.note })
+        .from(sessionInvitations)
+        .where(eq(sessionInvitations.sessionId, sess.id))
+        .limit(1),
+      db.select().from(sessionParticipants).where(eq(sessionParticipants.sessionId, sess.id)),
+      db
+        .select()
+        .from(sessionEvents)
+        .where(eq(sessionEvents.sessionId, sess.id))
+        .orderBy(desc(sessionEvents.createdAt))
+        .limit(20),
+      fetchPublicProfileMap([sess.initiatorId, sess.inviteeId]),
+    ]);
 
     const fallbackProfile = (uid: string): PublicProfileProjection => ({
       username: uid.slice(0, 8),
@@ -901,6 +908,36 @@ export async function getSessionDetailForUser(
   } catch (error) {
     wrapSessionDbError('Failed to load session detail:', error);
   }
+}
+
+/**
+ * Builds perspective-specific SessionDetailView payloads for both participants from a single DB query batch.
+ */
+export async function getSessionDetailsForBothParticipants(
+  sessionId: string
+): Promise<Map<string, SessionDetailView>> {
+  const result = new Map<string, SessionDetailView>();
+  if (!UUID_RE.test(sessionId.trim())) {
+    return result;
+  }
+
+  const [sess] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.id, sessionId.trim()))
+    .limit(1);
+
+  if (!sess) return result;
+
+  const firstView = await getSessionDetailForUser(sess.initiatorId, sess.id);
+  result.set(sess.initiatorId, firstView);
+  result.set(sess.inviteeId, {
+    ...firstView,
+    myRole: firstView.peer.role,
+    me: firstView.peer,
+    peer: firstView.me,
+  });
+  return result;
 }
 
 export async function listUserSessionsAndInvitations(userId: string): Promise<{
@@ -1039,7 +1076,7 @@ export async function joinSessionAsParticipant(
       throw new DomainError(404, 'SESSION_NOT_FOUND', 'Session not found.');
     }
 
-    await expireStaleSessionsAndInvitations();
+    await expireStaleSessionsAndInvitations(undefined, { throttled: true });
 
     const [lookup] = await db
       .select({
@@ -1204,7 +1241,7 @@ export async function updateParticipantMediaAndConsent(
       throw new DomainError(404, 'SESSION_NOT_FOUND', 'Session not found.');
     }
 
-    await expireStaleSessionsAndInvitations();
+    await expireStaleSessionsAndInvitations(undefined, { throttled: true });
 
     const [lookup] = await db
       .select({

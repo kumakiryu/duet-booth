@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Ban,
+  Camera,
   Check,
   Clock,
   Compass,
   Flag,
+  MessageCircle,
   RefreshCw,
   Search,
   Shuffle,
@@ -42,7 +44,9 @@ import {
   SendRequestModal,
   formatAvailabilityLabel,
 } from '../components/social/ProfileDetailModal';
+import { SessionInviteModal } from '../components/session/SessionInviteModal';
 import type { DiscoveryCardData } from '../components/social/types';
+import type { DiscoveryScope, DiscoverySort } from '../lib/discovery';
 import { buildUserProfilePath } from '../lib/profile-view';
 import {
   fetchCachedQuery,
@@ -54,7 +58,22 @@ interface DiscoverResponse {
   items: DiscoveryCardData[];
   nextCursor: string | null;
   totalMatching: number;
+  totalOnline?: number;
+  totalAppMembers?: number;
 }
+
+const SCOPE_OPTIONS: readonly { id: DiscoveryScope; label: string }[] = [
+  { id: 'all', label: 'Everyone' },
+  { id: 'online', label: 'Online Now' },
+  { id: 'not_connected', label: 'New People' },
+  { id: 'connected', label: 'Connected' },
+];
+
+const SORT_OPTIONS: readonly { value: DiscoverySort; label: string }[] = [
+  { value: 'best_match', label: 'Best Match' },
+  { value: 'online_first', label: 'Online First' },
+  { value: 'newest', label: 'Newest Members' },
+];
 
 type CategoryFilter =
   | 'all'
@@ -86,9 +105,11 @@ export function DiscoverPage() {
   const uid = firebaseUser?.uid ?? null;
   const initialCached = getCachedQuery<DiscoverResponse>(
     uid,
-    `/api/discover?limit=${DISCOVER_PAGE_SIZE}`
+    `/api/discover?sort=online_first&limit=${DISCOVER_PAGE_SIZE}`
   );
 
+  const [scope, setScope] = useState<DiscoveryScope>('all');
+  const [sort, setSort] = useState<DiscoverySort>('online_first');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -99,6 +120,8 @@ export function DiscoverPage() {
 
   const [items, setItems] = useState<DiscoveryCardData[]>(() => initialCached?.items ?? []);
   const [totalMatching, setTotalMatching] = useState(() => initialCached?.totalMatching ?? 0);
+  const [totalOnline, setTotalOnline] = useState(() => initialCached?.totalOnline ?? 0);
+  const [totalAppMembers, setTotalAppMembers] = useState(() => initialCached?.totalAppMembers ?? 0);
   const [nextCursor, setNextCursor] = useState<string | null>(() => initialCached?.nextCursor ?? null);
   const [loading, setLoading] = useState(() => !initialCached);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -110,6 +133,10 @@ export function DiscoverPage() {
 
   // Modal targets
   const [connectTarget, setConnectTarget] = useState<{
+    username: string;
+    displayName: string;
+  } | null>(null);
+  const [inviteTarget, setInviteTarget] = useState<{
     username: string;
     displayName: string;
   } | null>(null);
@@ -137,11 +164,13 @@ export function DiscoverPage() {
       if (boothMode) qs.set('boothMode', boothMode);
       if (intent) qs.set('intent', intent);
       if (onlyShared) qs.set('onlyShared', 'true');
+      if (scope !== 'all') qs.set('scope', scope);
+      if (sort !== 'best_match') qs.set('sort', sort);
       qs.set('limit', String(DISCOVER_PAGE_SIZE));
       if (cursor) qs.set('cursor', cursor);
       return qs.toString();
     },
-    [debouncedQuery, category, boothMode, intent, onlyShared]
+    [debouncedQuery, category, boothMode, intent, onlyShared, scope, sort]
   );
 
   const fetchDiscovery = useCallback(
@@ -159,6 +188,8 @@ export function DiscoverPage() {
         setItems(cached.items);
         setNextCursor(cached.nextCursor);
         setTotalMatching(cached.totalMatching);
+        setTotalOnline(cached.totalOnline ?? 0);
+        setTotalAppMembers(cached.totalAppMembers ?? cached.totalMatching);
         setLoading(false);
       } else {
         setLoading(true);
@@ -184,6 +215,8 @@ export function DiscoverPage() {
         }
         setNextCursor(res.nextCursor);
         setTotalMatching(res.totalMatching);
+        setTotalOnline(res.totalOnline ?? 0);
+        setTotalAppMembers(res.totalAppMembers ?? res.totalMatching);
       } catch (err) {
         if (seq !== requestSeqRef.current) return;
         if (!cached || options?.manualRefresh) {
@@ -270,16 +303,44 @@ export function DiscoverPage() {
     }
   };
 
+  const handleQuickMessage = async (userId: string, username: string) => {
+    setBusyId(`msg:${userId}`);
+    try {
+      const res = await apiFetch<{ conversation: { conversationId: string } }>(
+        '/api/conversations',
+        {
+          method: 'POST',
+          body: JSON.stringify({ targetUsername: username }),
+        }
+      );
+      navigate(`/messages/${encodeURIComponent(res.conversation.conversationId)}`);
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Could not open chat',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const advancedFilterCount =
     Number(Boolean(boothMode)) + Number(Boolean(intent)) + Number(onlyShared);
 
   const hasActiveFilters = Boolean(
-    debouncedQuery || category !== 'all' || boothMode || intent || onlyShared
+    debouncedQuery ||
+      category !== 'all' ||
+      scope !== 'all' ||
+      boothMode ||
+      intent ||
+      onlyShared
   );
 
   const resetFilters = () => {
     setSearchInput('');
     setDebouncedQuery('');
+    setScope('all');
     setCategory('all');
     setBoothMode('');
     setIntent('');
@@ -312,7 +373,7 @@ export function DiscoverPage() {
       <div className="hidden lg:block">
         <PageHeader
           title="Discover"
-          description="Find people who share your interests and favorite photobooth styles."
+          description="Browse everyone in DuetBooth — see who is online now, explore shared interests, and start a duet."
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -332,6 +393,62 @@ export function DiscoverPage() {
 
       {/* Search & Filters Surface */}
       <Surface padding="md" className="space-y-3.5 rounded-2xl">
+        {/* Directory Scope + Sort Row */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-hairline">
+          <div
+            role="tablist"
+            aria-label="Filter members by presence or connection"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {SCOPE_OPTIONS.map((opt) => {
+              const active = scope === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setScope(opt.id)}
+                  className={
+                    active
+                      ? 'px-3 py-1.5 rounded-lg bg-ink text-canvas text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5'
+                      : 'px-3 py-1.5 rounded-lg bg-canvas border border-hairline text-ink-secondary hover:text-ink hover:border-hairline-strong text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5'
+                  }
+                >
+                  {opt.id === 'online' ? (
+                    <span
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                    />
+                  ) : null}
+                  <span>{opt.label}</span>
+                  {opt.id === 'online' && totalOnline > 0 ? (
+                    <span className="font-mono text-[11px] opacity-80">{totalOnline}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <label htmlFor="discover-sort" className="text-xs text-muted whitespace-nowrap">
+              Sort
+            </label>
+            <select
+              id="discover-sort"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as DiscoverySort)}
+              className="min-h-9 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-canvas text-ink border border-hairline-strong hover:border-muted focus:border-cobalt transition-colors cursor-pointer"
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
           <div className="relative flex-1">
             <label htmlFor="discover-search" className="sr-only">
@@ -346,7 +463,7 @@ export function DiscoverPage() {
               type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search name, @handle, or interest..."
+              placeholder="Search name, @handle, bio, or interest..."
               className="w-full min-h-11 pl-10 pr-3.5 py-2.5 text-sm rounded-lg bg-canvas text-ink placeholder:text-muted border border-hairline-strong hover:border-muted focus:border-cobalt transition-colors duration-150"
             />
           </div>
@@ -432,10 +549,13 @@ export function DiscoverPage() {
         ) : null}
       </Surface>
 
-      {/* Result Count Bar */}
-      {!loading && !error && totalMatching > 0 ? (
+      {/* Result Count Bar (Clean Unboxed Typographic Metadata) */}
+      {!loading && !error && (totalMatching > 0 || totalAppMembers > 0) ? (
         <p className="text-xs text-muted">
-          Showing {items.length} of {totalMatching} {totalMatching === 1 ? 'person' : 'people'}
+          Showing {items.length} of {totalMatching}{' '}
+          {totalMatching === 1 ? 'person' : 'people'}
+          {totalAppMembers > totalMatching ? ` · ${totalAppMembers} in DuetBooth` : ''}
+          {totalOnline > 0 ? ` · ${totalOnline} online now` : ''}
         </p>
       ) : null}
 
@@ -527,17 +647,30 @@ export function DiscoverPage() {
                         aria-label={`Open ${card.profile.displayName}'s profile`}
                         className="flex items-center gap-3 min-w-0 text-left group cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
                       >
-                        <ProfileAvatar
-                          displayName={card.profile.displayName}
-                          avatarUrl={card.profile.avatarUrl}
-                        />
+                        <div className="relative shrink-0">
+                          <ProfileAvatar
+                            displayName={card.profile.displayName}
+                            avatarUrl={card.profile.avatarUrl}
+                          />
+                          {card.isOnlineNow ? (
+                            <span
+                              title="Online now"
+                              aria-label="Online now"
+                              className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-surface"
+                            />
+                          ) : null}
+                        </div>
                         <div className="min-w-0">
                           <h2 className="font-display text-base font-semibold text-ink truncate group-hover:underline">
                             {card.profile.displayName}
                           </h2>
                           <p className="text-xs font-mono text-muted truncate">
                             @{card.profile.username}
-                            {availability ? ` · ${availability}` : ''}
+                            {card.isOnlineNow
+                              ? ' · Online now'
+                              : availability
+                                ? ` · ${availability}`
+                                : ''}
                           </p>
                         </div>
                       </button>
@@ -649,10 +782,46 @@ export function DiscoverPage() {
                       ) : null}
 
                       {card.relationship === 'connected' ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-consent pr-1">
-                          <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                          Connected
-                        </span>
+                        <>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            icon={<Camera className="w-3.5 h-3.5" />}
+                            onClick={() =>
+                              setInviteTarget({
+                                username: card.profile.username,
+                                displayName: card.profile.displayName,
+                              })
+                            }
+                          >
+                            Duet
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={busyId === `msg:${card.userId}`}
+                            icon={<MessageCircle className="w-3.5 h-3.5" />}
+                            onClick={() =>
+                              void handleQuickMessage(card.userId, card.profile.username)
+                            }
+                          >
+                            Message
+                          </Button>
+                        </>
+                      ) : card.canInviteToSession ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<Camera className="w-3.5 h-3.5" />}
+                          onClick={() =>
+                            setInviteTarget({
+                              username: card.profile.username,
+                              displayName: card.profile.displayName,
+                            })
+                          }
+                        >
+                          Duet
+                        </Button>
                       ) : null}
 
                       <Button
@@ -663,17 +832,25 @@ export function DiscoverPage() {
                         onFocus={() => prefetchProfile(card.profile.username)}
                         onClick={() => navigate(buildUserProfilePath(card.profile.username))}
                       >
-                        View Profile
+                        Profile
                       </Button>
                     </div>
 
                     <div className="flex items-center justify-between text-xs text-muted">
-                      <span className="truncate">
-                        {card.profile.preferredBoothModes.length > 0
-                          ? BOOTH_MODE_LABELS[
-                              card.profile.preferredBoothModes[0] as BoothModeId
-                            ] ?? card.profile.preferredBoothModes[0]
-                          : 'Studio member'}
+                      <span className="truncate inline-flex items-center gap-1.5">
+                        {card.relationship === 'connected' ? (
+                          <span className="inline-flex items-center gap-1 text-consent font-medium">
+                            <UserCheck className="w-3 h-3" aria-hidden="true" />
+                            Connected ·
+                          </span>
+                        ) : null}
+                        <span>
+                          {card.profile.preferredBoothModes.length > 0
+                            ? BOOTH_MODE_LABELS[
+                                card.profile.preferredBoothModes[0] as BoothModeId
+                              ] ?? card.profile.preferredBoothModes[0]
+                            : 'Studio member'}
+                        </span>
                       </span>
                       <div className="flex items-center gap-3 shrink-0">
                         <button
@@ -726,7 +903,7 @@ export function DiscoverPage() {
         </>
       )}
 
-      {/* Request, Block & Report Modals */}
+      {/* Request, Invite, Block & Report Modals */}
       <SendRequestModal
         open={Boolean(connectTarget)}
         targetUsername={connectTarget?.username ?? null}
@@ -736,6 +913,13 @@ export function DiscoverPage() {
           invalidateDiscoveryCaches();
           void fetchDiscovery(null, { force: true });
         }}
+      />
+
+      <SessionInviteModal
+        open={Boolean(inviteTarget)}
+        targetUsername={inviteTarget?.username ?? null}
+        targetDisplayName={inviteTarget?.displayName ?? ''}
+        onClose={() => setInviteTarget(null)}
       />
 
       <BlockUserModal
